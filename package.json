@@ -14,6 +14,7 @@
     "db:validate": "prisma validate",
     "db:migrate": "prisma migrate deploy",
     "db:seed": "node --import tsx prisma/seed.ts",
+    "db:seed:masters": "node --import tsx prisma/seed-masters.ts",
     "test": "node --import tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "api:generate": "node --import tsx tools/generate-controllers.ts",

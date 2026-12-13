@@ -111,6 +111,7 @@ test('Nest HTTP integration with an in-memory Prisma test double',async t=>{
   });
   await t.test('non-admin timing writes are rejected by the server',async()=>{
    const memberAgent=request.agent(app.getHttpServer());const login=await memberAgent.post('/api/v1/auth/login').send({email:'member@example.test',password:'member-password-123'}).expect(200);
+   await memberAgent.post('/api/v1/masters/lead-sources').set('x-csrf-token',login.body.data.csrfToken).send({code:'forbidden-master-write',name:'Forbidden'}).expect(403);
    await memberAgent.put('/api/v1/reporting-timings').set('x-csrf-token',login.body.data.csrfToken).send({effectiveFrom:'2026-12-14',updates:[{employeeId:'employee-member',version:0,changes:{startTime:'08:30'}}]}).expect(403);
    await memberAgent.post('/api/v1/auth/logout').set('x-csrf-token',login.body.data.csrfToken).send({}).expect(200);
   });

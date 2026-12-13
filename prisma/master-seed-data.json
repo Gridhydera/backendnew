@@ -1,0 +1,1226 @@
+﻿{
+    "plants":  [
+                   {
+                       "name":  "Asphalt / hot mix plants",
+                       "active":  true,
+                       "equipment":  [
+                                         "Dryer drum burner",
+                                         "Hot-mix plant dryer drum (batch mix)",
+                                         "Drum-mix (continuous) plant dryer",
+                                         "Bitumen tank heater (thermic fluid)",
+                                         "Hot-oil heater for bitumen",
+                                         "Wet-mix / aggregate dryer"
+                                     ]
+                   },
+                   {
+                       "name":  "Hot-dip galvanizing",
+                       "active":  true,
+                       "equipment":  [
+                                         "Zinc kettle furnace",
+                                         "Pre-treatment tank heating",
+                                         "Drying oven",
+                                         "Degreasing / pickling / flux tank heating (steam or hot water)",
+                                         "Hot-air generator for drying",
+                                         "Steam boiler for tank heating"
+                                     ]
+                   },
+                   {
+                       "name":  "Pharma \u0026 bulk drugs",
+                       "active":  true,
+                       "equipment":  [
+                                         "Steam boiler",
+                                         "Thermic fluid heater",
+                                         "Dryers",
+                                         "Fluid-bed dryer air heater",
+                                         "Tray / vacuum dryer (steam or hot-water heated)",
+                                         "Spray dryer"
+                                     ]
+                   },
+                   {
+                       "name":  "Food processing",
+                       "active":  true,
+                       "equipment":  [
+                                         "Boiler",
+                                         "Fryer",
+                                         "Oven",
+                                         "Dryer",
+                                         "Cooking kettle / steam-jacketed kettle",
+                                         "Retort / pressure cooker (steam)"
+                                     ]
+                   },
+                   {
+                       "name":  "Bakery \u0026 biscuits",
+                       "active":  true,
+                       "equipment":  [
+                                         "Tunnel oven",
+                                         "Rotary rack oven",
+                                         "Deck oven",
+                                         "Thermic-fluid baking oven",
+                                         "Steam injection boiler (proofer / oven)",
+                                         "Biscuit band-oven"
+                                     ]
+                   },
+                   {
+                       "name":  "Dairy",
+                       "active":  true,
+                       "equipment":  [
+                                         "Boiler",
+                                         "Spray dryer",
+                                         "Pasteuriser (steam / hot water)",
+                                         "Milk-powder spray dryer",
+                                         "Ghee / khoa kettle",
+                                         "Hot-water generator (CIP)"
+                                     ]
+                   },
+                   {
+                       "name":  "Edible oil refinery / solvent extraction",
+                       "active":  true,
+                       "equipment":  [
+                                         "Thermic fluid heater",
+                                         "Boiler",
+                                         "Desolventiser-toaster (steam)",
+                                         "Deodoriser heating (thermic fluid)",
+                                         "Bleacher / neutraliser heating",
+                                         "Meal dryer / cooker"
+                                     ]
+                   },
+                   {
+                       "name":  "Textiles, dyeing \u0026 processing",
+                       "active":  true,
+                       "equipment":  [
+                                         "Boiler",
+                                         "Thermic fluid heater",
+                                         "Stenter",
+                                         "Thermosol / heat-setting range",
+                                         "Drying range / hot-air dryer",
+                                         "Singeing machine"
+                                     ]
+                   },
+                   {
+                       "name":  "Chemicals, dyes \u0026 paints",
+                       "active":  true,
+                       "equipment":  [
+                                         "Thermic fluid heater",
+                                         "Boiler",
+                                         "Reactor heating",
+                                         "Distillation column reboiler",
+                                         "Kettle heating (jacket)",
+                                         "Spray dryer"
+                                     ]
+                   },
+                   {
+                       "name":  "Powder coating \u0026 paint shops",
+                       "active":  true,
+                       "equipment":  [
+                                         "Curing oven",
+                                         "Batch curing oven",
+                                         "Conveyorised curing oven",
+                                         "Dry-off oven",
+                                         "Pre-treatment tank heater",
+                                         "Hot-air generator for booth"
+                                     ]
+                   },
+                   {
+                       "name":  "Forging \u0026 heat treatment",
+                       "active":  true,
+                       "equipment":  [
+                                         "Forging furnace",
+                                         "Hardening / annealing / tempering furnace",
+                                         "Billet heater",
+                                         "Normalising furnace",
+                                         "Carburising / sealed-quench furnace",
+                                         "Stress-relieving furnace"
+                                     ]
+                   },
+                   {
+                       "name":  "Foundry",
+                       "active":  true,
+                       "equipment":  [
+                                         "Melting furnace",
+                                         "Ladle preheating",
+                                         "Crucible / rotary / reverberatory melting furnace",
+                                         "Holding furnace",
+                                         "Core / mould drying oven",
+                                         "Heat-treatment furnace"
+                                     ]
+                   },
+                   {
+                       "name":  "Steel re-rolling mills",
+                       "active":  true,
+                       "equipment":  [
+                                         "Reheating furnace",
+                                         "Pusher / walking-beam reheating furnace",
+                                         "Billet / ingot heater",
+                                         "Ladle preheater",
+                                         "Annealing furnace",
+                                         "Normalising furnace"
+                                     ]
+                   },
+                   {
+                       "name":  "Aluminium \u0026 non-ferrous",
+                       "active":  true,
+                       "equipment":  [
+                                         "Melting / holding furnace",
+                                         "Billet heater",
+                                         "Crucible / tilting furnace",
+                                         "Homogenising furnace",
+                                         "Ageing oven",
+                                         "Die pre-heating"
+                                     ]
+                   },
+                   {
+                       "name":  "Ceramics, tiles \u0026 sanitaryware",
+                       "active":  true,
+                       "equipment":  [
+                                         "Kiln",
+                                         "Spray dryer",
+                                         "Kiln (tunnel / shuttle / roller)",
+                                         "Tile dryer (vertical / horizontal)",
+                                         "Hot-air generator",
+                                         "Decoration / muffle kiln"
+                                     ]
+                   },
+                   {
+                       "name":  "Glass",
+                       "active":  true,
+                       "equipment":  [
+                                         "Melting furnace",
+                                         "Annealing lehr",
+                                         "Forehearth \u0026 feeder",
+                                         "Tempering furnace",
+                                         "Bending furnace",
+                                         "Fire-polishing burners"
+                                     ]
+                   },
+                   {
+                       "name":  "Rubber \u0026 tyre",
+                       "active":  true,
+                       "equipment":  [
+                                         "Boiler",
+                                         "Curing press heating (steam / thermic fluid)",
+                                         "Autoclave",
+                                         "Hot-air oven",
+                                         "Retreading chamber"
+                                     ]
+                   },
+                   {
+                       "name":  "Paper \u0026 corrugated packaging",
+                       "active":  true,
+                       "equipment":  [
+                                         "Boiler",
+                                         "Yankee hood burner",
+                                         "Dryer cylinders (steam)",
+                                         "Corrugator steam boiler",
+                                         "Thermic fluid heater (calenders)",
+                                         "Hot-air dryer hood"
+                                     ]
+                   },
+                   {
+                       "name":  "Distillery \u0026 brewery",
+                       "active":  true,
+                       "equipment":  [
+                                         "Boiler",
+                                         "Still reboiler",
+                                         "Spent-wash concentrator / incineration boiler",
+                                         "Hot-water generator",
+                                         "Malt kiln burner",
+                                         "Wort kettle"
+                                     ]
+                   },
+                   {
+                       "name":  "Hotels, hospitals \u0026 laundries",
+                       "active":  true,
+                       "equipment":  [
+                                         "Boiler",
+                                         "Hot water generator",
+                                         "Laundry flatwork ironer",
+                                         "Tumble dryer",
+                                         "Bulk cooking range / tandoor",
+                                         "Autoclave / CSSD steam"
+                                     ]
+                   },
+                   {
+                       "name":  "Agro processing (rice, spices, tea, seeds)",
+                       "active":  true,
+                       "equipment":  [
+                                         "Dryer",
+                                         "Parboiling boiler",
+                                         "Husk-fired boiler",
+                                         "Rice mill dryer",
+                                         "Spice roaster / sterilizer",
+                                         "Tea dryer (fluid-bed)"
+                                     ]
+                   },
+                   {
+                       "name":  "Plastics \u0026 PVC",
+                       "active":  true,
+                       "equipment":  [
+                                         "Thermic fluid heater",
+                                         "Calender roll heating (thermic fluid)",
+                                         "Hopper / resin dryer",
+                                         "Thermoforming oven",
+                                         "Boiler",
+                                         "Hot-air generator"
+                                     ]
+                   },
+                   {
+                       "name":  "Bitumen emulsion / modified bitumen",
+                       "active":  false,
+                       "equipment":  [
+                                         "Bitumen tank heater",
+                                         "Boiler",
+                                         "Bitumen heating coil (TFH)",
+                                         "Colloid-mill hot-water heater"
+                                     ]
+                   },
+                   {
+                       "name":  "Ready-mix concrete / aggregate \u0026 sand drying",
+                       "active":  false,
+                       "equipment":  [
+                                         "Sand / aggregate dryer",
+                                         "Hot-water boiler for winter batching",
+                                         "Rotary aggregate dryer",
+                                         "Rotary sand dryer",
+                                         "Fluid-bed sand dryer",
+                                         "Aggregate heater (winter)"
+                                     ]
+                   },
+                   {
+                       "name":  "Precast concrete / AAC blocks",
+                       "active":  false,
+                       "equipment":  [
+                                         "Steam boiler (curing / autoclave)",
+                                         "Autoclave",
+                                         "Curing chamber heater",
+                                         "Hot-water generator for mould heating"
+                                     ]
+                   },
+                   {
+                       "name":  "Cement \u0026 lime (mini kilns)",
+                       "active":  false,
+                       "equipment":  [
+                                         "Rotary / vertical kiln burner",
+                                         "Hot air generator",
+                                         "Lime kiln burner",
+                                         "Raw-meal dryer"
+                                     ]
+                   },
+                   {
+                       "name":  "Wire drawing \u0026 annealing",
+                       "active":  false,
+                       "equipment":  [
+                                         "Annealing furnace",
+                                         "Lead bath",
+                                         "Patenting furnace",
+                                         "Bell annealing furnace"
+                                     ]
+                   },
+                   {
+                       "name":  "Steel pipe \u0026 tube",
+                       "active":  false,
+                       "equipment":  [
+                                         "Normalising furnace",
+                                         "Galvanizing kettle",
+                                         "Reheating furnace",
+                                         "Tube annealing furnace"
+                                     ]
+                   },
+                   {
+                       "name":  "Lead / zinc / battery recycling",
+                       "active":  false,
+                       "equipment":  [
+                                         "Rotary furnace",
+                                         "Pot furnace",
+                                         "Blast / short-rotary furnace",
+                                         "Refining kettle",
+                                         "Lead-pot / casting furnace"
+                                     ]
+                   },
+                   {
+                       "name":  "Auto components",
+                       "active":  false,
+                       "equipment":  [
+                                         "Heat-treatment furnace",
+                                         "Washing machine heater",
+                                         "Paint shop oven",
+                                         "Forging furnace",
+                                         "Phosphating tank heater",
+                                         "Curing oven"
+                                     ]
+                   },
+                   {
+                       "name":  "Electroplating / anodising",
+                       "active":  false,
+                       "equipment":  [
+                                         "Bath heater",
+                                         "Sealing tank heater",
+                                         "Boiler (bath heating)",
+                                         "Hot-water tanks",
+                                         "Drying oven",
+                                         "Degreasing bath heater"
+                                     ]
+                   },
+                   {
+                       "name":  "Agrochemicals \u0026 fertilisers",
+                       "active":  false,
+                       "equipment":  [
+                                         "Boiler",
+                                         "Dryer",
+                                         "Furnace",
+                                         "Granulator dryer",
+                                         "Hot-air generator"
+                                     ]
+                   },
+                   {
+                       "name":  "Resins, adhesives \u0026 polymers",
+                       "active":  false,
+                       "equipment":  [
+                                         "Thermic fluid heater (reactor)",
+                                         "Reactor jacket heating (steam)",
+                                         "Resin cooker",
+                                         "Drying oven",
+                                         "Hot-oil heater"
+                                     ]
+                   },
+                   {
+                       "name":  "Soap, detergent \u0026 cosmetics",
+                       "active":  false,
+                       "equipment":  [
+                                         "Boiler",
+                                         "Spray dryer",
+                                         "Soap kettle / crutcher heating",
+                                         "Steam boiler",
+                                         "Hot-oil heater"
+                                     ]
+                   },
+                   {
+                       "name":  "Lubricants \u0026 grease blending",
+                       "active":  false,
+                       "equipment":  [
+                                         "Thermic fluid heater",
+                                         "Kettle heater",
+                                         "Blending kettle heating",
+                                         "Hot-oil heater",
+                                         "Drum heater / melting chamber"
+                                     ]
+                   },
+                   {
+                       "name":  "Solvent recovery / incineration",
+                       "active":  false,
+                       "equipment":  [
+                                         "Thermal oxidiser (support burner)",
+                                         "Boiler",
+                                         "Steam boiler",
+                                         "Distillation reboiler",
+                                         "Incinerator"
+                                     ]
+                   },
+                   {
+                       "name":  "Snacks, namkeen \u0026 noodles",
+                       "active":  false,
+                       "equipment":  [
+                                         "Continuous fryer",
+                                         "Boiler",
+                                         "Noodle steamer / dryer",
+                                         "Thermic fluid heater (frying)"
+                                     ]
+                   },
+                   {
+                       "name":  "Beverages \u0026 bottling",
+                       "active":  false,
+                       "equipment":  [
+                                         "Boiler",
+                                         "Bottle washer heater",
+                                         "Pasteuriser tunnel (hot water)",
+                                         "Steam generator",
+                                         "Hot-water generator (CIP)"
+                                     ]
+                   },
+                   {
+                       "name":  "Sugar \u0026 jaggery",
+                       "active":  false,
+                       "equipment":  [
+                                         "Boiler",
+                                         "Pan heater",
+                                         "Jaggery pan furnace",
+                                         "Evaporator steam boiler"
+                                     ]
+                   },
+                   {
+                       "name":  "Cashew \u0026 nut processing",
+                       "active":  false,
+                       "equipment":  [
+                                         "Roaster",
+                                         "Boiler",
+                                         "Dryer",
+                                         "Cashew roaster / drum roaster",
+                                         "Steam boiler (cooking / steaming)",
+                                         "Borma / tray dryer"
+                                     ]
+                   },
+                   {
+                       "name":  "Feed mills (cattle / poultry / aqua)",
+                       "active":  false,
+                       "equipment":  [
+                                         "Steam boiler (pelleting)",
+                                         "Pellet-mill conditioner (steam)",
+                                         "Feed dryer / cooler-dryer",
+                                         "Hot-air generator",
+                                         "Thermic fluid heater"
+                                     ]
+                   },
+                   {
+                       "name":  "Seafood, meat \u0026 poultry processing",
+                       "active":  false,
+                       "equipment":  [
+                                         "Boiler",
+                                         "Rendering cooker",
+                                         "Cooker / hot-water tanks",
+                                         "Steam boiler"
+                                     ]
+                   },
+                   {
+                       "name":  "Tobacco curing",
+                       "active":  false,
+                       "equipment":  [
+                                         "Curing barn burner",
+                                         "Flue-curing barn heat exchanger",
+                                         "Redrying machine",
+                                         "Hot-air generator"
+                                     ]
+                   },
+                   {
+                       "name":  "Cold storage / ice plants (absorption)",
+                       "active":  false,
+                       "equipment":  [
+                                         "Direct-fired VAM",
+                                         "Hot-water driven VAM (via boiler)",
+                                         "Steam boiler for VAM",
+                                         "Defrost hot-water heater"
+                                     ]
+                   },
+                   {
+                       "name":  "Spinning \u0026 weaving (sizing)",
+                       "active":  false,
+                       "equipment":  [
+                                         "Boiler",
+                                         "Sizing machine dryer cylinders (steam)",
+                                         "Humidification boiler",
+                                         "Thermic fluid heater",
+                                         "Hot-air dryer"
+                                     ]
+                   },
+                   {
+                       "name":  "Garment laundry \u0026 finishing",
+                       "active":  false,
+                       "equipment":  [
+                                         "Boiler",
+                                         "Dryer",
+                                         "Tunnel finisher / steam press",
+                                         "Tumble dryer"
+                                     ]
+                   },
+                   {
+                       "name":  "Leather tanning \u0026 finishing",
+                       "active":  false,
+                       "equipment":  [
+                                         "Boiler",
+                                         "Dryer",
+                                         "Drum / paddle dryer",
+                                         "Finishing hot-air oven"
+                                     ]
+                   },
+                   {
+                       "name":  "Printing \u0026 lamination",
+                       "active":  false,
+                       "equipment":  [
+                                         "Dryer",
+                                         "Hot air generator",
+                                         "Gravure / flexo dryer",
+                                         "Lamination oven",
+                                         "Hot-air generator",
+                                         "Thermic fluid heater (rollers)"
+                                     ]
+                   },
+                   {
+                       "name":  "Refractory \u0026 insulation",
+                       "active":  false,
+                       "equipment":  [
+                                         "Kiln",
+                                         "Dryer",
+                                         "Tunnel kiln",
+                                         "Dryer tunnel"
+                                     ]
+                   },
+                   {
+                       "name":  "Enamel, frit \u0026 glaze",
+                       "active":  false,
+                       "equipment":  [
+                                         "Smelter",
+                                         "Frit smelter",
+                                         "Enamelling furnace",
+                                         "Drying oven",
+                                         "Kiln"
+                                     ]
+                   },
+                   {
+                       "name":  "FRP \u0026 composites",
+                       "active":  false,
+                       "equipment":  [
+                                         "Curing oven",
+                                         "Hot-water / steam boiler for moulds",
+                                         "Thermic fluid heater",
+                                         "Post-cure oven"
+                                     ]
+                   },
+                   {
+                       "name":  "Foam, mattress \u0026 coir",
+                       "active":  false,
+                       "equipment":  [
+                                         "Boiler",
+                                         "Dryer",
+                                         "Foam curing oven",
+                                         "Boiler (steam moulding)",
+                                         "Coir dryer",
+                                         "Latex vulcanising oven"
+                                     ]
+                   },
+                   {
+                       "name":  "Plywood, timber \u0026 MDF",
+                       "active":  false,
+                       "equipment":  [
+                                         "Kiln dryer",
+                                         "Hot-press boiler / TFH",
+                                         "Veneer dryer",
+                                         "Hot press (thermic fluid)"
+                                     ]
+                   },
+                   {
+                       "name":  "Match, agarbatti \u0026 candles",
+                       "active":  false,
+                       "equipment":  [
+                                         "Dryer",
+                                         "Wax melter",
+                                         "Agarbatti dryer",
+                                         "Wax melter / kettle",
+                                         "Match splint dryer",
+                                         "Hot-air generator"
+                                     ]
+                   },
+                   {
+                       "name":  "Crematoria",
+                       "active":  false,
+                       "equipment":  [
+                                         "Cremation furnace",
+                                         "Afterburner / secondary chamber",
+                                         "Incinerator (animal / bio-waste)"
+                                     ]
+                   },
+                   {
+                       "name":  "Laboratories \u0026 R\u0026D",
+                       "active":  false,
+                       "equipment":  [
+                                         "Furnace",
+                                         "Oven",
+                                         "Muffle furnace",
+                                         "Hot-air oven",
+                                         "Small boiler"
+                                     ]
+                   },
+                   {
+                       "name":  "DG-set / captive power",
+                       "active":  false,
+                       "equipment":  [
+                                         "DG set (dual-fuel or gas genset)",
+                                         "Gas genset",
+                                         "CHP / heat-recovery boiler behind engine",
+                                         "Standby generator"
+                                     ]
+                   },
+                   {
+                       "name":  "Captive steam / hot-water utility",
+                       "active":  false,
+                       "equipment":  [
+                                         "Boiler",
+                                         "Hot water generator",
+                                         "Steam boiler (fire-tube)",
+                                         "Water-tube boiler",
+                                         "Hot-water generator",
+                                         "Thermic fluid heater"
+                                     ]
+                   },
+                   {
+                       "name":  "Cooling via absorption chiller",
+                       "active":  false,
+                       "equipment":  [
+                                         "Direct-fired VAM",
+                                         "Steam-fired VAM (via boiler)",
+                                         "Hot-water generator for VAM"
+                                     ]
+                   }
+               ],
+    "equipment":  [
+                      {
+                          "name":  "Steam boiler (fire-tube / smoke-tube / coil / IBR)",
+                          "group":  "Steam, hot water \u0026 thermal fluid",
+                          "typicalFuel":  "FO · LDO · HSD",
+                          "gasSideChange":  "Gas burner + gas train; pre-heater and oil pumping removed"
+                      },
+                      {
+                          "name":  "Thermic fluid heater",
+                          "group":  "Steam, hot water \u0026 thermal fluid",
+                          "typicalFuel":  "FO · LDO",
+                          "gasSideChange":  "Gas burner (mono / duo-block), flame safeguard, gas train"
+                      },
+                      {
+                          "name":  "Hot water generator",
+                          "group":  "Steam, hot water \u0026 thermal fluid",
+                          "typicalFuel":  "HSD · LDO",
+                          "gasSideChange":  "Gas burner + gas train"
+                      },
+                      {
+                          "name":  "Hot air generator (direct / indirect)",
+                          "group":  "Steam, hot water \u0026 thermal fluid",
+                          "typicalFuel":  "HSD · LDO",
+                          "gasSideChange":  "Gas burner or direct-fired duct burner"
+                      },
+                      {
+                          "name":  "Parboiling boiler (rice)",
+                          "group":  "Steam, hot water \u0026 thermal fluid",
+                          "typicalFuel":  "FO · husk",
+                          "gasSideChange":  "Gas burner + gas train"
+                      },
+                      {
+                          "name":  "Laundry boiler / ironer",
+                          "group":  "Steam, hot water \u0026 thermal fluid",
+                          "typicalFuel":  "HSD",
+                          "gasSideChange":  "Gas burner"
+                      },
+                      {
+                          "name":  "Dryer drum burner (asphalt batch / drum / wet mix)",
+                          "group":  "Dryers \u0026 ovens",
+                          "typicalFuel":  "FO · LDO · tyre oil",
+                          "gasSideChange":  "LPG burner with FGR and 1:8 modulation, gas train, vaporiser bank — the SLMI / KNR / K2 case"
+                      },
+                      {
+                          "name":  "Spray dryer",
+                          "group":  "Dryers \u0026 ovens",
+                          "typicalFuel":  "HSD · LDO · FO",
+                          "gasSideChange":  "Direct-fired air-heater gas burner"
+                      },
+                      {
+                          "name":  "Rotary / fluid-bed / tray / belt dryer",
+                          "group":  "Dryers \u0026 ovens",
+                          "typicalFuel":  "HSD · LDO",
+                          "gasSideChange":  "Gas-fired air heater or direct burner"
+                      },
+                      {
+                          "name":  "Sand / aggregate dryer",
+                          "group":  "Dryers \u0026 ovens",
+                          "typicalFuel":  "HSD · LDO",
+                          "gasSideChange":  "Gas burner"
+                      },
+                      {
+                          "name":  "Tunnel oven (bakery / biscuits)",
+                          "group":  "Dryers \u0026 ovens",
+                          "typicalFuel":  "HSD · LDO",
+                          "gasSideChange":  "Gas ribbon / line burners with zone control"
+                      },
+                      {
+                          "name":  "Rotary rack / deck oven",
+                          "group":  "Dryers \u0026 ovens",
+                          "typicalFuel":  "HSD",
+                          "gasSideChange":  "Gas burner"
+                      },
+                      {
+                          "name":  "Curing oven (powder coating / paint)",
+                          "group":  "Dryers \u0026 ovens",
+                          "typicalFuel":  "HSD · LDO",
+                          "gasSideChange":  "Direct-fired gas line burner"
+                      },
+                      {
+                          "name":  "Drying oven (galvanizing / general)",
+                          "group":  "Dryers \u0026 ovens",
+                          "typicalFuel":  "HSD · LDO",
+                          "gasSideChange":  "Gas burner"
+                      },
+                      {
+                          "name":  "Continuous fryer",
+                          "group":  "Dryers \u0026 ovens",
+                          "typicalFuel":  "HSD · TFH oil",
+                          "gasSideChange":  "Gas burner on TFH or direct-fired pan"
+                      },
+                      {
+                          "name":  "Roaster (coffee / spice / nuts)",
+                          "group":  "Dryers \u0026 ovens",
+                          "typicalFuel":  "HSD · LDO",
+                          "gasSideChange":  "Gas burner"
+                      },
+                      {
+                          "name":  "Stenter / drying range (textile)",
+                          "group":  "Dryers \u0026 ovens",
+                          "typicalFuel":  "HSD · LDO · TFH",
+                          "gasSideChange":  "Direct gas-fired chamber burners"
+                      },
+                      {
+                          "name":  "Tobacco curing barn",
+                          "group":  "Dryers \u0026 ovens",
+                          "typicalFuel":  "HSD · wood",
+                          "gasSideChange":  "Gas burner with heat exchanger"
+                      },
+                      {
+                          "name":  "Zinc kettle furnace (galvanizing)",
+                          "group":  "Furnaces \u0026 melting",
+                          "typicalFuel":  "FO · LDO · HSD",
+                          "gasSideChange":  "High-velocity gas burners around the kettle, zone control"
+                      },
+                      {
+                          "name":  "Pre-treatment tank heating (galvanizing / plating)",
+                          "group":  "Furnaces \u0026 melting",
+                          "typicalFuel":  "HSD · LDO",
+                          "gasSideChange":  "Immersion-tube gas burners"
+                      },
+                      {
+                          "name":  "Forging furnace / billet heater",
+                          "group":  "Furnaces \u0026 melting",
+                          "typicalFuel":  "FO · LDO",
+                          "gasSideChange":  "Gas burners with recuperator"
+                      },
+                      {
+                          "name":  "Hardening / annealing / tempering / normalising furnace",
+                          "group":  "Furnaces \u0026 melting",
+                          "typicalFuel":  "LDO · HSD",
+                          "gasSideChange":  "Gas burners; radiant tubes for atmosphere furnaces"
+                      },
+                      {
+                          "name":  "Carburising / sealed-quench furnace",
+                          "group":  "Furnaces \u0026 melting",
+                          "typicalFuel":  "LDO · HSD",
+                          "gasSideChange":  "Radiant-tube gas burners"
+                      },
+                      {
+                          "name":  "Melting furnace (crucible / rotary / reverberatory / tilting)",
+                          "group":  "Furnaces \u0026 melting",
+                          "typicalFuel":  "FO · LDO · HSD",
+                          "gasSideChange":  "Gas burners, flame safeguard"
+                      },
+                      {
+                          "name":  "Holding / bale-out furnace",
+                          "group":  "Furnaces \u0026 melting",
+                          "typicalFuel":  "LDO",
+                          "gasSideChange":  "Gas burner"
+                      },
+                      {
+                          "name":  "Ladle / tundish pre-heater",
+                          "group":  "Furnaces \u0026 melting",
+                          "typicalFuel":  "LDO · HSD",
+                          "gasSideChange":  "Gas pre-heater burner"
+                      },
+                      {
+                          "name":  "Reheating furnace (re-rolling)",
+                          "group":  "Furnaces \u0026 melting",
+                          "typicalFuel":  "FO",
+                          "gasSideChange":  "Gas burners with recuperator"
+                      },
+                      {
+                          "name":  "Aluminium melting / holding furnace",
+                          "group":  "Furnaces \u0026 melting",
+                          "typicalFuel":  "FO · LDO",
+                          "gasSideChange":  "Gas burners"
+                      },
+                      {
+                          "name":  "Glass melting furnace",
+                          "group":  "Furnaces \u0026 melting",
+                          "typicalFuel":  "FO · LDO",
+                          "gasSideChange":  "Gas-fired conversion"
+                      },
+                      {
+                          "name":  "Annealing lehr (glass)",
+                          "group":  "Furnaces \u0026 melting",
+                          "typicalFuel":  "LDO",
+                          "gasSideChange":  "Gas burners"
+                      },
+                      {
+                          "name":  "Kiln (tunnel / shuttle / roller — ceramics, refractory)",
+                          "group":  "Furnaces \u0026 melting",
+                          "typicalFuel":  "SKO · LDO · HSD",
+                          "gasSideChange":  "High-velocity gas burners"
+                      },
+                      {
+                          "name":  "Rotary / vertical kiln (lime, cement)",
+                          "group":  "Furnaces \u0026 melting",
+                          "typicalFuel":  "FO · pet coke",
+                          "gasSideChange":  "Gas kiln burner"
+                      },
+                      {
+                          "name":  "Reactor heating (TFH loop)",
+                          "group":  "Furnaces \u0026 melting",
+                          "typicalFuel":  "FO · LDO",
+                          "gasSideChange":  "Gas burner on the TFH"
+                      },
+                      {
+                          "name":  "Cremation furnace",
+                          "group":  "Furnaces \u0026 melting",
+                          "typicalFuel":  "HSD · LDO · wood",
+                          "gasSideChange":  "Gas burners"
+                      },
+                      {
+                          "name":  "Bitumen tank / storage heater",
+                          "group":  "Process heat \u0026 utilities",
+                          "typicalFuel":  "HSD · LDO",
+                          "gasSideChange":  "Gas-fired tank heater"
+                      },
+                      {
+                          "name":  "Incinerator / thermal oxidiser (support fuel)",
+                          "group":  "Process heat \u0026 utilities",
+                          "typicalFuel":  "HSD · LDO",
+                          "gasSideChange":  "Gas support burner"
+                      },
+                      {
+                          "name":  "Bulk cooking / kitchen ranges",
+                          "group":  "Process heat \u0026 utilities",
+                          "typicalFuel":  "HSD · kerosene",
+                          "gasSideChange":  "LPG burners"
+                      },
+                      {
+                          "name":  "DG set",
+                          "group":  "Process heat \u0026 utilities",
+                          "typicalFuel":  "HSD",
+                          "gasSideChange":  "Dual-fuel kit or gas genset"
+                      },
+                      {
+                          "name":  "Direct-fired vapour absorption chiller (VAM)",
+                          "group":  "Process heat \u0026 utilities",
+                          "typicalFuel":  "HSD · LDO",
+                          "gasSideChange":  "Gas burner"
+                      },
+                      {
+                          "name":  "Other (you type the equipment)",
+                          "group":  "Process heat \u0026 utilities",
+                          "typicalFuel":  "—",
+                          "gasSideChange":  "—"
+                      }
+                  ],
+    "fuels":  [
+                  {
+                      "group":  "Liquid",
+                      "name":  "Furnace oil (FO)",
+                      "unit":  "L",
+                      "netCalorificValue":  9000,
+                      "density":  1.00,
+                      "efficiencyPercent":  78,
+                      "lpgConversionFactor":  0.600,
+                      "co2Factor":  3.100
+                  },
+                  {
+                      "group":  "Liquid",
+                      "name":  "LSHS (low-sulphur heavy stock)",
+                      "unit":  "L",
+                      "netCalorificValue":  9500,
+                      "density":  0.93,
+                      "efficiencyPercent":  78,
+                      "lpgConversionFactor":  0.642,
+                      "co2Factor":  3.000
+                  },
+                  {
+                      "group":  "Liquid",
+                      "name":  "Light diesel oil (LDO)",
+                      "unit":  "L",
+                      "netCalorificValue":  10000,
+                      "density":  0.87,
+                      "efficiencyPercent":  85,
+                      "lpgConversionFactor":  0.680,
+                      "co2Factor":  2.676
+                  },
+                  {
+                      "group":  "Liquid",
+                      "name":  "HSD / diesel",
+                      "unit":  "L",
+                      "netCalorificValue":  10200,
+                      "density":  0.82,
+                      "efficiencyPercent":  85,
+                      "lpgConversionFactor":  0.650,
+                      "co2Factor":  2.676
+                  },
+                  {
+                      "group":  "Liquid",
+                      "name":  "SKO / kerosene",
+                      "unit":  "L",
+                      "netCalorificValue":  10100,
+                      "density":  0.78,
+                      "efficiencyPercent":  85,
+                      "lpgConversionFactor":  0.650,
+                      "co2Factor":  2.520
+                  },
+                  {
+                      "group":  "Liquid",
+                      "name":  "Tyre pyrolysis oil (sold as LDO)",
+                      "unit":  "L",
+                      "netCalorificValue":  8500,
+                      "density":  0.92,
+                      "efficiencyPercent":  78,
+                      "lpgConversionFactor":  0.500,
+                      "co2Factor":  2.676
+                  },
+                  {
+                      "group":  "Liquid",
+                      "name":  "Plastic pyrolysis oil",
+                      "unit":  "L",
+                      "netCalorificValue":  9500,
+                      "density":  0.85,
+                      "efficiencyPercent":  78,
+                      "lpgConversionFactor":  0.587,
+                      "co2Factor":  2.700
+                  },
+                  {
+                      "group":  "Liquid",
+                      "name":  "Used / waste lube oil",
+                      "unit":  "L",
+                      "netCalorificValue":  9800,
+                      "density":  0.88,
+                      "efficiencyPercent":  75,
+                      "lpgConversionFactor":  0.603,
+                      "co2Factor":  2.900
+                  },
+                  {
+                      "group":  "Liquid",
+                      "name":  "Biodiesel (B100)",
+                      "unit":  "L",
+                      "netCalorificValue":  8900,
+                      "density":  0.88,
+                      "efficiencyPercent":  85,
+                      "lpgConversionFactor":  0.620,
+                      "co2Factor":  null
+                  },
+                  {
+                      "group":  "Liquid",
+                      "name":  "Naphtha",
+                      "unit":  "L",
+                      "netCalorificValue":  10500,
+                      "density":  0.70,
+                      "efficiencyPercent":  85,
+                      "lpgConversionFactor":  0.582,
+                      "co2Factor":  2.300
+                  },
+                  {
+                      "group":  "Liquid",
+                      "name":  "Spent solvent (co-fired)",
+                      "unit":  "L",
+                      "netCalorificValue":  7000,
+                      "density":  0.85,
+                      "efficiencyPercent":  85,
+                      "lpgConversionFactor":  0.471,
+                      "co2Factor":  2.000
+                  },
+                  {
+                      "group":  "Solid",
+                      "name":  "Indian coal (G-grade)",
+                      "unit":  "kg",
+                      "netCalorificValue":  4000,
+                      "density":  null,
+                      "efficiencyPercent":  65,
+                      "lpgConversionFactor":  0.242,
+                      "co2Factor":  1.610
+                  },
+                  {
+                      "group":  "Solid",
+                      "name":  "Imported coal",
+                      "unit":  "kg",
+                      "netCalorificValue":  6000,
+                      "density":  null,
+                      "efficiencyPercent":  65,
+                      "lpgConversionFactor":  0.363,
+                      "co2Factor":  2.370
+                  },
+                  {
+                      "group":  "Solid",
+                      "name":  "Lignite",
+                      "unit":  "kg",
+                      "netCalorificValue":  3000,
+                      "density":  null,
+                      "efficiencyPercent":  60,
+                      "lpgConversionFactor":  0.168,
+                      "co2Factor":  1.270
+                  },
+                  {
+                      "group":  "Solid",
+                      "name":  "Pet coke",
+                      "unit":  "kg",
+                      "netCalorificValue":  8000,
+                      "density":  null,
+                      "efficiencyPercent":  70,
+                      "lpgConversionFactor":  0.522,
+                      "co2Factor":  3.270
+                  },
+                  {
+                      "group":  "Solid",
+                      "name":  "Met / foundry coke",
+                      "unit":  "kg",
+                      "netCalorificValue":  6500,
+                      "density":  null,
+                      "efficiencyPercent":  60,
+                      "lpgConversionFactor":  0.363,
+                      "co2Factor":  2.910
+                  },
+                  {
+                      "group":  "Solid",
+                      "name":  "Firewood",
+                      "unit":  "kg",
+                      "netCalorificValue":  3000,
+                      "density":  null,
+                      "efficiencyPercent":  55,
+                      "lpgConversionFactor":  0.154,
+                      "co2Factor":  null
+                  },
+                  {
+                      "group":  "Solid",
+                      "name":  "Biomass briquettes / pellets",
+                      "unit":  "kg",
+                      "netCalorificValue":  3800,
+                      "density":  null,
+                      "efficiencyPercent":  65,
+                      "lpgConversionFactor":  0.230,
+                      "co2Factor":  null
+                  },
+                  {
+                      "group":  "Solid",
+                      "name":  "Rice husk",
+                      "unit":  "kg",
+                      "netCalorificValue":  3200,
+                      "density":  null,
+                      "efficiencyPercent":  60,
+                      "lpgConversionFactor":  0.179,
+                      "co2Factor":  null
+                  },
+                  {
+                      "group":  "Solid",
+                      "name":  "Bagasse",
+                      "unit":  "kg",
+                      "netCalorificValue":  2200,
+                      "density":  null,
+                      "efficiencyPercent":  60,
+                      "lpgConversionFactor":  0.123,
+                      "co2Factor":  null
+                  },
+                  {
+                      "group":  "Solid",
+                      "name":  "Saw dust / wood chips",
+                      "unit":  "kg",
+                      "netCalorificValue":  3000,
+                      "density":  null,
+                      "efficiencyPercent":  60,
+                      "lpgConversionFactor":  0.168,
+                      "co2Factor":  null
+                  },
+                  {
+                      "group":  "Solid",
+                      "name":  "Groundnut / coconut shell",
+                      "unit":  "kg",
+                      "netCalorificValue":  4000,
+                      "density":  null,
+                      "efficiencyPercent":  60,
+                      "lpgConversionFactor":  0.224,
+                      "co2Factor":  null
+                  },
+                  {
+                      "group":  "Solid",
+                      "name":  "Agro-waste (mustard husk, cotton stalk)",
+                      "unit":  "kg",
+                      "netCalorificValue":  3500,
+                      "density":  null,
+                      "efficiencyPercent":  60,
+                      "lpgConversionFactor":  0.196,
+                      "co2Factor":  null
+                  },
+                  {
+                      "group":  "Solid",
+                      "name":  "Charcoal",
+                      "unit":  "kg",
+                      "netCalorificValue":  6500,
+                      "density":  null,
+                      "efficiencyPercent":  60,
+                      "lpgConversionFactor":  0.363,
+                      "co2Factor":  null
+                  },
+                  {
+                      "group":  "Solid",
+                      "name":  "Cow-dung cake",
+                      "unit":  "kg",
+                      "netCalorificValue":  2000,
+                      "density":  null,
+                      "efficiencyPercent":  50,
+                      "lpgConversionFactor":  0.093,
+                      "co2Factor":  null
+                  },
+                  {
+                      "group":  "Solid",
+                      "name":  "RDF / MSW pellets",
+                      "unit":  "kg",
+                      "netCalorificValue":  3000,
+                      "density":  null,
+                      "efficiencyPercent":  60,
+                      "lpgConversionFactor":  0.168,
+                      "co2Factor":  0.900
+                  },
+                  {
+                      "group":  "Electric",
+                      "name":  "Electricity (resistance / induction heating)",
+                      "unit":  "kWh",
+                      "netCalorificValue":  860,
+                      "density":  null,
+                      "efficiencyPercent":  95,
+                      "lpgConversionFactor":  0.076,
+                      "co2Factor":  0.716
+                  },
+                  {
+                      "group":  "Gaseous",
+                      "name":  "LPG (cylinder / bulk)",
+                      "unit":  "kg",
+                      "netCalorificValue":  11300,
+                      "density":  0.52,
+                      "efficiencyPercent":  95,
+                      "lpgConversionFactor":  null,
+                      "co2Factor":  2.982
+                  },
+                  {
+                      "group":  "Gaseous",
+                      "name":  "PNG / natural gas",
+                      "unit":  "SCM",
+                      "netCalorificValue":  8500,
+                      "density":  null,
+                      "efficiencyPercent":  95,
+                      "lpgConversionFactor":  null,
+                      "co2Factor":  1.900
+                  },
+                  {
+                      "group":  "Gaseous",
+                      "name":  "CNG (cascade)",
+                      "unit":  "kg",
+                      "netCalorificValue":  11900,
+                      "density":  null,
+                      "efficiencyPercent":  95,
+                      "lpgConversionFactor":  null,
+                      "co2Factor":  2.750
+                  },
+                  {
+                      "group":  "Gaseous",
+                      "name":  "Propane (industrial)",
+                      "unit":  "kg",
+                      "netCalorificValue":  11000,
+                      "density":  null,
+                      "efficiencyPercent":  95,
+                      "lpgConversionFactor":  null,
+                      "co2Factor":  2.990
+                  },
+                  {
+                      "group":  "Gaseous",
+                      "name":  "Biogas / producer gas",
+                      "unit":  "SCM",
+                      "netCalorificValue":  5000,
+                      "density":  null,
+                      "efficiencyPercent":  90,
+                      "lpgConversionFactor":  null,
+                      "co2Factor":  null
+                  }
+              ]
+}

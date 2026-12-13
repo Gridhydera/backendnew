@@ -1,0 +1,141 @@
+import {config} from 'dotenv';
+import {resolve} from 'node:path';
+import {createHash} from 'node:crypto';
+import {PrismaService} from '../src/database/prisma.service';
+import masterData from './master-seed-data.json';
+
+config({path:resolve(__dirname,'../.env')});
+
+type MasterRecord={kind:string;code:string;data:Record<string,unknown>};
+const id=(organizationId:string,kind:string,code:string)=>createHash('sha256').update(`grid:${organizationId}:${kind}:${code}`).digest('hex').slice(0,32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,'$1-$2-$3-$4-$5');
+const slug=(value:string)=>value.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/&/g,' and ').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'other';
+const stamp=(value:string)=>value.toUpperCase().replace(/[^A-Z0-9]+/g,'-').replace(/^-|-$/g,'');
+
+async function main(){
+ const email=process.env.ADMIN_EMAIL?.trim().toLowerCase();
+ if(!email)throw new Error('ADMIN_EMAIL is required to locate the existing organisation.');
+ const prisma=new PrismaService();await prisma.$connect();
+ try{
+  const admin=await prisma.user.findUnique({where:{email}});
+  if(!admin)throw new Error('The configured Admin account was not found. Run the initial seed first.');
+  const organizationId=admin.organizationId;
+  let inserted=0,existing=0;
+  await prisma.$transaction(async tx=>{
+   const ensure=async(kind:string,code:string,data:Record<string,unknown>)=>{
+    const found=await tx.resource.findFirst({where:{organizationId,kind,code}});
+    if(found){
+     // Early backfills stored inactive plant types' source flag only in JSON,
+     // while Resource.active kept its default. Repair that one metadata field
+     // only when no API audit event exists for the row, so Admin edits survive.
+     if(kind==='master:plant-types'&&typeof data.active==='boolean'&&found.active!==data.active){
+      const activity=await tx.auditEvent.findFirst({where:{organizationId,entityId:found.id}});
+      if(!activity)await tx.resource.update({where:{id:found.id},data:{active:data.active}});
+     }
+     existing++;return found.id;
+    }
+    const rowId=id(organizationId,kind,code);
+    await tx.resource.create({data:{id:rowId,organizationId,kind,code,active:typeof data.active==='boolean'?data.active:true,data:JSON.parse(JSON.stringify(data)),createdBy:admin.id,updatedBy:admin.id}});
+    inserted++;return rowId;
+   };
+   const toMaster=(key:string,code:string,data:Record<string,unknown>):MasterRecord=>({kind:`master:${key}`,code,data});
+
+   // Base vocabulary first so all foreign keys below resolve to persisted IDs.
+   const units=new Map<string,string>();
+   const unitValues=[
+    ['L','Litre','volume',1],['KL','Kilolitre','volume',1000],['kg','Kilogram','mass',1],
+    ['kWh','Kilowatt-hour','energy',1],['SCM','Standard cubic metre','volume',1],
+   ] as const;
+   for(let i=0;i<unitValues.length;i++){
+    const [code,name,dimension,multiplier]=unitValues[i];
+    const unitId=await ensure('master:units',code,{name,dimension,conversionMultiplier:multiplier,...(code==='KL'?{baseUnitCode:'L'}:{}),active:true,sortOrder:i});
+    units.set(code,unitId);
+   }
+   const groups=new Map<string,string>();
+   for(const [sortOrder,[code,name]] of ['liquid','solid','electric','gaseous'].map((code,i)=>[i,[code,['Liquid','Solid','Electric','Gaseous'][i]] as const] as const)){
+    groups.set(code,await ensure('master:fuel-groups',code,{name,active:true,sortOrder}));
+   }
+
+   // Initial operational masters already declared by the original seed.
+   const simple:MasterRecord[]=[];
+   for(const [code,name] of [['ind','Industrial'],['retail','Retail Business'],['teaas','SAAS / TEaaS']] as const)
+    simple.push(toMaster('lead-types',code,{name,active:true,sortOrder:simple.length}));
+   simple.push(toMaster('lead-sources','inbound',{name:'Website / inbound',active:true,sortOrder:0}));
+   const cadence:Record<string,number>={New:2,Contacted:3,Qualified:7,'Site Survey':7,'Proposal Sent':3,Negotiation:2,'On Hold':30,Won:0,Lost:0};
+   const points:Record<string,number>={New:2,Contacted:5,Qualified:8,'Site Survey':12,'Proposal Sent':15,Negotiation:18,'On Hold':3,Won:20,Lost:0};
+   for(const [code,followUpDays] of Object.entries(cadence))simple.push(toMaster('lead-stages',code,{name:code,closesLead:['Won','Lost'].includes(code),points:points[code],followUpDays,active:true,sortOrder:simple.length}));
+   for(const [code,name] of [['todo','To do'],['week','This week'],['prog','In progress'],['done','Done']] as const)simple.push(toMaster('task-statuses',code,{name,systemStateCode:code,completesTask:code==='done',active:true,sortOrder:simple.length}));
+   for(const [rank,name] of ['Urgent','High','Medium','Low'].entries())simple.push(toMaster('task-priorities',name,{name,rank:rank+1,active:true,sortOrder:rank}));
+   simple.push(toMaster('equipment-types','boiler',{name:'Boiler',active:true,sortOrder:0,specificationFields:{}}));
+   simple.push(toMaster('equipment-types','tfh',{name:'Thermic fluid heater',active:true,sortOrder:1,specificationFields:{}}));
+   for(const [key,code,name] of [
+    ['visit-outcomes','positive','Positive'],['next-step-types','follow-up','Follow up'],['vendor-types','OEM','OEM'],
+    ['vendor-categories','general','General'],['item-categories','equipment','Equipment'],
+   ] as const)simple.push(toMaster(key,code,{name,active:true,sortOrder:0}));
+   const leaveDefaults:Record<string,{annualEntitlement:number;accrualMethod:string;balanceTracked:boolean}>={
+    Casual:{annualEntitlement:6,accrualMethod:'yearly',balanceTracked:true},Sick:{annualEntitlement:6,accrualMethod:'yearly',balanceTracked:true},
+    Earned:{annualEntitlement:12,accrualMethod:'monthly',balanceTracked:true},WFH:{annualEntitlement:1,accrualMethod:'yearly',balanceTracked:false},
+    Emergency:{annualEntitlement:0,accrualMethod:'yearly',balanceTracked:false},CompOff:{annualEntitlement:0,accrualMethod:'yearly',balanceTracked:true},
+   };
+   for(const [code,value] of Object.entries(leaveDefaults))simple.push(toMaster('leave-types',code,{name:code,paid:!['Emergency'].includes(code),balanceTracked:value.balanceTracked,active:true,sortOrder:simple.length}));
+   for(const value of simple)await ensure(value.kind,value.code,value.data);
+
+   const unitCodes=new Set<string>(unitValues.map(([code])=>code));
+   const needUnits=[...new Set(masterData.fuels.map(fuel=>fuel.unit))];
+   for(const code of needUnits)if(!unitCodes.has(code))throw new Error(`Missing seed unit ${code}`);
+   const fuelGroupId=new Map<string,string>(groups);
+   const industryIds=new Map<string,string>();
+   const plants=masterData.plants;
+   for(let index=0;index<plants.length;index++){
+    const plant=plants[index],code=slug(plant.name);
+    industryIds.set(plant.name,await ensure('master:industries',code,{name:plant.name,active:true,sortOrder:index}));
+   }
+   const plantIds=new Map<string,string>();
+   for(let index=0;index<plants.length;index++){
+    const plant=plants[index],code=slug(plant.name);
+    plantIds.set(plant.name,await ensure('master:plant-types',code,{name:plant.name,industryId:industryIds.get(plant.name),otherAllowed:false,active:plant.active,sortOrder:index}));
+   }
+
+   // Equipment records include the conversion notes already in the Masters HTML.
+   const equipmentByName=new Map<string,string>();
+   const equipmentRows=new Map<string,{group:string;typicalFuel:string;gasSideChange:string}>();
+   for(const item of masterData.equipment)equipmentRows.set(item.name,{group:item.group,typicalFuel:item.typicalFuel,gasSideChange:item.gasSideChange});
+   for(const plant of plants)for(const name of plant.equipment)if(!equipmentRows.has(name))equipmentRows.set(name,{group:'Plant-specific',typicalFuel:'',gasSideChange:''});
+   let equipmentOrder=0;
+   for(const [name,details] of equipmentRows){
+    const code=name==='Boiler'?'boiler':name==='Thermic fluid heater'?'tfh':slug(name);
+    const equipmentId=await ensure('master:equipment-types',code,{name,active:true,sortOrder:equipmentOrder++,specificationFields:details});
+    equipmentByName.set(name,equipmentId);
+   }
+   let mapOrder=0;
+   for(const plant of plants){
+    for(const name of plant.equipment){
+     const equipmentId=equipmentByName.get(name);
+     if(!equipmentId)throw new Error(`Missing equipment seed record ${name}`);
+     const mapCode=`${slug(plant.name)}--${slug(name)}`;
+     await ensure('master:plant-equipment-mappings',mapCode,{plantTypeId:plantIds.get(plant.name),equipmentTypeId:equipmentId,active:true,sortOrder:mapOrder++});
+    }
+   }
+
+   const uniqueGroups=new Map<string,string>();
+   for(const fuel of masterData.fuels){
+    const code=slug(fuel.group);
+    if(!uniqueGroups.has(code))uniqueGroups.set(code,fuelGroupId.get(code)||'');
+   }
+   const fuelCodes=new Set<string>();
+   for(let index=0;index<masterData.fuels.length;index++){
+    const fuel=masterData.fuels[index],code=fuel.name==='Furnace oil (FO)'?'FO':stamp(fuel.name);
+    if(fuelCodes.has(code))continue;fuelCodes.add(code);
+    const groupId=uniqueGroups.get(slug(fuel.group)),unitId=units.get(fuel.unit);
+    if(!groupId||!unitId)throw new Error(`Unresolved fuel reference for ${fuel.name}`);
+    await ensure('master:fuels',code,{name:fuel.name,fuelGroupId:groupId,unitId,...(fuel.density===null?{}:{density:fuel.density}),...(fuel.netCalorificValue===null?{}:{netCalorificValue:fuel.netCalorificValue}),...(fuel.efficiencyPercent===null?{}:{efficiencyPercent:fuel.efficiencyPercent}),...(fuel.lpgConversionFactor===null?{}:{lpgConversionFactor:fuel.lpgConversionFactor}),...(fuel.co2Factor===null?{}:{co2Factor:fuel.co2Factor}),active:true,sortOrder:index});
+   }
+   for(let index=0;index<masterData.equipment.length;index++){
+    const item=masterData.equipment[index],code=item.name==='Boiler'?'boiler':item.name==='Thermic fluid heater'?'tfh':slug(item.name);
+    await ensure('master:equipment-types',code,{name:item.name,active:true,sortOrder:index,specificationFields:{group:item.group,typicalFuel:item.typicalFuel,gasSideChange:item.gasSideChange}});
+   }
+  },{timeout:60000});
+  console.log(`Masters seed complete: ${inserted} inserted, ${existing} existing left unchanged.`);
+ }finally{await prisma.$disconnect();}
+}
+
+main().catch(error=>{console.error(error.message);process.exitCode=1;});
