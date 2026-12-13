@@ -9,6 +9,8 @@ import {saveLead,syncFollowUp,stageOf,cadence} from '../leads/leads.service';
 import {calculate,calculateProposal,effectivePrice,proposalSizing} from '../leads/calculations';
 import {stock,createMovement,inventoryAction} from '../inventory/inventory.service';
 import {createLeave,leaveAction,balance,recordAttendance,attendance,visitAction,queue,reminder,publish} from './workflow.service';
+import {changeReportingTimings,resolveSchedule,timingResult,validTimingDate} from './reporting-timings';
+import {zonedTime} from '../../common/clock';
 const unsupported=(message:string):never=>{throw new NotImplementedException({code:'NOT_IMPLEMENTED',message});};
 const publicKinds=['leads','tasks','vendors','items','employees','offices','warehouses','roles','announcements','comments','proposals','proposal-templates','document-templates','notification-templates','price-bases','priority-rules','follow-up-rules','holidays','notes','item-requests','purchase-orders','reporting-timings','comp-off-claims','visits','reminders','notifications','jobs','quotes','field','leave','attendance','inventory','comp-off','today','dashboard','reports','masters','trash','activity','settings','search','files'];
 function get(g:Graph,kind:string,id:string,deleted=false){const r=g.get(kind,id,deleted);assertAccess(g,r);return r;}
@@ -89,6 +91,31 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   }
  }
  if(path==='/visits/check-in')return visitAction(g,undefined,'check-in',b);
+ if(path==='/reporting-timings/check'){
+  const employee=g.get('employees',q.employeeId);if(!canSee(g,employee))throw new ForbiddenException('Record access denied');
+  if(!validTimingDate(String(q.date||'')))throw new BadRequestException('Select a valid attendance date');
+  const schedule=resolveSchedule(g.list('reporting-timings'),employee.id,String(q.date));
+  const day=new Date(String(q.date)+'T12:00:00Z').getUTCDay();
+  const holiday=g.list('holidays').some(h=>h.date===q.date&&(!h.officeIds?.length||h.officeIds.includes(employee.officeId)));
+  const leave=g.list('leave-requests').some(l=>l.employeeId===employee.id&&['Approved','Re-approved'].includes(l.status)&&l.fromDate<=String(q.date)&&l.toDate>=String(q.date));
+  const active=Array.isArray(schedule.workingDays)&&schedule.workingDays.includes(day)&&!holiday&&!leave;
+  const checkIn=q.checkIn?String(q.checkIn):null,checkOut=q.checkOut?String(q.checkOut):null;
+  for(const value of [checkIn,checkOut])if(value&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))throw new BadRequestException('Check-in and check-out must use HH:mm');
+  const calculated=timingResult(g,schedule,String(q.date),checkIn?zonedTime(String(q.date),checkIn,g.timezone):null,checkOut?zonedTime((Number(schedule.endTime.slice(0,2))*60+Number(schedule.endTime.slice(3))<=Number(schedule.startTime.slice(0,2))*60+Number(schedule.startTime.slice(3)))?plusDays(String(q.date),1):String(q.date),checkOut,g.timezone):null);
+  return {...calculated,active,holiday,leave,schedule};
+ }
+ if(path==='/reporting-timings'&&method==='PUT')return changeReportingTimings(g,b.effectiveFrom,b.updates);
+ if(path==='/reporting-timings'&&read){
+  const date=String(q.effectiveOn||today(g.timezone));if(!validTimingDate(date))throw new BadRequestException('Select a valid effective date');
+  const roles=g.list('roles'),offices=g.list('offices');
+  const rows=permitted(g,'employees').filter(e=>!q.employeeId||e.id===q.employeeId).filter(e=>!q.officeId||e.officeId===q.officeId).map(employee=>{
+   const schedule=resolveSchedule(g.list('reporting-timings'),employee.id,date);
+   const role=roles.find(r=>r.id===employee.roleId),office=offices.find(o=>o.id===employee.officeId);
+   return {employeeId:employee.id,employeeName:employee.fullName,employeeVersion:employee.version,active:employee.active!==false,roleId:employee.roleId||null,roleName:role?.name||role?.code||'Unassigned',roleCode:role?.code||role?.name||'',officeId:employee.officeId||null,officeName:office?.name||'Unassigned',...schedule,sourceVersion:schedule.version||0};
+  });
+  const result=listResult(rows,q);
+  return {...result,meta:{...result.meta,organizationDate:today(g.timezone),timezone:g.timezone}};
+ }
  if(root==='visits'&&['outcome','check-out'].includes(action)){get(g,'visits',p.id);return visitAction(g,p.id,action,b);}
  if(path==='/field/location-batches'){
   required(b,'points');if(b.points.length>1000)throw new BadRequestException('At most 1000 points');
@@ -253,7 +280,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   const modules=new Set<string>();for(const grant of b.permissions||[]){if(!publicKinds.includes(grant.moduleCode))throw new BadRequestException('Unknown permission module: '+grant.moduleCode);if(modules.has(grant.moduleCode))throw new BadRequestException('Duplicate permission module: '+grant.moduleCode);modules.add(grant.moduleCode);}
   return g.update(r,b);
  }
- if(path==='/reporting-timings/{employeeId}'){g.admin();g.get('employees',p.employeeId);const existing=g.list('reporting-timings').find(x=>x.employeeId===p.employeeId&&x.effectiveFrom===b.effectiveFrom);return existing?g.update(existing,b):g.create('reporting-timings',{...b,employeeId:p.employeeId});}
+ if(path==='/reporting-timings/{employeeId}')return changeReportingTimings(g,b.effectiveFrom,[{employeeId:p.employeeId,version:b.version,changes:{startTime:b.startTime,endTime:b.endTime,graceMinutes:b.graceMinutes,workingDays:b.workingDays}}]);
  if(path==='/price-bases/effective'){const row=effectivePrice(g.list('price-bases'),q.asOfDate);if(!row)throw new BadRequestException('No effective price record');return row;}
  if(root==='follow-up-rules'&&p.stageId&&method==='PUT'){g.admin();const r=g.list(root).find(r=>r.stageId===p.stageId);return r?g.update(r,b):g.create(root,{...b,stageId:p.stageId});}
  if(action==='recalculate'){

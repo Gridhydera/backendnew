@@ -3,6 +3,7 @@ import {Graph,today,plusDays} from '../../common/graph';
 import {Data,RecordRow} from '../../common/types';
 import {canSee} from './access';
 import {attendance} from './workflow.service';
+import {resolveSchedule} from './reporting-timings';
 import definitions from '../../../assets/report-definitions.json';
 function matches(row:Data,criteria:any[]=[]):boolean{
  return criteria.every(([key,value])=>{
@@ -55,7 +56,7 @@ export function reportRows(g:Graph,id:string,b:Data):Data[]{
   const from=b.fromDate||b.asOfDate||today(g.timezone),to=b.toDate||from;
   if((Date.parse(to)-Date.parse(from))/864e5>366)throw new BadRequestException('Attendance report range must be <=366 days');
   const rows:Data[]=[];
-  for(let d=from;d<=to;d=plusDays(d,1))for(const e of available('employees')){const a=attendance(g,e,d),schedule=g.list('reporting-timings').find(x=>x.employeeId===e.id);rows.push({sno:rows.length+1,d,wk:month(d),p:e.fullName,off:label('offices',e.officeId),mgr:label('employees',e.reportingManagerId),sch:schedule?.startTime||'09:30',cin:a.checkInAt,late:a.lateMinutes||0,hrs:a.checkOutAt&&a.checkInAt?(Date.parse(a.checkOutAt)-Date.parse(a.checkInAt))/3600000:null,st:({present:'Present',late:'Late',leave:'Leave',absent:'Absent',off:'Week off',holiday:'Holiday',future:'Future'} as Data)[a.status],by:''});}
+  for(let d=from;d<=to;d=plusDays(d,1))for(const e of available('employees')){const a=attendance(g,e,d),schedule=resolveSchedule(g.list('reporting-timings'),e.id,d);rows.push({sno:rows.length+1,d,wk:month(d),p:e.fullName,off:label('offices',e.officeId),mgr:label('employees',e.reportingManagerId),sch:schedule.startTime,cin:a.checkInAt,late:a.lateMinutes||0,early:a.earlyLeaveMinutes||0,hrs:a.checkOutAt&&a.checkInAt?(Date.parse(a.checkOutAt)-Date.parse(a.checkInAt))/3600000:null,st:({present:'Present',late:'Late',leave:'Leave',absent:'Absent',off:'Week off',holiday:'Holiday',future:'Future'} as Data)[a.status],by:''});}
   return rows;
  }
  if(id==='8')return available('leave-requests').map(l=>({id:l.code||l.id,p:label('employees',l.employeeId),ty:label('master:leave-types',l.leaveTypeId),f:l.fromDate,t:l.toDate,days:l.days,m:month(l.fromDate),st:l.status,ap:label('employees',l.approvedBy),ap_on:date(l.approvedAt),why:l.reason}));

@@ -35,6 +35,13 @@ export function validateBody(op:Operation,body:Data,masterType?:string):Data{
   if(!result.success)throw new BadRequestException({code:'VALIDATION_ERROR',message:'Invalid request fields',fields:result.error.flatten()});
   return result.data;
  }
+ if(op.path==='/api/v1/reporting-timings'&&op.method==='PUT'){
+  const changes=z.object({startTime:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),endTime:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),graceMinutes:z.number().int().min(0).max(180).optional(),workingDays:z.array(z.number().int().min(0).max(6)).min(1).max(7).optional()}).strict().refine(x=>Object.keys(x).length>0,'Select at least one field');
+  const update=z.object({employeeId:z.string().min(1).max(191),version:z.number().int().min(0),changes}).strict();
+  const result=z.object({effectiveFrom:z.iso.date(),updates:z.array(update).min(1).max(200)}).strict().refine(x=>new Set(x.updates.map(u=>u.employeeId)).size===x.updates.length,'Each employee may appear only once').safeParse(body);
+  if(!result.success)throw new BadRequestException({code:'VALIDATION_ERROR',message:'Invalid reporting timing update',fields:result.error.flatten()});
+  return result.data;
+ }
  if(op.path==='/api/v1/field/location-batches'){
   const point=z.object({timestamp:z.iso.datetime(),latitude:z.coerce.number().min(-90).max(90),longitude:z.coerce.number().min(-180).max(180),accuracyMetres:z.coerce.number().nonnegative().optional(),speedMetresPerSecond:z.coerce.number().nonnegative().optional(),visitId:z.string().optional()}).strict();
   const result=z.object({points:z.array(point).min(1).max(1000),deviceId:z.string().max(191).optional()}).strict().safeParse(body);

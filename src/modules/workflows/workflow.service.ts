@@ -1,6 +1,7 @@
 import {BadRequestException,ConflictException} from '@nestjs/common';
 import {Graph,required,today,plusDays,changedVersion,finite,positive} from '../../common/graph';
 import {zonedTime} from '../../common/clock';
+import {resolveSchedule,timingResult} from './reporting-timings';
 import {Data,RecordRow} from '../../common/types';
 import {syncFollowUp,stageOf} from '../leads/leads.service';
 function workingDays(g:Graph,employeeId:string,from:string,to:string,half=false){
@@ -8,11 +9,11 @@ function workingDays(g:Graph,employeeId:string,from:string,to:string,half=false)
  if(to<from)throw new BadRequestException('End date precedes start date');
  if((Date.parse(to)-Date.parse(from))/864e5>366)throw new BadRequestException('Date range too large');
  const employee=g.get('employees',employeeId);
- const schedule=g.list('reporting-timings').find(x=>x.employeeId===employeeId);
  let count=0;
  for(let d=from;d<=to;d=plusDays(d,1)){
+  const schedule=resolveSchedule(g.list('reporting-timings'),employeeId,d);
   const weekday=new Date(d+'T12:00:00Z').getUTCDay();
-  if((schedule?.workingDays||[1,2,3,4,5,6]).includes(weekday)&&!g.list('holidays').some(h=>h.date===d&&(!h.officeIds?.length||h.officeIds.includes(employee.officeId))))count++;
+  if(schedule.workingDays.includes(weekday)&&!g.list('holidays').some(h=>h.date===d&&(!h.officeIds?.length||h.officeIds.includes(employee.officeId))))count++;
   if(count>366)throw new BadRequestException('Date range too large');
  }
  if(half){if(from!==to)throw new BadRequestException('Half day must be a single day');return count?0.5:0;}return count;
@@ -63,28 +64,31 @@ export function leaveAction(g:Graph,id:string,action:string,b:Data){
  return g.update(r,{status,approvedBy:g.actor.id,approvedName:g.actor.fullName,approvedAt:new Date().toISOString(),rejectedDate:status==='Rejected'?today(g.timezone):r.rejectedDate,journey:[...(r.journey||[]),{action,by:g.actor.id,at:new Date().toISOString(),reason:b.reason||b.note||''}]},false);
 }
 export function attendance(g:Graph,employee:RecordRow,date:string){
- const schedule=g.list('reporting-timings').filter(x=>x.employeeId===employee.id&&x.effectiveFrom<=date).sort((a,b)=>b.effectiveFrom.localeCompare(a.effectiveFrom))[0];
+ const schedule=resolveSchedule(g.list('reporting-timings'),employee.id,date);
  const events=g.list('attendance').filter(x=>x.employeeId===employee.id&&x.date===date);
  const leave=g.list('leave-requests').find(x=>x.employeeId===employee.id&&['Approved','Re-approved'].includes(x.status)&&x.fromDate<=date&&x.toDate>=date);
  const holiday=g.list('holidays').find(h=>h.date===date&&(!h.officeIds?.length||h.officeIds.includes(employee.officeId)));
  if(leave)return {employeeId:employee.id,date,status:'leave',leaveId:leave.id};
  if(holiday)return {employeeId:employee.id,date,status:'holiday',holidayId:holiday.id};
  const weekday=new Date(date+'T12:00:00Z').getUTCDay();
- if(!(schedule?.workingDays||[1,2,3,4,5,6]).includes(weekday))return {employeeId:employee.id,date,status:'off'};
+ if(!schedule.workingDays.includes(weekday))return {employeeId:employee.id,date,status:'off'};
  if(date>today(g.timezone))return {employeeId:employee.id,date,status:'future'};
  const regularised=g.list('attendance-regularisations').filter(x=>x.employeeId===employee.id&&x.date===date&&x.status==='Approved').sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))[0];
  const checkIn=regularised?.checkInAt?{createdAt:regularised.checkInAt}:events.find(x=>x.type==='check-in'),checkOut=regularised?.checkOutAt?{createdAt:regularised.checkOutAt}:events.find(x=>x.type==='check-out');
  if(!checkIn)return {employeeId:employee.id,date,status:'absent'};
- const time=new Intl.DateTimeFormat('en-GB',{timeZone:g.timezone,hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(checkIn.createdAt));
- const mins=(s:string)=>{const [h,m]=s.split(':').map(Number);return h*60+m;};
- const lateness=mins(time)-mins(schedule?.startTime||'09:30');
- return {employeeId:employee.id,date,status:lateness>Number(schedule?.graceMinutes??15)?'late':'present',lateMinutes:Math.max(0,lateness),checkInAt:checkIn.createdAt,checkOutAt:checkOut?.createdAt||null};
+ const calculated=timingResult(g,schedule,date,checkIn.createdAt,checkOut?.createdAt||null);
+ return {employeeId:employee.id,date,status:calculated.late?'late':'present',lateMinutes:calculated.lateMinutes,earlyLeave:calculated.earlyLeave,earlyLeaveMinutes:calculated.earlyLeaveMinutes,checkInAt:checkIn.createdAt,checkOutAt:checkOut?.createdAt||null,schedule};
 }
 export function recordAttendance(g:Graph,type:string,b:Data){
  const employeeId=g.actor.employeeId;if(!employeeId)throw new BadRequestException('Account needs an employee profile');
- const date=today(g.timezone);const events=g.list('attendance').filter(x=>x.employeeId===employeeId&&x.date===date);
+ const date=today(g.timezone);let attendanceDate=date;
+ if(type==='check-out'){
+  const candidates=[date,plusDays(date,-1)].map(d=>({d,s:resolveSchedule(g.list('reporting-timings'),employeeId,d)})).filter(x=>x.d===date||x.s.endTime<=x.s.startTime);
+  const open=candidates.find(x=>g.list('attendance').some(e=>e.employeeId===employeeId&&e.date===x.d&&e.type==='check-in')&&!g.list('attendance').some(e=>e.employeeId===employeeId&&e.date===x.d&&e.type==='check-out'));
+  if(!open)throw new ConflictException('Check in first');attendanceDate=open.d;
+ }
+ const events=g.list('attendance').filter(x=>x.employeeId===employeeId&&x.date===attendanceDate);
  if(events.some(x=>x.type===type))throw new ConflictException('Already '+type);
- if(type==='check-out'&&!events.some(x=>x.type==='check-in'))throw new ConflictException('Check in first');
  if(type==='check-in'){
   required(b,'officeId');const office=g.get('offices',b.officeId);
   if(b.latitude!=null&&b.longitude!=null&&office.latitude!=null&&office.longitude!=null){
@@ -92,7 +96,7 @@ export function recordAttendance(g:Graph,type:string,b:Data){
    if(metres>Number(office.geofenceRadiusMetres||120)&&!office.allowOutsideCheckIn&&!b.outsideRadiusReason)throw new BadRequestException('Outside office radius. A reason is required.');
   }else if(!b.locationUnavailableReason)throw new BadRequestException('Provide location or locationUnavailableReason');
  }
- return g.create('attendance',{...b,type,date,employeeId,ownerId:employeeId});
+ return g.create('attendance',{...b,type,date:attendanceDate,employeeId,ownerId:employeeId});
 }
 export function distance(lat1:number,lon1:number,lat2:number,lon2:number){
  for(const [v,max] of [[lat1,90],[lat2,90],[lon1,180],[lon2,180]])if(!Number.isFinite(v)||Math.abs(v)>max)throw new BadRequestException('Invalid coordinates');

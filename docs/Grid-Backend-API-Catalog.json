@@ -1,7 +1,7 @@
 {
   "status": "proposed-not-implemented",
   "basePath": "/api/v1",
-  "endpointCount": 302,
+  "endpointCount": 305,
   "masterTypeCount": 36,
   "fieldGroups": {
     "Lead": "companyName*, leadTypeId*, sourceId*, gstin, pan, cin, udyam, industryId, plantTypeId, otherPlantType, city, stateId, address, contactName, designation, phone, email, ownerId, siteLatitude, siteLongitude, siteAddress, equipment[], fuelId, otherFuel, dailyConsumption, dailyConsumptionMax, dailyUnitId, monthlyConsumption, monthlyUnitId, customerFuelPrice, operatingHoursPerDay, workingDaysPerMonth, plantMobilityId, consumptionNotes, notes, retailBusinessTypeId, cylinderLines[], thermalEquipment[], currentFuelQuantity, currentFuelUnitId, currentFuelPrice, steamTariff, heatTariff, proposedFuelIds[], biomassTypeId, tenureYears",
@@ -2485,6 +2485,30 @@
       "path": "/api/v1/jobs/{jobId}/retry",
       "fields": "version*, reason",
       "response": "Job requeued",
+      "access": "Admin"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "GET",
+      "path": "/api/v1/reporting-timings/check",
+      "fields": "Query: employeeId, date, checkIn, checkOut",
+      "response": "Effective schedule and attendance calculation",
+      "access": "Reporting timings read"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "GET",
+      "path": "/api/v1/reporting-timings/history",
+      "fields": "Query: PageQuery",
+      "response": "Persisted timing audit history",
+      "access": "Reporting timings read"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "PUT",
+      "path": "/api/v1/reporting-timings",
+      "fields": "Bulk reporting timing update",
+      "response": "Transactional schedule updates",
       "access": "Admin"
     }
   ]

@@ -1,7 +1,7 @@
 import {Graph,today} from '../../common/graph';
 import {Data} from '../../common/types';
 import {canSee} from './access';
-import {distance} from './workflow.service';
+import {attendance,distance} from './workflow.service';
 export function fieldSummary(g:Graph,q:Data){
  const from=q.fromDate||q.date||today(g.timezone),to=q.toDate||q.date||from,policy=g.setting('field-policy');
  const employees=g.list('employees').filter(e=>canSee(g,e)&&(!q.employeeId||q.employeeId===e.id)&&(!q.officeId||q.officeId===e.officeId));
@@ -19,6 +19,6 @@ export function fieldSummary(g:Graph,q:Data){
    if(minutes>=Number(policy.unplannedStopMinutes||10)&&!nearCustomer){stops.push({from:a.timestamp,to:b.timestamp,minutes,latitude:a.latitude,longitude:a.longitude});start=end;}
   }
   const latest=points.at(-1),signalAgeMinutes=latest?(Date.now()-Date.parse(latest.timestamp))/60000:null;
-  return {employeeId:e.id,name:e.fullName,fromDate:from,toDate:to,visits:visits.length,completedVisits:visits.filter(v=>v.status==='completed').length,insideRadius:visits.filter(v=>v.insideRadius).length,minutesAtCustomers,recordedDistanceKm:metres/1000,distanceMethod:'Haversine distance between received GPS samples; not a road-routing estimate',unplannedStops:stops,signalAgeMinutes,missingSignal:signalAgeMinutes!=null&&signalAgeMinutes>Number(policy.missingSignalMinutes||30),points,visitRecords:visits};
+  return {employeeId:e.id,name:e.fullName,fromDate:from,toDate:to,attendance:attendance(g,e,from),visits:visits.length,completedVisits:visits.filter(v=>v.status==='completed').length,insideRadius:visits.filter(v=>v.insideRadius).length,minutesAtCustomers,recordedDistanceKm:metres/1000,distanceMethod:'Haversine distance between received GPS samples; not a road-routing estimate',unplannedStops:stops,signalAgeMinutes,missingSignal:signalAgeMinutes!=null&&signalAgeMinutes>Number(policy.missingSignalMinutes||30),points,visitRecords:visits};
  });
 }

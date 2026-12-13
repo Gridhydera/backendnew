@@ -87,6 +87,33 @@ test('Nest HTTP integration with an in-memory Prisma test double',async t=>{
    assert.deepEqual(reloaded.body.data,[grant]);
    assert.deepEqual((await agent.get('/api/v1/users?page=1&pageSize=20').expect(200)).body.data.map((row:any)=>row.userId).filter(Boolean).sort(),['admin','member']);
   });
+  await t.test('reporting timings save atomically, keep untouched fields, and return persisted audit and notification records',async()=>{
+   const schedules=await agent.get('/api/v1/reporting-timings?page=1&pageSize=200&effectiveOn=2026-12-14').expect(200);
+   const before=schedules.body.data.find((row:any)=>row.employeeId==='employee-member');assert.ok(before);assert.equal(before.startTime,'09:30');assert.equal(before.endTime,'18:30');
+   await agent.put('/api/v1/reporting-timings').send({effectiveFrom:'2026-12-14',updates:[{employeeId:'employee-member',version:0,changes:{startTime:'08:30'}}]}).expect(401);
+   const saved=await agent.put('/api/v1/reporting-timings').set('x-csrf-token',csrf).send({effectiveFrom:'2026-12-14',updates:[{employeeId:'employee-member',version:0,changes:{startTime:'08:30'}}]}).expect(200);
+   assert.equal(saved.body.data.updated,1);
+   assert.equal(saved.body.data.schedules[0].startTime,'08:30','mutation response schedule');
+   const persisted=await mock.resource.findMany({where:{organizationId:'org'}});assert.ok(persisted.some((row:any)=>row.kind==='reporting-timings'&&row.data.employeeId==='employee-member'),'schedule row must be stored by employee ID');
+   const reloaded=await agent.get('/api/v1/reporting-timings?page=1&pageSize=200&effectiveOn=2026-12-14').expect(200);
+   const after=reloaded.body.data.find((row:any)=>row.employeeId==='employee-member');assert.equal(after.startTime,'08:30',JSON.stringify({saved:saved.body.data,after}));assert.equal(after.endTime,'18:30');assert.equal(after.graceMinutes,15);assert.deepEqual(after.workingDays,[1,2,3,4,5,6]);
+   const checked=await agent.get('/api/v1/reporting-timings/check?employeeId=employee-member&date=2026-12-14&checkIn=08%3A46&checkOut=18%3A29').expect(200);
+   assert.equal(checked.body.data.late,true);assert.equal(checked.body.data.lateMinutes,16);assert.equal(checked.body.data.earlyLeaveMinutes,1);
+   const history=await agent.get('/api/v1/reporting-timings/history?page=1&pageSize=20').expect(200);assert.equal(history.body.data[0].changes.employeeName,'Member');assert.equal(history.body.data[0].changes.effectiveFrom,'2026-12-14');
+   const notice=await agent.get('/api/v1/notifications?page=1&pageSize=20').expect(200);assert.ok(notice.body.data.some((row:any)=>row.employeeId==='employee-member'&&row.effectiveFrom==='2026-12-14'));
+   await agent.put('/api/v1/reporting-timings').set('x-csrf-token',csrf).send({effectiveFrom:'2026-12-14',updates:[{employeeId:'employee-member',version:0,changes:{startTime:'08:30'}}]}).expect(409);
+   await agent.put('/api/v1/reporting-timings').set('x-csrf-token',csrf).send({effectiveFrom:'2026-12-14',updates:[{employeeId:'employee-member',version:0,changes:{graceMinutes:181}}]}).expect(400);
+   await agent.put('/api/v1/reporting-timings').set('x-csrf-token',csrf).send({effectiveFrom:'2026-12-14',updates:[{employeeId:'employee-member',version:1,changes:{graceMinutes:20}},{employeeId:'missing-employee',version:0,changes:{startTime:'07:00'}}]}).expect(404);
+   const afterFailedBulk=await agent.get('/api/v1/reporting-timings?page=1&pageSize=200&effectiveOn=2026-12-14').expect(200);assert.equal(afterFailedBulk.body.data.find((row:any)=>row.employeeId==='employee-member').graceMinutes,15);
+   const created=await agent.post('/api/v1/employees').set('x-csrf-token',csrf).send({fullName:'New Starter',workEmail:'new-starter@example.test',roleId:'role-member',officeId:'office-main'}).expect(201);
+   const createdTiming=await agent.get('/api/v1/reporting-timings?page=1&pageSize=200&effectiveOn=2026-12-14').expect(200);
+   const defaultSchedule=createdTiming.body.data.find((row:any)=>row.employeeId===created.body.data.id);assert.equal(defaultSchedule.startTime,'09:30');assert.equal(defaultSchedule.endTime,'18:30');assert.equal(defaultSchedule.graceMinutes,15);
+  });
+  await t.test('non-admin timing writes are rejected by the server',async()=>{
+   const memberAgent=request.agent(app.getHttpServer());const login=await memberAgent.post('/api/v1/auth/login').send({email:'member@example.test',password:'member-password-123'}).expect(200);
+   await memberAgent.put('/api/v1/reporting-timings').set('x-csrf-token',login.body.data.csrfToken).send({effectiveFrom:'2026-12-14',updates:[{employeeId:'employee-member',version:0,changes:{startTime:'08:30'}}]}).expect(403);
+   await memberAgent.post('/api/v1/auth/logout').set('x-csrf-token',login.body.data.csrfToken).send({}).expect(200);
+  });
   await t.test('non-admin sessions cannot list user accounts or edit role grants',async()=>{
    const memberAgent=request.agent(app.getHttpServer());
    await memberAgent.post('/api/v1/auth/login').send({email:'member@example.test',password:'member-password-123'}).expect(200);

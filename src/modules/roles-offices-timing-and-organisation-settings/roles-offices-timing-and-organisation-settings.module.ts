@@ -92,6 +92,20 @@ export class RolesOfficesTimingAndOrganisationSettingsController {
  @ApiQuery({"name":"sortOrder","required":false,"type":"string"})
  @Get("reporting-timings")
  async operation9(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Roles, offices, timing and organisation settings","method":"GET","path":"/api/v1/reporting-timings","fields":"Query: employeeId, officeId, effectiveOn","response":"Employee timing rules","access":"Admin; timing reads and office lookup scoped as required"},req,res);}
+ @ApiOperation({summary:'/api/v1/reporting-timings/check',description:'Query: employeeId, date, checkIn, checkOut | Read permission for Reporting timings'})
+ @ApiResponse({status:200,description:'Effective schedule and shared attendance timing calculation'})
+ @ApiQuery({name:'employeeId',required:true,type:'string'})
+ @ApiQuery({name:'date',required:true,type:'string'})
+ @ApiQuery({name:'checkIn',required:false,type:'string'})
+ @ApiQuery({name:'checkOut',required:false,type:'string'})
+ @Get('reporting-timings/check')
+ async operationTimingCheck(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({module:'Roles, offices, timing and organisation settings',method:'GET',path:'/api/v1/reporting-timings/check',fields:'Query: employeeId, date, checkIn, checkOut',response:'Effective schedule and attendance calculation',access:'Reporting timings read'},req,res);}
+ @ApiOperation({summary:'/api/v1/reporting-timings/history',description:'Query: page, pageSize | Reporting timings read permission'})
+ @ApiResponse({status:200,description:'Persisted timing change history'})
+ @ApiQuery({name:'page',required:false,type:'number'})
+ @ApiQuery({name:'pageSize',required:false,type:'number'})
+ @Get('reporting-timings/history')
+ async operationTimingHistory(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({module:'Roles, offices, timing and organisation settings',method:'GET',path:'/api/v1/reporting-timings/history',fields:'Query: PageQuery',response:'Persisted timing audit history',access:'Reporting timings read'},req,res);}
  @ApiOperation({"summary":"/api/v1/settings/channels","description":"— | Admin; timing reads and office lookup scoped as required"})
  @ApiResponse({"status":200,"description":"Channel settings and credential-configured flags; no secrets"})
  @ApiQuery({"name":"page","required":false,"type":"number"})
@@ -183,6 +197,11 @@ export class RolesOfficesTimingAndOrganisationSettingsController {
  @ApiBody({"schema":{"type":"object","description":"Timing except employeeId from path","properties":{"startTime":{"type":"string"},"endTime":{"type":"string"},"graceMinutes":{"type":"string"},"workingDays":{"type":"array","items":{"type":"object"}},"effectiveFrom":{"type":"string"},"version":{"type":"integer"}},"required":["startTime","endTime","graceMinutes","workingDays","effectiveFrom"],"additionalProperties":false}})
  @Put("reporting-timings/:employeeId")
  async operation22(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Roles, offices, timing and organisation settings","method":"PUT","path":"/api/v1/reporting-timings/{employeeId}","fields":"Timing except employeeId from path","response":"Effective timing version","access":"Admin; timing reads and office lookup scoped as required"},req,res);}
+ @ApiOperation({summary:'/api/v1/reporting-timings',description:'Bulk update explicitly selected timing fields for employees; Admin'})
+ @ApiResponse({status:200,description:'Transactional timing schedules and notification count'})
+ @ApiBody({schema:{type:'object',required:['effectiveFrom','updates'],properties:{effectiveFrom:{type:'string',format:'date'},updates:{type:'array',items:{type:'object',required:['employeeId','version','changes'],properties:{employeeId:{type:'string'},version:{type:'integer',minimum:0},changes:{type:'object',properties:{startTime:{type:'string'},endTime:{type:'string'},graceMinutes:{type:'integer'},workingDays:{type:'array',items:{type:'integer'}}}}}}}},additionalProperties:false}})
+ @Put('reporting-timings')
+ async operationTimingBulk(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({module:'Roles, offices, timing and organisation settings',method:'PUT',path:'/api/v1/reporting-timings',fields:'Bulk reporting timing update',response:'Transactional schedule updates',access:'Admin'},req,res);}
  @ApiOperation({"summary":"/api/v1/roles/{id}/permissions","description":"Path: id | Admin; timing reads and office lookup scoped as required"})
  @ApiParam({"name":"id","required":true})
  @ApiResponse({"status":200,"description":"Permission matrix"})

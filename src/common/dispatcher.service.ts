@@ -7,7 +7,7 @@ import {verifyWebhook} from '../modules/workflows/provider-webhooks';
 import {AuthService} from '../modules/auth/auth.service';
 import {Operation,Data} from './types';
 import {validateBody,listResult} from './input';
-import {Graph,required,changedVersion} from './graph';
+import {Graph,required,changedVersion,today} from './graph';
 import {execute} from '../modules/workflows/engine';
 import {assertAccess,canSee,redact,checkOperation} from '../modules/workflows/access';
 import {storedFile,uploadDirectory,exportFile,importPreview,importCommit} from '../modules/workflows/files';
@@ -66,6 +66,7 @@ export class DispatcherService{
     const existingAccount=await g.transaction.user.findUnique({where:{email}});
     if(existingAccount)throw new BadRequestException('This email already has a Grid account');
     const employee=g.create('employees',{...employeeFields,code:code||null});
+    if(!g.list('reporting-timings').some(t=>t.employeeId===employee.id))g.create('reporting-timings',{employeeId:employee.id,ownerId:employee.id,startTime:'09:30',endTime:'18:30',graceMinutes:15,workingDays:[1,2,3,4,5,6],effectiveFrom:today(g.timezone)});
     if(canSignIn){
      const role=g.get('roles',employee.roleId);
      await g.transaction.user.create({data:{email,fullName:employee.fullName,organizationId:g.actor.organizationId,employeeId:employee.id,passwordHash:passwordHash(password),roleCode:role.code||role.name,active:true}});
@@ -104,16 +105,18 @@ export class DispatcherService{
    else if(route.endsWith('/import/template')){
     const fields=route.startsWith('/leads')?Object.keys(catalogue.fieldGroups).includes('Lead')?catalogue.fieldGroups.Lead.split(',').map(x=>x.trim().replace(/\*/g,'')):[]:['name','vendorTypeId','categoryIds'];
     res.setHeader('Content-Type','text/csv');res.setHeader('Content-Disposition','attachment; filename="import-template.csv"');res.send(fields.join(','));return;
-   }else if(route.startsWith('/activity')||route.endsWith('/timeline')&&route.startsWith('/leads/')||route.endsWith('/history')&&route.startsWith('/masters/')||route==='/settings/history'){
+  }else if(route.startsWith('/activity')||route.endsWith('/timeline')&&route.startsWith('/leads/')||route.endsWith('/history')&&route.startsWith('/masters/')||route==='/settings/history'||route==='/reporting-timings/history'){
     const where:any={organizationId:g.actor.organizationId};
     if(p.id&&route.startsWith('/leads/')){assertAccess(g,g.get('leads',p.id));where.entityId=p.id;}
     if(p.id&&route.startsWith('/masters/')){g.admin();where.entityId=p.id;}
     if(route==='/settings/history'){g.admin();where.moduleCode='settings';}
+    if(route==='/reporting-timings/history')where.moduleCode='reporting-timings';
     if(route.startsWith('/activity'))g.approval('activity');
     if(q.actorId||p.employeeId)where.actorId=q.actorId||p.employeeId;
     if(q.moduleCode)where.moduleCode=q.moduleCode;if(q.actionCode)where.actionCode=q.actionCode;
     if(q.entityId)where.entityId=q.entityId;if(p.id&&route==='/activity/{id}')where.id=p.id;
-    const rows=await g.transaction.auditEvent.findMany({where,orderBy:{createdAt:'desc'},take:10000});
+    let rows=await g.transaction.auditEvent.findMany({where,orderBy:{createdAt:'desc'},take:10000});
+    if(route==='/reporting-timings/history')rows=rows.filter((e:any)=>{const employee=g.list('employees').find(x=>x.id===(e.changes as Data)?.employeeId);return e.actionCode==='timing-change'&&!!employee&&canSee(g,employee);});
     result=route.endsWith('/export')?await exportFile(g,'Activity',rows,b.format):listResult(rows,q);
    }else if(route==='/reports')result=definitions.map(x=>({id:String(x.no),name:x.title,description:x.sub}));
    else if(route.startsWith('/reports/')){
