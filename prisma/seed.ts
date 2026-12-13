@@ -57,7 +57,7 @@ async function main(){
   await resource('reporting-timings','ADMIN',{employeeId,startTime:'09:30',endTime:'18:30',graceMinutes:15,workingDays:[1,2,3,4,5,6],effectiveFrom:'2026-01-01'});
   await resource('price-bases','DEMO-PRICE',{effectiveFrom:'2026-01-01',priceMonth:'Demo defaults',lpgPricePerKg:'129.70',internalNetOffPerKg:'12.00',liquidTransportPerUnit:'2.40',maintenancePercent:'1',fuelPrices:[{fuelId:fo,benchmarkPrice:'74.80',adderPerUnit:'2'}],cylinderPrices,reason:'Sample settings copied from the HTML. Admin must confirm prices.'});
   await resource('settings','organisation',{name:org.name,timezone:org.timezone,currency:'INR'});
-  await resource('settings','field-policy',{siteRadiusMetres:200,unplannedStopMinutes:10,stopNotificationMinutes:20,missingSignalMinutes:30});
+  await resource('settings','field-policy',{siteRadiusMetres:200,unplannedStopMinutes:10,stopNotificationMinutes:20,missingSignalMinutes:30,locationIntervalMinutes:2});
   await resource('warehouses','MAIN',{name:'Main warehouse',officeId:office,active:true});
   console.log('Seeded organisation, Admin and initial configuration. No customer transactions were created.');
   },{timeout:30000});

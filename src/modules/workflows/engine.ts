@@ -34,6 +34,13 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  const path=op.path.slice('/api/v1'.length),method=op.method,root=path.split('/')[1],action=path.split('/').at(-1)!;
  const read=method==='GET';
  const list=(kind:string,query=q,parent?:string)=>listResult(permitted(g,kind,parent),query);
+ if(path==='/settings/field-policy'){
+  g.admin();
+  let policy=g.setting('field-policy');
+  if(!policy.id)policy=g.create('settings',{code:'field-policy',siteRadiusMetres:200,unplannedStopMinutes:10,stopNotificationMinutes:20,missingSignalMinutes:30,locationIntervalMinutes:2});
+  if(read)return policy;
+  if(method==='PUT'){changedVersion(policy as any,b);return g.update(policy as any,b,false);}
+ }
  if(root==='masters')return masterRequest(g,method,p,b,q,path);
  if(root==='permissions')return {modules:[...new Set(publicKinds)],actions:['read','write','approve','export','delete','restore','purge'],scopes:['own','team','all']};
  if(path==='/leads/check-duplicate'){required(q,'companyName');const l=permitted(g,'leads').find(x=>x.id!==q.excludeLeadId&&x.companyName.toLowerCase()===q.companyName.trim().toLowerCase());return {duplicate:!!l,lead:l?{id:l.id,companyName:l.companyName,code:l.code}:null};}
@@ -279,6 +286,14 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  if(root==='files'||root==='webhooks'||root==='reports'||root==='activity'||root==='notification-deliveries'||root==='jobs'&&read)return unsupported('This endpoint needs a dedicated handler; see implementation status');
  if(root==='inventory'&&action==='challan')return unsupported('Delivery challan renderer is not implemented in this build');
  if(root==='employees'&&['invite','revoke-sessions','access'].includes(action))return unsupported('Identity provisioning actions need a dedicated handler');
+ if(root==='offices'&&p.id&&method==='DELETE'){
+  g.admin();
+  const office=g.get('offices',p.id);
+  changedVersion(office as any,{version:q.version});
+  const assigned=g.list('employees').filter(employee=>employee.officeId===office.id&&employee.active!==false);
+  if(assigned.length)throw new BadRequestException('Move assigned people to another office first');
+  return g.remove(office as any);
+ }
  if(publicKinds.includes(root)){
   if(p.id){
    const r=get(g,root,p.id);

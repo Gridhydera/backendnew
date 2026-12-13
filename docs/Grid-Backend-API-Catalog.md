@@ -438,6 +438,7 @@ Every master uses the nine shared master endpoints. masterType is an allowlisted
 | POST | /api/v1/offices | Body: Office | Office (201) | Admin |
 | GET | /api/v1/offices/{id} | Path: id | Office | Admin |
 | PATCH | /api/v1/offices/{id} | Path: id; Body: editable Office fields + version* | Office | Admin |
+| DELETE | /api/v1/offices/{id} | Path: id; Query: version* | Soft-deleted Office; assigned employees must be moved first | Admin |
 | GET | /api/v1/permissions/catalog | — | Module/action/scope definitions | Admin; timing reads and office lookup scoped as required |
 | GET | /api/v1/roles/{id}/permissions | Path: id | Permission matrix | Admin; timing reads and office lookup scoped as required |
 | PUT | /api/v1/roles/{id}/permissions | permissions[]* (Permission), version* | Updated permission matrix | Admin; timing reads and office lookup scoped as required |
@@ -456,8 +457,8 @@ Every master uses the nine shared master endpoints. masterType is an allowlisted
 | PATCH | /api/v1/settings/channels | senderName, fromEmail, replyToEmail, footer, whatsappEnabled, whatsappBusinessId, sendingWindow, language, templateMappings, version* | Non-secret settings | Admin; timing reads and office lookup scoped as required |
 | PUT | /api/v1/settings/channels/{channel}/credentials | provider*, credentialValues* | Credential configured acknowledgement; never echoes secret | Admin; timing reads and office lookup scoped as required |
 | POST | /api/v1/settings/channels/{channel}/test | recipient*, templateCode, testVariables | Delivery test job | Admin; timing reads and office lookup scoped as required |
-| GET | /api/v1/settings/field-policy | — | Geofence, signal-gap and stop thresholds | Admin; timing reads and office lookup scoped as required |
-| PUT | /api/v1/settings/field-policy | siteRadiusMetres, unplannedStopMinutes, stopNotificationMinutes, missingSignalMinutes, locationRetentionDays, version* | Updated field policy | Admin; timing reads and office lookup scoped as required |
+| GET | /api/v1/settings/field-policy | — | Customer geofence, signal-gap, stop thresholds and phone location interval | Admin; timing reads and office lookup scoped as required |
+| PUT | /api/v1/settings/field-policy | siteRadiusMetres, unplannedStopMinutes, stopNotificationMinutes, missingSignalMinutes, locationRetentionDays, locationIntervalMinutes, version* | Updated field policy | Admin; timing reads and office lookup scoped as required |
 | GET | /api/v1/settings/numbering | — | Document numbering rules | Admin; timing reads and office lookup scoped as required |
 | PUT | /api/v1/settings/numbering/{documentType} | prefix*, padding*, nextSequence, version* | Updated numbering rule | Admin; timing reads and office lookup scoped as required |
 | GET | /api/v1/settings/history | Query: page, pageSize, section, fromDate, toDate | Configuration change history | Admin; timing reads and office lookup scoped as required |

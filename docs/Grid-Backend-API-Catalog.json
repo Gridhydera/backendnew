@@ -1,7 +1,7 @@
 {
   "status": "proposed-not-implemented",
   "basePath": "/api/v1",
-  "endpointCount": 300,
+  "endpointCount": 302,
   "masterTypeCount": 36,
   "fieldGroups": {
     "Lead": "companyName*, leadTypeId*, sourceId*, gstin, pan, cin, udyam, industryId, plantTypeId, otherPlantType, city, stateId, address, contactName, designation, phone, email, ownerId, siteLatitude, siteLongitude, siteAddress, equipment[], fuelId, otherFuel, dailyConsumption, dailyConsumptionMax, dailyUnitId, monthlyConsumption, monthlyUnitId, customerFuelPrice, operatingHoursPerDay, workingDaysPerMonth, plantMobilityId, consumptionNotes, notes, retailBusinessTypeId, cylinderLines[], thermalEquipment[], currentFuelQuantity, currentFuelUnitId, currentFuelPrice, steamTariff, heatTariff, proposedFuelIds[], biomassTypeId, tenureYears",
@@ -2145,6 +2145,14 @@
     },
     {
       "module": "Roles, offices, timing and organisation settings",
+      "method": "DELETE",
+      "path": "/api/v1/offices/{id}",
+      "fields": "Path: id; Query: version*",
+      "response": "Soft-deleted Office; assigned employees must be moved first",
+      "access": "Admin"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
       "method": "GET",
       "path": "/api/v1/permissions/catalog",
       "fields": "\u2014",
@@ -2292,14 +2300,14 @@
       "method": "GET",
       "path": "/api/v1/settings/field-policy",
       "fields": "\u2014",
-      "response": "Geofence, signal-gap and stop thresholds",
+      "response": "Customer geofence, signal-gap, stop thresholds and phone location interval",
       "access": "Admin; timing reads and office lookup scoped as required"
     },
     {
       "module": "Roles, offices, timing and organisation settings",
       "method": "PUT",
       "path": "/api/v1/settings/field-policy",
-      "fields": "siteRadiusMetres, unplannedStopMinutes, stopNotificationMinutes, missingSignalMinutes, locationRetentionDays, version*",
+      "fields": "siteRadiusMetres, unplannedStopMinutes, stopNotificationMinutes, missingSignalMinutes, locationRetentionDays, locationIntervalMinutes, version*",
       "response": "Updated field policy",
       "access": "Admin; timing reads and office lookup scoped as required"
     },

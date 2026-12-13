@@ -52,19 +52,19 @@ export class RolesOfficesTimingAndOrganisationSettingsController {
  @Get("settings/leave-policy")
  async operation4(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Roles, offices, timing and organisation settings","method":"GET","path":"/api/v1/settings/leave-policy","fields":"Query: leaveTypeId, effectiveOn","response":"Leave policies","access":"Admin; timing reads and office lookup scoped as required"},req,res);}
  @ApiOperation({"summary":"/api/v1/settings/field-policy","description":"— | Admin; timing reads and office lookup scoped as required"})
- @ApiResponse({"status":200,"description":"Geofence, signal-gap and stop thresholds"})
+ @ApiResponse({"status":200,"description":"Customer geofence, signal-gap, stop thresholds and phone location interval"})
  @ApiQuery({"name":"page","required":false,"type":"number"})
  @ApiQuery({"name":"pageSize","required":false,"type":"number"})
  @ApiQuery({"name":"search","required":false,"type":"string"})
  @ApiQuery({"name":"sortBy","required":false,"type":"string"})
  @ApiQuery({"name":"sortOrder","required":false,"type":"string"})
  @Get("settings/field-policy")
- async operation5(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Roles, offices, timing and organisation settings","method":"GET","path":"/api/v1/settings/field-policy","fields":"—","response":"Geofence, signal-gap and stop thresholds","access":"Admin; timing reads and office lookup scoped as required"},req,res);}
- @ApiOperation({"summary":"/api/v1/settings/field-policy","description":"siteRadiusMetres, unplannedStopMinutes, stopNotificationMinutes, missingSignalMinutes, locationRetentionDays, version* | Admin; timing reads and office lookup scoped as required"})
+ async operation5(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Roles, offices, timing and organisation settings","method":"GET","path":"/api/v1/settings/field-policy","fields":"—","response":"Customer geofence, signal-gap, stop thresholds and phone location interval","access":"Admin; timing reads and office lookup scoped as required"},req,res);}
+ @ApiOperation({"summary":"/api/v1/settings/field-policy","description":"siteRadiusMetres, unplannedStopMinutes, stopNotificationMinutes, missingSignalMinutes, locationRetentionDays, locationIntervalMinutes, version* | Admin; timing reads and office lookup scoped as required"})
  @ApiResponse({"status":200,"description":"Updated field policy"})
- @ApiBody({"schema":{"type":"object","description":"siteRadiusMetres, unplannedStopMinutes, stopNotificationMinutes, missingSignalMinutes, locationRetentionDays, version*","properties":{"siteRadiusMetres":{"type":"string"},"unplannedStopMinutes":{"type":"string"},"stopNotificationMinutes":{"type":"string"},"missingSignalMinutes":{"type":"string"},"locationRetentionDays":{"type":"string"},"version":{"type":"integer"}},"required":["version"],"additionalProperties":false}})
+ @ApiBody({"schema":{"type":"object","description":"siteRadiusMetres, unplannedStopMinutes, stopNotificationMinutes, missingSignalMinutes, locationRetentionDays, locationIntervalMinutes, version*","properties":{"siteRadiusMetres":{"type":"string"},"unplannedStopMinutes":{"type":"string"},"stopNotificationMinutes":{"type":"string"},"missingSignalMinutes":{"type":"string"},"locationRetentionDays":{"type":"string"},"locationIntervalMinutes":{"type":"integer"},"version":{"type":"integer"}},"required":["version"],"additionalProperties":false}})
  @Put("settings/field-policy")
- async operation6(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Roles, offices, timing and organisation settings","method":"PUT","path":"/api/v1/settings/field-policy","fields":"siteRadiusMetres, unplannedStopMinutes, stopNotificationMinutes, missingSignalMinutes, locationRetentionDays, version*","response":"Updated field policy","access":"Admin; timing reads and office lookup scoped as required"},req,res);}
+ async operation6(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Roles, offices, timing and organisation settings","method":"PUT","path":"/api/v1/settings/field-policy","fields":"siteRadiusMetres, unplannedStopMinutes, stopNotificationMinutes, missingSignalMinutes, locationRetentionDays, locationIntervalMinutes, version*","response":"Updated field policy","access":"Admin; timing reads and office lookup scoped as required"},req,res);}
  @ApiOperation({"summary":"/api/v1/permissions/catalog","description":"— | Admin; timing reads and office lookup scoped as required"})
  @ApiResponse({"status":200,"description":"Module/action/scope definitions"})
  @ApiQuery({"name":"page","required":false,"type":"number"})
@@ -228,6 +228,12 @@ export class RolesOfficesTimingAndOrganisationSettingsController {
  @ApiBody({"schema":{"type":"object","description":"Path: id; Body: editable Office fields + version*","properties":{"name":{"type":"string"},"address":{"type":"string"},"city":{"type":"string"},"stateId":{"type":"string"},"latitude":{"type":"string"},"longitude":{"type":"string"},"geofenceRadiusMetres":{"type":"string"},"allowOutsideCheckIn":{"type":"boolean"},"timezone":{"type":"string"},"active":{"type":"boolean"},"version":{"type":"integer"}},"required":["version"],"additionalProperties":false}})
  @Patch("offices/:id")
  async operation28(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Roles, offices, timing and organisation settings","method":"PATCH","path":"/api/v1/offices/{id}","fields":"Path: id; Body: editable Office fields + version*","response":"Office","access":"Admin"},req,res);}
+ @ApiOperation({summary:'/api/v1/offices/{id}',description:'Path: id; Query: version* | Admin'})
+ @ApiParam({name:'id',required:true})
+ @ApiQuery({name:'version',required:true,type:'number'})
+ @ApiResponse({status:200,description:'Soft-deleted Office'})
+ @Delete('offices/:id')
+ async operationOfficeDelete(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({module:'Roles, offices, timing and organisation settings',method:'DELETE',path:'/api/v1/offices/{id}',fields:'Path: id; Query: version*',response:'Soft-deleted Office',access:'Admin'},req,res);}
  @ApiOperation({"summary":"/api/v1/roles/{id}","description":"Path: id | Admin"})
  @ApiParam({"name":"id","required":true})
  @ApiResponse({"status":200,"description":"Role"})
