@@ -7,6 +7,7 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import {randomUUID} from 'node:crypto';
 import {AppModule} from './app.module';
+import {PrismaService} from './database/prisma.service';
 @Catch()
 class Errors implements ExceptionFilter{
  catch(error:any,host:ArgumentsHost){
@@ -38,7 +39,24 @@ export async function bootstrap(){
   const document=SwaggerModule.createDocument(app,config);
   SwaggerModule.setup('api/docs',app,document);
  }
- app.enableShutdownHooks();await app.listen(Number(process.env.PORT||4000),process.env.HOST||'127.0.0.1');
+ app.enableShutdownHooks();
+ const db=app.get(PrismaService);
+ try{
+  await db.$queryRaw`SELECT 1`;
+  console.info('[startup] Database connected.');
+ }catch{
+  console.error('[startup] Database connection failed. API is not ready. Check DATABASE_URL and database availability.');
+  await app.close();
+  throw new Error('Database startup check failed');
+ }
+ try{
+  await app.listen(Number(process.env.PORT||4000),process.env.HOST||'127.0.0.1');
+  console.info(`[startup] API ready at ${await app.getUrl()}`);
+ }catch{
+  console.error('[startup] API failed to start listening. Check HOST and PORT.');
+  await app.close();
+  throw new Error('API listen failed');
+ }
  return app;
 }
-if(require.main===module)bootstrap().catch(()=>{console.error('Backend startup failed. Verify DATABASE_URL and apply migrations.');process.exitCode=1;});
+if(require.main===module)bootstrap().catch(()=>{console.error('[startup] Backend startup failed. API is not ready.');process.exitCode=1;});
