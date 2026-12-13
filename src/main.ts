@@ -1,0 +1,44 @@
+import 'reflect-metadata';
+import 'dotenv/config';
+import {NestFactory} from '@nestjs/core';
+import {SwaggerModule,DocumentBuilder} from '@nestjs/swagger';
+import {Catch,ExceptionFilter,ArgumentsHost,HttpException} from '@nestjs/common';
+import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
+import {randomUUID} from 'node:crypto';
+import {AppModule} from './app.module';
+@Catch()
+class Errors implements ExceptionFilter{
+ catch(error:any,host:ArgumentsHost){
+  const ctx=host.switchToHttp(),req=ctx.getRequest(),res=ctx.getResponse();
+  const status=error instanceof HttpException?error.getStatus():error.code==='P2002'?409:error.code?.startsWith('P1')?503:500;
+  const details=error instanceof HttpException?error.getResponse():{code:status===409?'CONFLICT':'INTERNAL_ERROR',message:status===409?'Record already exists':'Request could not be completed'};
+  res.status(status).json({error:typeof details==='string'?{message:details}:details,requestId:req.requestId});
+ }
+}
+export async function bootstrap(){
+ const app=await NestFactory.create(AppModule,{logger:['error','warn'],rawBody:true});
+ app.use(cookieParser());app.use(helmet());app.useGlobalFilters(new Errors());
+ const origins=(process.env.CORS_ORIGINS||'http://localhost:3000').split(',').map(x=>x.trim());
+ app.enableCors({origin:origins,credentials:true});
+ const buckets=new Map<string,{count:number,until:number}>();
+ app.use((req:any,res:any,next:any)=>{
+  req.requestId=randomUUID();res.setHeader('X-Request-ID',req.requestId);
+  if(req.headers.origin&&!origins.includes(req.headers.origin)&&!['GET','HEAD','OPTIONS'].includes(req.method))return res.status(403).json({error:{message:'Origin not allowed'}});
+  if(req.path==='/api/v1/auth/login'){
+   const key=req.ip||'unknown',now=Date.now(),old=buckets.get(key);
+   const bucket=old&&old.until>now?old:{count:0,until:now+60000};bucket.count++;buckets.set(key,bucket);
+   if(bucket.count>10)return res.status(429).json({error:{message:'Too many login attempts'}});
+   if(buckets.size>10000)for(const [k,v] of buckets)if(v.until<now)buckets.delete(k);
+  }
+  next();
+ });
+ if(process.env.ENABLE_API_DOCS!=='false'){
+  const config=new DocumentBuilder().setTitle('Grid CRM backend').setVersion('1.0').addCookieAuth('grid_session').build();
+  const document=SwaggerModule.createDocument(app,config);
+  SwaggerModule.setup('api/docs',app,document);
+ }
+ app.enableShutdownHooks();await app.listen(Number(process.env.PORT||4000),process.env.HOST||'127.0.0.1');
+ return app;
+}
+if(require.main===module)bootstrap().catch(()=>{console.error('Backend startup failed. Verify DATABASE_URL and apply migrations.');process.exitCode=1;});

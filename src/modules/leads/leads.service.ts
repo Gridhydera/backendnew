@@ -1,0 +1,33 @@
+import {BadRequestException,ConflictException} from '@nestjs/common';
+import {Graph,required,today,plusDays} from '../../common/graph';
+import {Data,RecordRow} from '../../common/types';
+import {calculate} from './calculations';
+export function stageOf(g:Graph,id:string){return g.get('master:lead-stages',id);}
+export function cadence(g:Graph,stage:Data){return Number(g.list('follow-up-rules').find(x=>x.stageId===stage.id)?.intervalDays??stage.followUpDays??7);}
+export function syncFollowUp(g:Graph,l:RecordRow,stageChanged=false){
+ const st=stageOf(g,l.stageId);
+ const tasks=g.list('tasks').filter(t=>t.followUpOf===l.id&&t.status!=='done');
+ if(st.closesLead){g.update(l,{followUpDate:null},false);for(const t of tasks)g.update(t,{status:'done',completedAt:new Date().toISOString(),completedBy:g.actor.id},false);return;}
+ if(stageChanged)g.update(l,{followUpDate:plusDays(today(g.timezone),cadence(g,st))},false);
+ if(!l.followUpDate)return;
+ const owner=l.ownerId||g.list('employees').find(x=>x.roleCode==='Manager')?.id||g.actor.employeeId||g.actor.id;
+ for(const t of tasks)g.update(t,{dueDate:l.followUpDate,assigneeIds:[owner],ownerId:owner},false);
+ if(!tasks.length)g.create('tasks',{title:(l.ownerId?'Follow up · ':'Assign an owner · ')+l.companyName,leadId:l.id,followUpOf:l.id,assigneeIds:[owner],ownerId:owner,dueDate:l.followUpDate,priorityBand:l.priorityBand||'Medium',status:'todo',automatic:true});
+}
+export function validateLead(g:Graph,b:Data,currentId?:string){
+ if(typeof b.companyName==='string')b.companyName=b.companyName.trim();
+ required(b,'companyName','leadTypeId','sourceId');g.get('master:lead-types',b.leadTypeId);g.get('master:lead-sources',b.sourceId);
+ if(g.list('leads').some(l=>l.id!==currentId&&l.companyName.trim().toLowerCase()===b.companyName.trim().toLowerCase()))throw new ConflictException('Company already exists');
+ if(!currentId&&!b.phone&&!b.email)throw new BadRequestException('Phone or email required');
+ if(b.gstin&&!/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(b.gstin.toUpperCase()))throw new BadRequestException('Invalid GSTIN');
+}
+export function saveLead(g:Graph,b:Data,id?:string){
+ const prior=id?g.get('leads',id):null;const data={...prior,...b};validateLead(g,data,prior?.id);
+ const st=prior?.stageId||g.list('master:lead-stages').find(x=>x.code==='New')?.id;
+ if(!st)throw new BadRequestException('New stage must be configured');
+ let l:RecordRow;
+ if(prior)l=g.update(prior,b);else l=g.create('leads',{...b,stageId:st,ownerId:b.ownerId||g.actor.employeeId||g.actor.id,code:'L-'+String(g.list('leads',undefined,true).length+1).padStart(5,'0'),followUpDate:plusDays(today(g.timezone),cadence(g,stageOf(g,st)))});
+ // Incomplete inputs can be saved; an explicit estimate request reports missing price/consumption.
+ try{const calculation=calculate(g,l);g.update(l,{calculation,score:calculation.score,priorityBand:calculation.priorityBand},false);}catch(e:any){g.update(l,{calculationStatus:'incomplete',calculationError:e.message},false);}
+ syncFollowUp(g,l);return l;
+}

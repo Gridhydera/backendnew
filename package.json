@@ -1,0 +1,61 @@
+{
+  "name": "grid-crm-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Grid CRM NestJS and Prisma MySQL backend",
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
+  "scripts": {
+    "dev": "node --import tsx --watch src/main.ts",
+    "build": "prisma generate && tsc -p tsconfig.json && node tools/copy-assets.cjs",
+    "start": "node dist/src/main.js",
+    "db:generate": "prisma generate",
+    "db:validate": "prisma validate",
+    "db:migrate": "prisma migrate deploy",
+    "db:seed": "node --import tsx prisma/seed.ts",
+    "test": "node --import tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "api:generate": "node --import tsx tools/generate-controllers.ts",
+    "test:integration": "node --import tsx tools/verify-stack.ts",
+    "frontend:contract": "node --import tsx tools/frontend-contract.ts"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "@nestjs/swagger": "^12.0.0",
+    "@prisma/adapter-mariadb": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.14.2",
+    "cookie-parser": "^1.4.7",
+    "csv-parse": "^7.0.3",
+    "decimal.js": "^10.6.0",
+    "docx": "^9.16.2",
+    "dotenv": "^17.2.3",
+    "exceljs": "^4.4.0",
+    "helmet": "^8.1.0",
+    "jszip": "^3.10.2",
+    "nodemailer": "^10.6.6",
+    "pdfkit": "^0.21.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@nestjs/testing": "^12.6.3",
+    "@types/cookie-parser": "^1.4.9",
+    "@types/express": "^5.0.0",
+    "@types/multer": "^2.3.0",
+    "@types/node": "^24.0.0",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pdfkit": "^0.17.7",
+    "@types/supertest": "^7.2.1",
+    "jsdom": "^31.2.0",
+    "prisma": "7.10.1",
+    "supertest": "^7.3.2",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.3"
+  }
+}

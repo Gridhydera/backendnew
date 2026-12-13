@@ -1,0 +1,5216 @@
+[
+  {
+    "no": 1,
+    "title": "Lead pipeline",
+    "sub": "Every Industrial, Retail Business and SAAS/TEaaS lead by stage, owner, fuel and state \u2014 with LPG volume and customer saving at each month\u2019s price basis.",
+    "period": "Leads created 17-Jun-2026 to 03-Dec-2026 \u00b7 status as on 03-Dec-2026",
+    "source": "Leads \u203a Industrial, Retail Business and SAAS / TEaaS tabs (the same 53 leads as the Leads page)",
+    "landscape": false,
+    "cols": [
+      [
+        "id",
+        "Lead ID",
+        "text",
+        10
+      ],
+      [
+        "n",
+        "Company",
+        "text",
+        30
+      ],
+      [
+        "seg",
+        "Segment",
+        "text",
+        12
+      ],
+      [
+        "state",
+        "State",
+        "text",
+        14
+      ],
+      [
+        "city",
+        "City",
+        "text",
+        14
+      ],
+      [
+        "plant",
+        "Plant type",
+        "text",
+        24
+      ],
+      [
+        "fuel",
+        "Current fuel",
+        "text",
+        14
+      ],
+      [
+        "owner",
+        "Owner",
+        "text",
+        15
+      ],
+      [
+        "src",
+        "Lead source",
+        "text",
+        16
+      ],
+      [
+        "st",
+        "Stage",
+        "text",
+        13
+      ],
+      [
+        "status",
+        "Status",
+        "text",
+        9
+      ],
+      [
+        "band",
+        "Priority",
+        "text",
+        9
+      ],
+      [
+        "score",
+        "Score",
+        "int",
+        7
+      ],
+      [
+        "kg",
+        "LPG kg / month",
+        "int",
+        13
+      ],
+      [
+        "sav",
+        "Customer saving \u20b9 / month",
+        "inr",
+        15
+      ],
+      [
+        "c",
+        "Created",
+        "date",
+        12
+      ],
+      [
+        "cm",
+        "Created month",
+        "text",
+        11
+      ],
+      [
+        "lu",
+        "Last update",
+        "date",
+        12
+      ],
+      [
+        "fu",
+        "Next follow-up",
+        "date",
+        12
+      ],
+      [
+        "pd",
+        "Proposal sent",
+        "date",
+        12
+      ],
+      [
+        "hasp",
+        "Proposal sent?",
+        "text",
+        9
+      ],
+      [
+        "age",
+        "Days since created",
+        "int",
+        9
+      ],
+      [
+        "wm",
+        "Won in",
+        "text",
+        10
+      ]
+    ],
+    "filters": [
+      "owner",
+      "seg",
+      "state"
+    ],
+    "kpis": [
+      {
+        "label": "Leads",
+        "kind": "count",
+        "crit": []
+      },
+      {
+        "label": "Open pipeline",
+        "kind": "count",
+        "note": "New \u2192 Negotiation",
+        "crit": [
+          [
+            "status",
+            "Open"
+          ]
+        ]
+      },
+      {
+        "label": "Won",
+        "kind": "count",
+        "color": "23875A",
+        "crit": [
+          [
+            "status",
+            "Won"
+          ]
+        ]
+      },
+      {
+        "label": "Win rate",
+        "kind": "ratio",
+        "fmt": "pct",
+        "note": "won \u00f7 proposals sent",
+        "num": [
+          [
+            "status",
+            "Won"
+          ],
+          [
+            "hasp",
+            "Yes"
+          ]
+        ],
+        "den": [
+          [
+            "hasp",
+            "Yes"
+          ]
+        ]
+      },
+      {
+        "label": "LPG in open pipeline",
+        "kind": "sum",
+        "key": "kg",
+        "fmt": "kg",
+        "note": "kg / month",
+        "crit": [
+          [
+            "status",
+            "Open"
+          ]
+        ]
+      },
+      {
+        "label": "Saving offered (open)",
+        "kind": "sum",
+        "key": "sav",
+        "fmt": "inr",
+        "note": "\u20b9 / month to customers",
+        "crit": [
+          [
+            "status",
+            "Open"
+          ]
+        ]
+      }
+    ],
+    "breakdowns": [
+      {
+        "title": "Leads by stage",
+        "dim": "st",
+        "chart": "col",
+        "sub": "Where the 53 leads sit today",
+        "share": true,
+        "order": [
+          "New",
+          "Contacted",
+          "Qualified",
+          "Site Survey",
+          "Proposal Sent",
+          "Negotiation",
+          "Won",
+          "On Hold"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Leads by lead type",
+        "dim": "seg",
+        "chart": "bar",
+        "sub": "Open, won and on-hold leads of each type",
+        "order": [
+          "Industrial",
+          "Retail Business",
+          "SAAS / TEaaS"
+        ],
+        "series": [
+          "status",
+          [
+            "Open",
+            "Won",
+            "On Hold"
+          ]
+        ],
+        "crit": []
+      },
+      {
+        "title": "Leads by owner",
+        "dim": "owner",
+        "chart": "bar",
+        "sub": "Open, won and on-hold leads per owner",
+        "series": [
+          "status",
+          [
+            "Open",
+            "Won",
+            "On Hold"
+          ]
+        ],
+        "crit": []
+      },
+      {
+        "title": "Leads created per month",
+        "dim": "cm",
+        "chart": "col",
+        "sub": "New enquiries entered in Grid",
+        "order": [
+          "Jun-2026",
+          "Jul-2026",
+          "Aug-2026",
+          "Sep-2026",
+          "Oct-2026",
+          "Nov-2026",
+          "Dec-2026"
+        ],
+        "crit": []
+      },
+      {
+        "title": "LPG volume by stage",
+        "dim": "st",
+        "kind": "sum",
+        "key": "kg",
+        "fmt": "int",
+        "chart": "bar",
+        "sub": "kg of LPG per month the customer would buy",
+        "order": [
+          "New",
+          "Contacted",
+          "Qualified",
+          "Site Survey",
+          "Proposal Sent",
+          "Negotiation",
+          "Won"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Leads by current fuel",
+        "dim": "fuel",
+        "chart": "bar",
+        "sub": "Which fuel switch is most common",
+        "crit": []
+      },
+      {
+        "title": "Leads by source",
+        "dim": "src",
+        "chart": "bar",
+        "sub": "Where each lead came from (Lead source on the lead form)",
+        "order": [
+          "Tender / award list",
+          "Referral",
+          "Cold outreach",
+          "Website / inbound",
+          "Other"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Leads by state",
+        "dim": "state",
+        "chart": "bar",
+        "crit": []
+      }
+    ],
+    "extra": [
+      {
+        "name": "Price basis",
+        "title": "Customer saving re-priced with each month\u2019s price basis",
+        "sub": "From Priority parameters \u203a Price basis history. A November figure uses November\u2019s prices even after December\u2019s are saved.",
+        "head": [
+          [
+            "Month",
+            "text",
+            11
+          ],
+          [
+            "Basis record",
+            "text",
+            11
+          ],
+          [
+            "In force from",
+            "date",
+            12
+          ],
+          [
+            "LPG \u20b9/kg",
+            "inr2",
+            10
+          ],
+          [
+            "LDO \u20b9/L",
+            "inr2",
+            10
+          ],
+          [
+            "FO \u20b9/L",
+            "inr2",
+            10
+          ],
+          [
+            "HSD \u20b9/L",
+            "inr2",
+            10
+          ],
+          [
+            "Saving \u00b7 won leads \u20b9/month",
+            "inr",
+            16
+          ],
+          [
+            "Saving \u00b7 open pipeline \u20b9/month",
+            "inr",
+            17
+          ]
+        ],
+        "rows": [
+          [
+            "Jul-2026",
+            "PB-007",
+            "2026-07-01",
+            128.4,
+            104.5,
+            71.2,
+            94.1,
+            1548764,
+            23178758
+          ],
+          [
+            "Aug-2026",
+            "PB-008",
+            "2026-08-01",
+            130.15,
+            105.8,
+            72,
+            94.6,
+            1507294,
+            23222766
+          ],
+          [
+            "Sep-2026",
+            "PB-009",
+            "2026-09-01",
+            133.63,
+            107,
+            73.3,
+            95.65,
+            1073018,
+            21670704
+          ],
+          [
+            "Oct-2026",
+            "PB-010",
+            "2026-10-01",
+            135.1,
+            108.2,
+            73.9,
+            96.1,
+            1036919,
+            21788583
+          ],
+          [
+            "Nov-2026",
+            "PB-011",
+            "2026-11-01",
+            131.85,
+            109,
+            74.4,
+            96.4,
+            2256828,
+            26128524
+          ],
+          [
+            "Dec-2026",
+            "PB-013",
+            "2026-12-01",
+            129.7,
+            111.5,
+            74.8,
+            96.9,
+            3447810,
+            31149101
+          ]
+        ]
+      }
+    ],
+    "notes": [
+      "LPG kg/month counts Industrial leads only. Retail Business volume is in Report 15 (cylinders) and SAAS/TEaaS load in Report 16 (kcal/hr).",
+      "For SAAS/TEaaS leads, customer saving = their fuel bill today \u2212 the TEaaS bill at the tariff on the lead.",
+      "Saving is the customer\u2019s monthly fuel bill today minus the LPG bill, from the same estimate engine as the lead page."
+    ]
+  },
+  {
+    "no": 2,
+    "title": "Lead follow-ups",
+    "sub": "Every follow-up the cadence asked for: done on time, done late, overdue now or coming up \u2014 by owner, month and channel.",
+    "period": "Follow-ups due 01-Sep-2026 to 10-Dec-2026",
+    "source": "Leads \u203a follow-up box and the auto-created follow-up tasks (cadence from Priority parameters)",
+    "landscape": false,
+    "cols": [
+      [
+        "sno",
+        "S.No",
+        "int",
+        6
+      ],
+      [
+        "lead",
+        "Lead ID",
+        "text",
+        10
+      ],
+      [
+        "n",
+        "Lead",
+        "text",
+        28
+      ],
+      [
+        "owner",
+        "Owner",
+        "text",
+        15
+      ],
+      [
+        "st",
+        "Stage today",
+        "text",
+        13
+      ],
+      [
+        "due",
+        "Due",
+        "date",
+        12
+      ],
+      [
+        "dm",
+        "Due month",
+        "text",
+        10
+      ],
+      [
+        "done",
+        "Done on",
+        "date",
+        12
+      ],
+      [
+        "ch",
+        "Channel",
+        "text",
+        11
+      ],
+      [
+        "late",
+        "Days late",
+        "int",
+        8
+      ],
+      [
+        "res",
+        "Result",
+        "text",
+        11
+      ]
+    ],
+    "filters": [
+      "owner",
+      "ch"
+    ],
+    "kpis": [
+      {
+        "label": "Follow-ups",
+        "kind": "count",
+        "crit": []
+      },
+      {
+        "label": "Done on time",
+        "kind": "ratio",
+        "fmt": "pct",
+        "note": "of follow-ups done",
+        "num": [
+          [
+            "res",
+            "On time"
+          ]
+        ],
+        "den": [
+          [
+            "done",
+            {
+              "op": "<>",
+              "v": ""
+            }
+          ]
+        ]
+      },
+      {
+        "label": "Done late",
+        "kind": "count",
+        "color": "B4532A",
+        "crit": [
+          [
+            "res",
+            "Late"
+          ]
+        ]
+      },
+      {
+        "label": "Overdue now",
+        "kind": "count",
+        "note": "open leads past their date",
+        "color": "C0392B",
+        "crit": [
+          [
+            "res",
+            "Overdue"
+          ]
+        ]
+      },
+      {
+        "label": "Upcoming",
+        "kind": "count",
+        "crit": [
+          [
+            "res",
+            "Upcoming"
+          ]
+        ]
+      },
+      {
+        "label": "Avg days late",
+        "kind": "avg",
+        "key": "late",
+        "fmt": "dec1",
+        "note": "when late",
+        "crit": [
+          [
+            "res",
+            "Late"
+          ]
+        ]
+      }
+    ],
+    "breakdowns": [
+      {
+        "title": "Result by owner",
+        "dim": "owner",
+        "chart": "bar",
+        "order": [
+          "Sneha Verma",
+          "Akshay",
+          "Ravi Kumar",
+          "Unassigned",
+          "Bijay Nayak",
+          "Naveen Kumar S",
+          "Anil",
+          "Ravi Teja",
+          "Amit Patil",
+          "Dhiraj"
+        ],
+        "series": [
+          "res",
+          [
+            "On time",
+            "Late",
+            "Overdue",
+            "Due today",
+            "Upcoming"
+          ]
+        ],
+        "crit": []
+      },
+      {
+        "title": "Follow-ups by month due",
+        "dim": "dm",
+        "chart": "col",
+        "order": [
+          "Sep-2026",
+          "Oct-2026",
+          "Nov-2026",
+          "Dec-2026"
+        ],
+        "series": [
+          "res",
+          [
+            "On time",
+            "Late",
+            "Overdue",
+            "Upcoming"
+          ]
+        ],
+        "crit": []
+      },
+      {
+        "title": "Channel used",
+        "dim": "ch",
+        "chart": "bar",
+        "sub": "Follow-ups done, by how the customer was reached",
+        "crit": [
+          [
+            "done",
+            {
+              "op": "<>",
+              "v": ""
+            }
+          ]
+        ]
+      },
+      {
+        "title": "Average days late, by owner",
+        "dim": "owner",
+        "kind": "avg",
+        "key": "late",
+        "fmt": "dec1",
+        "chart": "bar",
+        "order": [
+          "Sneha Verma",
+          "Akshay",
+          "Ravi Kumar",
+          "Unassigned",
+          "Bijay Nayak",
+          "Naveen Kumar S",
+          "Anil",
+          "Ravi Teja",
+          "Amit Patil",
+          "Dhiraj"
+        ],
+        "crit": [
+          [
+            "res",
+            "Late"
+          ]
+        ]
+      }
+    ],
+    "extra": [],
+    "notes": [
+      "A follow-up counts as on time when it is logged on or before its due date. The next one is scheduled from the stage cadence."
+    ]
+  },
+  {
+    "no": 3,
+    "title": "Tasks",
+    "sub": "Open and finished tasks by status, priority and assignee \u2014 overdue work first. Tasks shared by two or more people are listed once.",
+    "period": "All tasks in Grid as on 03-Dec-2026",
+    "source": "Tasks board (To-Do \u00b7 This Week \u00b7 In Progress \u00b7 Done), including the follow-up tasks created from leads",
+    "landscape": false,
+    "cols": [
+      [
+        "id",
+        "Task ID",
+        "text",
+        10
+      ],
+      [
+        "t",
+        "Task",
+        "text",
+        40
+      ],
+      [
+        "lead",
+        "Lead",
+        "text",
+        22
+      ],
+      [
+        "p",
+        "Priority",
+        "text",
+        9
+      ],
+      [
+        "col",
+        "Status",
+        "text",
+        11
+      ],
+      [
+        "a",
+        "Assignee (first)",
+        "text",
+        15
+      ],
+      [
+        "aa",
+        "All assignees",
+        "text",
+        24
+      ],
+      [
+        "n_as",
+        "People",
+        "int",
+        7
+      ],
+      [
+        "by",
+        "Created by",
+        "text",
+        13
+      ],
+      [
+        "c",
+        "Created",
+        "date",
+        12
+      ],
+      [
+        "due",
+        "Due",
+        "date",
+        12
+      ],
+      [
+        "dw",
+        "Due status",
+        "text",
+        10
+      ],
+      [
+        "age",
+        "Age (days)",
+        "int",
+        8
+      ],
+      [
+        "auto",
+        "Type",
+        "text",
+        15
+      ],
+      [
+        "cm",
+        "Comments",
+        "int",
+        9
+      ]
+    ],
+    "filters": [
+      "a",
+      "p",
+      "auto"
+    ],
+    "kpis": [
+      {
+        "label": "Tasks",
+        "kind": "count",
+        "crit": []
+      },
+      {
+        "label": "Open",
+        "kind": "count",
+        "note": "To-Do, This Week, In Progress",
+        "crit": [
+          [
+            "col",
+            {
+              "op": "<>",
+              "v": "Done"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "Overdue",
+        "kind": "count",
+        "color": "C0392B",
+        "crit": [
+          [
+            "dw",
+            "Overdue"
+          ]
+        ]
+      },
+      {
+        "label": "Done",
+        "kind": "count",
+        "color": "23875A",
+        "crit": [
+          [
+            "col",
+            "Done"
+          ]
+        ]
+      },
+      {
+        "label": "Shared tasks",
+        "kind": "count",
+        "note": "2 or more assignees",
+        "crit": [
+          [
+            "n_as",
+            {
+              "op": ">",
+              "v": "1"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "Avg age (days)",
+        "kind": "avg",
+        "key": "age",
+        "fmt": "dec1",
+        "crit": []
+      }
+    ],
+    "breakdowns": [
+      {
+        "title": "Tasks by status",
+        "dim": "col",
+        "chart": "col",
+        "share": true,
+        "order": [
+          "To-Do",
+          "This Week",
+          "In Progress",
+          "Done"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Open work by assignee",
+        "dim": "a",
+        "chart": "bar",
+        "order": [
+          "Sneha Verma",
+          "Akshay",
+          "Ravi Kumar",
+          "Naveen Kumar S",
+          "Dhiraj",
+          "Bijay Nayak",
+          "Anil",
+          "Swapnil Rawal",
+          "Ravi Teja",
+          "Amit Patil"
+        ],
+        "series": [
+          "dw",
+          [
+            "Overdue",
+            "This week",
+            "Later",
+            "Done"
+          ]
+        ],
+        "crit": []
+      },
+      {
+        "title": "Tasks by priority",
+        "dim": "p",
+        "chart": "col",
+        "order": [
+          "High",
+          "Medium",
+          "Low"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Manual vs follow-up tasks",
+        "dim": "auto",
+        "chart": "bar",
+        "crit": []
+      }
+    ],
+    "extra": [],
+    "notes": [
+      "A task assigned to two or more people closes when any one of them finishes it."
+    ]
+  },
+  {
+    "no": 4,
+    "title": "Team performance",
+    "sub": "One row per field member per month: leads, wins, visits, distance, tasks, follow-up discipline, attendance and Grid score.",
+    "period": "Jul-2026 to Dec-2026 (December = 1\u20133 Dec)",
+    "source": "Leads, Field Activity, Tasks, Attendance and the Grid score from the performance model",
+    "landscape": true,
+    "cols": [
+      [
+        "p",
+        "Member",
+        "text",
+        15
+      ],
+      [
+        "mgr",
+        "Manager",
+        "text",
+        12
+      ],
+      [
+        "off",
+        "Office",
+        "text",
+        20
+      ],
+      [
+        "m",
+        "Month",
+        "text",
+        10
+      ],
+      [
+        "own",
+        "Leads owned",
+        "int",
+        8
+      ],
+      [
+        "new",
+        "New leads",
+        "int",
+        8
+      ],
+      [
+        "won",
+        "Won",
+        "int",
+        6
+      ],
+      [
+        "kgw",
+        "LPG won kg/month",
+        "int",
+        12
+      ],
+      [
+        "vis",
+        "Site visits",
+        "int",
+        8
+      ],
+      [
+        "inside",
+        "Check-ins inside radius",
+        "pct",
+        10
+      ],
+      [
+        "km",
+        "Distance travelled",
+        "km",
+        11
+      ],
+      [
+        "td",
+        "Tasks done",
+        "int",
+        8
+      ],
+      [
+        "ont",
+        "Follow-ups on time",
+        "pct",
+        10
+      ],
+      [
+        "att",
+        "Days present",
+        "int",
+        8
+      ],
+      [
+        "wd",
+        "Working days",
+        "int",
+        8
+      ],
+      [
+        "score",
+        "Grid score",
+        "int",
+        8
+      ]
+    ],
+    "filters": [
+      "p",
+      "mgr",
+      "m"
+    ],
+    "kpis": [
+      {
+        "label": "Site visits",
+        "kind": "sum",
+        "key": "vis",
+        "crit": []
+      },
+      {
+        "label": "Leads won",
+        "kind": "sum",
+        "key": "won",
+        "color": "23875A",
+        "crit": []
+      },
+      {
+        "label": "LPG won",
+        "kind": "sum",
+        "key": "kgw",
+        "fmt": "kg",
+        "note": "kg / month",
+        "crit": []
+      },
+      {
+        "label": "Distance",
+        "kind": "sum",
+        "key": "km",
+        "fmt": "km",
+        "crit": []
+      },
+      {
+        "label": "Follow-ups on time",
+        "kind": "avg",
+        "key": "ont",
+        "fmt": "pct",
+        "note": "average of months",
+        "crit": []
+      },
+      {
+        "label": "Avg Grid score",
+        "kind": "avg",
+        "key": "score",
+        "fmt": "dec1",
+        "crit": []
+      }
+    ],
+    "breakdowns": [
+      {
+        "title": "Grid score by member",
+        "dim": "p",
+        "kind": "avg",
+        "key": "score",
+        "fmt": "dec1",
+        "chart": "bar",
+        "sub": "Average of the selected months",
+        "order": [
+          "Sneha Verma",
+          "Akshay",
+          "Ravi Kumar",
+          "Anil",
+          "Ravi Teja",
+          "Bijay Nayak",
+          "Amit Patil"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Site visits by member",
+        "dim": "p",
+        "kind": "sum",
+        "key": "vis",
+        "chart": "bar",
+        "order": [
+          "Sneha Verma",
+          "Akshay",
+          "Ravi Kumar",
+          "Anil",
+          "Ravi Teja",
+          "Bijay Nayak",
+          "Amit Patil"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Site visits per month",
+        "dim": "m",
+        "kind": "sum",
+        "key": "vis",
+        "chart": "col",
+        "order": [
+          "Jul-2026",
+          "Aug-2026",
+          "Sep-2026",
+          "Oct-2026",
+          "Nov-2026",
+          "Dec-2026"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Average Grid score per month",
+        "dim": "m",
+        "kind": "avg",
+        "key": "score",
+        "fmt": "dec1",
+        "chart": "line",
+        "order": [
+          "Jul-2026",
+          "Aug-2026",
+          "Sep-2026",
+          "Oct-2026",
+          "Nov-2026",
+          "Dec-2026"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Leads won by member",
+        "dim": "p",
+        "kind": "sum",
+        "key": "won",
+        "chart": "bar",
+        "order": [
+          "Sneha Verma",
+          "Akshay",
+          "Ravi Kumar",
+          "Anil",
+          "Ravi Teja",
+          "Bijay Nayak",
+          "Amit Patil"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Follow-ups on time by member",
+        "dim": "p",
+        "kind": "avg",
+        "key": "ont",
+        "fmt": "pct",
+        "chart": "bar",
+        "order": [
+          "Sneha Verma",
+          "Akshay",
+          "Ravi Kumar",
+          "Anil",
+          "Ravi Teja",
+          "Bijay Nayak",
+          "Amit Patil"
+        ],
+        "crit": []
+      }
+    ],
+    "extra": [],
+    "notes": [
+      "Grid score follows the locked performance model (volume, conversion, discipline and field work). Sample values."
+    ]
+  },
+  {
+    "no": 5,
+    "title": "Field day report",
+    "sub": "Each field member\u2019s day: office check-in, travel, customer visits and unplanned stops, with time on site and distance.",
+    "period": "27-Nov-2026 to 03-Dec-2026 (Sunday off)",
+    "source": "Field Activity \u203a Day report (pick any date) \u2014 the same timeline as the Live map",
+    "landscape": true,
+    "cols": [
+      [
+        "sno",
+        "S.No",
+        "int",
+        6
+      ],
+      [
+        "d",
+        "Date",
+        "date",
+        12
+      ],
+      [
+        "dd",
+        "Day",
+        "text",
+        12
+      ],
+      [
+        "p",
+        "Member",
+        "text",
+        14
+      ],
+      [
+        "typ",
+        "Stop type",
+        "text",
+        14
+      ],
+      [
+        "place",
+        "Place",
+        "text",
+        28
+      ],
+      [
+        "area",
+        "Area",
+        "text",
+        15
+      ],
+      [
+        "a",
+        "From",
+        "time",
+        8
+      ],
+      [
+        "b",
+        "To",
+        "time",
+        8
+      ],
+      [
+        "mins",
+        "Minutes",
+        "int",
+        8
+      ],
+      [
+        "km",
+        "Distance (km)",
+        "dec1",
+        9
+      ],
+      [
+        "inside",
+        "Inside 200 m",
+        "text",
+        9
+      ],
+      [
+        "dl",
+        "Day label",
+        "text",
+        11
+      ]
+    ],
+    "filters": [
+      "dd",
+      "p",
+      "typ"
+    ],
+    "kpis": [
+      {
+        "label": "Customer visits",
+        "kind": "count",
+        "crit": [
+          [
+            "typ",
+            "Customer visit"
+          ]
+        ]
+      },
+      {
+        "label": "Distance travelled",
+        "kind": "sum",
+        "key": "km",
+        "fmt": "km",
+        "crit": []
+      },
+      {
+        "label": "Time at customers",
+        "kind": "sum",
+        "key": "mins",
+        "fmt": "min",
+        "crit": [
+          [
+            "typ",
+            "Customer visit"
+          ]
+        ]
+      },
+      {
+        "label": "Travel time",
+        "kind": "sum",
+        "key": "mins",
+        "fmt": "min",
+        "crit": [
+          [
+            "typ",
+            "Travel"
+          ]
+        ]
+      },
+      {
+        "label": "Unplanned stops",
+        "kind": "count",
+        "color": "B4532A",
+        "crit": [
+          [
+            "typ",
+            "Unplanned stop"
+          ]
+        ]
+      },
+      {
+        "label": "Visits outside radius",
+        "kind": "count",
+        "color": "C0392B",
+        "crit": [
+          [
+            "typ",
+            "Customer visit"
+          ],
+          [
+            "inside",
+            "No"
+          ]
+        ]
+      }
+    ],
+    "breakdowns": [
+      {
+        "title": "Distance by member",
+        "dim": "p",
+        "kind": "sum",
+        "key": "km",
+        "fmt": "dec1",
+        "chart": "bar",
+        "order": [
+          "Sneha Verma",
+          "Akshay",
+          "Ravi Kumar",
+          "Anil",
+          "Ravi Teja",
+          "Bijay Nayak",
+          "Amit Patil"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Minutes by stop type, per member",
+        "dim": "p",
+        "kind": "sum",
+        "key": "mins",
+        "chart": "bar",
+        "order": [
+          "Sneha Verma",
+          "Akshay",
+          "Ravi Kumar",
+          "Anil",
+          "Ravi Teja",
+          "Bijay Nayak",
+          "Amit Patil"
+        ],
+        "series": [
+          "typ",
+          [
+            "Customer visit",
+            "Travel",
+            "Unplanned stop",
+            "Office check-in"
+          ]
+        ],
+        "crit": []
+      },
+      {
+        "title": "Customer visits per day",
+        "dim": "dl",
+        "chart": "col",
+        "order": [
+          "27-Nov Fri",
+          "28-Nov Sat",
+          "30-Nov Mon",
+          "01-Dec Tue",
+          "02-Dec Wed",
+          "03-Dec Thu"
+        ],
+        "crit": [
+          [
+            "typ",
+            "Customer visit"
+          ]
+        ]
+      },
+      {
+        "title": "Distance per day",
+        "dim": "dl",
+        "kind": "sum",
+        "key": "km",
+        "fmt": "dec1",
+        "chart": "line",
+        "order": [
+          "27-Nov Fri",
+          "28-Nov Sat",
+          "30-Nov Mon",
+          "01-Dec Tue",
+          "02-Dec Wed",
+          "03-Dec Thu"
+        ],
+        "crit": []
+      }
+    ],
+    "extra": [],
+    "notes": []
+  },
+  {
+    "no": 6,
+    "title": "Site check-ins",
+    "sub": "Every check-in and check-out at a customer site: who, where, how long, how far from the site pin, and what came of it.",
+    "period": "01-Nov-2026 to 03-Dec-2026",
+    "source": "Lead page \u203a Site visit check-in / check-out (200 m radius) and Field Activity \u203a Today\u2019s check-ins",
+    "landscape": false,
+    "cols": [
+      [
+        "sno",
+        "S.No",
+        "int",
+        6
+      ],
+      [
+        "d",
+        "Date",
+        "date",
+        12
+      ],
+      [
+        "wk",
+        "Week",
+        "text",
+        7
+      ],
+      [
+        "p",
+        "Member",
+        "text",
+        14
+      ],
+      [
+        "lead",
+        "Lead ID",
+        "text",
+        9
+      ],
+      [
+        "n",
+        "Customer",
+        "text",
+        26
+      ],
+      [
+        "city",
+        "City",
+        "text",
+        13
+      ],
+      [
+        "a",
+        "Check-in",
+        "dt",
+        15
+      ],
+      [
+        "b",
+        "Check-out",
+        "dt",
+        15
+      ],
+      [
+        "mins",
+        "Minutes on site",
+        "int",
+        9
+      ],
+      [
+        "dist",
+        "Metres from pin",
+        "int",
+        9
+      ],
+      [
+        "inside",
+        "Inside 200 m",
+        "text",
+        9
+      ],
+      [
+        "why",
+        "Reason (outside)",
+        "text",
+        28
+      ],
+      [
+        "o",
+        "Outcome",
+        "text",
+        10
+      ],
+      [
+        "nx",
+        "Next step",
+        "text",
+        14
+      ]
+    ],
+    "filters": [
+      "p",
+      "o",
+      "inside"
+    ],
+    "kpis": [
+      {
+        "label": "Check-ins",
+        "kind": "count",
+        "crit": []
+      },
+      {
+        "label": "Inside 200 m",
+        "kind": "ratio",
+        "fmt": "pct",
+        "num": [
+          [
+            "inside",
+            "Yes"
+          ]
+        ],
+        "den": []
+      },
+      {
+        "label": "Avg minutes on site",
+        "kind": "avg",
+        "key": "mins",
+        "fmt": "dec1",
+        "crit": []
+      },
+      {
+        "label": "Met the customer",
+        "kind": "ratio",
+        "fmt": "pct",
+        "num": [
+          [
+            "o",
+            "Met"
+          ]
+        ],
+        "den": []
+      },
+      {
+        "label": "Outside radius",
+        "kind": "count",
+        "note": "each with a reason",
+        "color": "C0392B",
+        "crit": [
+          [
+            "inside",
+            "No"
+          ]
+        ]
+      }
+    ],
+    "breakdowns": [
+      {
+        "title": "Check-ins per week",
+        "dim": "wk",
+        "chart": "col",
+        "sub": "Inside vs outside the 200 m site radius",
+        "order": [
+          "Wk 2",
+          "Wk 3",
+          "Wk 4",
+          "Wk 5",
+          "Wk 6"
+        ],
+        "series": [
+          "inside",
+          [
+            "Yes",
+            "No"
+          ]
+        ],
+        "crit": []
+      },
+      {
+        "title": "Check-ins by member",
+        "dim": "p",
+        "chart": "bar",
+        "order": [
+          "Sneha Verma",
+          "Akshay",
+          "Ravi Kumar",
+          "Anil",
+          "Ravi Teja",
+          "Bijay Nayak",
+          "Amit Patil"
+        ],
+        "series": [
+          "o",
+          [
+            "Met",
+            "Partly met",
+            "Not met"
+          ]
+        ],
+        "crit": []
+      },
+      {
+        "title": "Average minutes on site",
+        "dim": "p",
+        "kind": "avg",
+        "key": "mins",
+        "fmt": "dec1",
+        "chart": "bar",
+        "order": [
+          "Sneha Verma",
+          "Akshay",
+          "Ravi Kumar",
+          "Anil",
+          "Ravi Teja",
+          "Bijay Nayak",
+          "Amit Patil"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Next step agreed",
+        "dim": "nx",
+        "chart": "bar",
+        "crit": []
+      }
+    ],
+    "extra": [],
+    "notes": []
+  },
+  {
+    "no": 7,
+    "title": "Attendance",
+    "sub": "Daily status for every member \u2014 present, late, absent (marked by a manager when nobody checked in), leave, comp-off, week-off and holiday.",
+    "period": "01-Nov-2026 to 03-Dec-2026",
+    "source": "Reporting timings, office check-in from the app, and Field Activity \u203a Mark absent",
+    "landscape": false,
+    "cols": [
+      [
+        "sno",
+        "S.No",
+        "int",
+        6
+      ],
+      [
+        "d",
+        "Date",
+        "date",
+        12
+      ],
+      [
+        "wk",
+        "Week",
+        "text",
+        7
+      ],
+      [
+        "p",
+        "Member",
+        "text",
+        15
+      ],
+      [
+        "off",
+        "Office",
+        "text",
+        22
+      ],
+      [
+        "mgr",
+        "Manager",
+        "text",
+        11
+      ],
+      [
+        "sch",
+        "Reports at",
+        "text",
+        8
+      ],
+      [
+        "cin",
+        "Checked in",
+        "dt",
+        15
+      ],
+      [
+        "late",
+        "Minutes late",
+        "int",
+        8
+      ],
+      [
+        "hrs",
+        "Hours worked",
+        "dec1",
+        8
+      ],
+      [
+        "st",
+        "Status",
+        "text",
+        10
+      ],
+      [
+        "by",
+        "Recorded by",
+        "text",
+        15
+      ]
+    ],
+    "filters": [
+      "p",
+      "off",
+      "st"
+    ],
+    "kpis": [
+      {
+        "label": "Present days",
+        "kind": "count",
+        "crit": [
+          [
+            "st",
+            [
+              "Present",
+              "Late"
+            ]
+          ]
+        ]
+      },
+      {
+        "label": "On time",
+        "kind": "ratio",
+        "fmt": "pct",
+        "note": "of days present",
+        "num": [
+          [
+            "st",
+            "Present"
+          ]
+        ],
+        "den": [
+          [
+            "hrs",
+            {
+              "op": ">",
+              "v": "0"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "Late arrivals",
+        "kind": "count",
+        "color": "B4532A",
+        "crit": [
+          [
+            "st",
+            "Late"
+          ]
+        ]
+      },
+      {
+        "label": "Absent (marked)",
+        "kind": "count",
+        "color": "C0392B",
+        "crit": [
+          [
+            "st",
+            "Absent"
+          ]
+        ]
+      },
+      {
+        "label": "Leave days",
+        "kind": "count",
+        "crit": [
+          [
+            "st",
+            "Leave"
+          ]
+        ]
+      },
+      {
+        "label": "Avg hours / day",
+        "kind": "avg",
+        "key": "hrs",
+        "fmt": "dec1",
+        "crit": [
+          [
+            "hrs",
+            {
+              "op": ">",
+              "v": "0"
+            }
+          ]
+        ]
+      }
+    ],
+    "breakdowns": [
+      {
+        "title": "Status by member",
+        "dim": "p",
+        "chart": "bar",
+        "sub": "Working days only",
+        "order": [
+          "Sneha Verma",
+          "Akshay",
+          "Ravi Kumar",
+          "Anil",
+          "Ravi Teja",
+          "Bijay Nayak",
+          "Amit Patil",
+          "Swapnil Rawal"
+        ],
+        "series": [
+          "st",
+          [
+            "Present",
+            "Late",
+            "Absent",
+            "Leave",
+            "Comp-off"
+          ]
+        ],
+        "crit": []
+      },
+      {
+        "title": "Late arrivals per week",
+        "dim": "wk",
+        "chart": "col",
+        "order": [
+          "Wk 1",
+          "Wk 2",
+          "Wk 3",
+          "Wk 4",
+          "Wk 5",
+          "Wk 6"
+        ],
+        "crit": [
+          [
+            "st",
+            "Late"
+          ]
+        ]
+      },
+      {
+        "title": "Average minutes late, when late",
+        "dim": "p",
+        "kind": "avg",
+        "key": "late",
+        "fmt": "dec1",
+        "chart": "bar",
+        "order": [
+          "Sneha Verma",
+          "Akshay",
+          "Ravi Kumar",
+          "Anil",
+          "Ravi Teja",
+          "Bijay Nayak",
+          "Amit Patil",
+          "Swapnil Rawal"
+        ],
+        "crit": [
+          [
+            "st",
+            "Late"
+          ]
+        ]
+      }
+    ],
+    "extra": [],
+    "notes": []
+  },
+  {
+    "no": 8,
+    "title": "Leave & comp-off",
+    "sub": "Leave requests by type, person and month, the comp-off ledger (earned on a week-off or holiday, approved by the manager, never expires) and balances.",
+    "period": "Leave from 01-Jul-2026 to 03-Dec-2026 \u00b7 balances as on 03-Dec-2026",
+    "source": "Leave \u203a Requests, Leave \u203a Comp-off",
+    "landscape": true,
+    "cols": [
+      [
+        "id",
+        "Request",
+        "text",
+        9
+      ],
+      [
+        "p",
+        "Member",
+        "text",
+        15
+      ],
+      [
+        "ty",
+        "Type",
+        "text",
+        13
+      ],
+      [
+        "f",
+        "From",
+        "date",
+        12
+      ],
+      [
+        "t",
+        "To",
+        "date",
+        12
+      ],
+      [
+        "days",
+        "Days",
+        "dec1",
+        6
+      ],
+      [
+        "m",
+        "Month",
+        "text",
+        10
+      ],
+      [
+        "st",
+        "Status",
+        "text",
+        10
+      ],
+      [
+        "ap",
+        "Approver",
+        "text",
+        13
+      ],
+      [
+        "ap_on",
+        "Applied on",
+        "date",
+        12
+      ],
+      [
+        "why",
+        "Reason",
+        "text",
+        26
+      ]
+    ],
+    "filters": [
+      "p",
+      "ty",
+      "st"
+    ],
+    "kpis": [
+      {
+        "label": "Requests",
+        "kind": "count",
+        "crit": []
+      },
+      {
+        "label": "Days approved",
+        "kind": "sum",
+        "key": "days",
+        "fmt": "dec1",
+        "crit": [
+          [
+            "st",
+            "Approved"
+          ]
+        ]
+      },
+      {
+        "label": "Pending",
+        "kind": "count",
+        "color": "B4532A",
+        "crit": [
+          [
+            "st",
+            "Pending"
+          ]
+        ]
+      },
+      {
+        "label": "Rejected",
+        "kind": "count",
+        "color": "C0392B",
+        "crit": [
+          [
+            "st",
+            "Rejected"
+          ]
+        ]
+      },
+      {
+        "label": "Comp-off days used",
+        "kind": "sum",
+        "key": "days",
+        "fmt": "dec1",
+        "crit": [
+          [
+            "ty",
+            "Comp-off"
+          ],
+          [
+            "st",
+            "Approved"
+          ]
+        ]
+      }
+    ],
+    "breakdowns": [
+      {
+        "title": "Days approved by type",
+        "dim": "ty",
+        "kind": "sum",
+        "key": "days",
+        "fmt": "dec1",
+        "chart": "bar",
+        "order": [
+          "Casual leave",
+          "Sick leave",
+          "Earned leave",
+          "Comp-off"
+        ],
+        "crit": [
+          [
+            "st",
+            "Approved"
+          ]
+        ]
+      },
+      {
+        "title": "Days by member and type",
+        "dim": "p",
+        "kind": "sum",
+        "key": "days",
+        "fmt": "dec1",
+        "chart": "bar",
+        "order": [
+          "Sneha Verma",
+          "Akshay",
+          "Ravi Kumar",
+          "Anil",
+          "Ravi Teja",
+          "Bijay Nayak",
+          "Amit Patil",
+          "Swapnil Rawal"
+        ],
+        "series": [
+          "ty",
+          [
+            "Casual leave",
+            "Sick leave",
+            "Earned leave",
+            "Comp-off"
+          ]
+        ],
+        "crit": [
+          [
+            "st",
+            "Approved"
+          ]
+        ]
+      },
+      {
+        "title": "Leave days per month",
+        "dim": "m",
+        "kind": "sum",
+        "key": "days",
+        "fmt": "dec1",
+        "chart": "col",
+        "order": [
+          "Jul-2026",
+          "Aug-2026",
+          "Sep-2026",
+          "Oct-2026",
+          "Nov-2026",
+          "Dec-2026"
+        ],
+        "crit": [
+          [
+            "st",
+            "Approved"
+          ]
+        ]
+      },
+      {
+        "title": "Requests by status",
+        "dim": "st",
+        "chart": "col",
+        "order": [
+          "Approved",
+          "Pending",
+          "Rejected"
+        ],
+        "crit": []
+      }
+    ],
+    "extra": [
+      {
+        "name": "Comp-off ledger",
+        "title": "Comp-off ledger \u00b7 earned on week-offs and holidays",
+        "sub": "1 day for 4.5 hours or more, half a day for less. The manager approves. Comp-off never expires.",
+        "head": [
+          [
+            "Claim",
+            "text",
+            9
+          ],
+          [
+            "Member",
+            "text",
+            15
+          ],
+          [
+            "Worked on",
+            "date",
+            12
+          ],
+          [
+            "Day type",
+            "text",
+            18
+          ],
+          [
+            "Hours",
+            "dec1",
+            7
+          ],
+          [
+            "Days earned",
+            "dec1",
+            8
+          ],
+          [
+            "Status",
+            "text",
+            10
+          ],
+          [
+            "Approver",
+            "text",
+            12
+          ],
+          [
+            "What was done",
+            "text",
+            40
+          ]
+        ],
+        "rows": [
+          [
+            "CO-028",
+            "Bijay Nayak",
+            "2026-08-15",
+            "Independence Day",
+            8,
+            1,
+            "Approved",
+            "Dhiraj",
+            "Commissioning on Independence Day"
+          ],
+          [
+            "CO-026",
+            "Akshay",
+            "2026-09-14",
+            "Ganesh Chaturthi",
+            5,
+            1,
+            "Approved",
+            "Priya",
+            "Holiday cylinder delivery"
+          ],
+          [
+            "CO-024",
+            "Anil",
+            "2026-10-04",
+            "Week-off (Sunday)",
+            6,
+            1,
+            "Approved",
+            "Dhiraj",
+            "Burner trial at a site on Sunday"
+          ],
+          [
+            "CO-025",
+            "Sneha Verma",
+            "2026-10-18",
+            "Week-off (Sunday)",
+            9,
+            1,
+            "Approved",
+            "Dhiraj",
+            "KNR plant shutdown work"
+          ],
+          [
+            "CO-032",
+            "Anil",
+            "2026-11-08",
+            "Diwali",
+            5.5,
+            1,
+            "Approved",
+            "Dhiraj",
+            "Emergency burner fix at Annapurna Rice Mills on Diwali"
+          ],
+          [
+            "CO-027",
+            "Ravi Teja",
+            "2026-11-08",
+            "Diwali",
+            4,
+            0.5,
+            "Approved",
+            "Priya",
+            "Diwali-day leak call"
+          ],
+          [
+            "CO-033",
+            "Akshay",
+            "2026-11-15",
+            "Week-off (Sunday)",
+            6,
+            1,
+            "Approved",
+            "Priya",
+            "Hotel Minerva Grand trial set-up on a Sunday"
+          ],
+          [
+            "CO-034",
+            "Sneha Verma",
+            "2026-11-22",
+            "Week-off (Sunday)",
+            3,
+            0.5,
+            "Pending",
+            "Priya",
+            "Plant visit at Deccan Alloys \u2014 only day the plant head was free"
+          ],
+          [
+            "CO-035",
+            "Swapnil Rawal",
+            "2026-11-28",
+            "Week-off",
+            4,
+            0.5,
+            "Pending",
+            "Priya",
+            "Month-end GST filing (Saturday is my week-off)"
+          ],
+          [
+            "CO-031",
+            "Ravi Kumar",
+            "2026-11-29",
+            "Week-off (Sunday)",
+            8,
+            1,
+            "Approved",
+            "Priya",
+            "Cylinder bank hook-up at Krupa Tiffin Centre before their Monday opening"
+          ]
+        ]
+      },
+      {
+        "name": "Balances",
+        "title": "Leave balances as on 03-Dec-2026",
+        "sub": "Entitlement for 2026. Comp-off balance carries forward with no expiry.",
+        "head": [
+          [
+            "Member",
+            "text",
+            15
+          ],
+          [
+            "CL",
+            "int",
+            6
+          ],
+          [
+            "CL used",
+            "dec1",
+            7
+          ],
+          [
+            "CL left",
+            "dec1",
+            7
+          ],
+          [
+            "SL",
+            "int",
+            6
+          ],
+          [
+            "SL used",
+            "dec1",
+            7
+          ],
+          [
+            "SL left",
+            "dec1",
+            7
+          ],
+          [
+            "EL",
+            "int",
+            6
+          ],
+          [
+            "EL used",
+            "dec1",
+            7
+          ],
+          [
+            "EL left",
+            "dec1",
+            7
+          ],
+          [
+            "Comp-off earned",
+            "dec1",
+            9
+          ],
+          [
+            "Comp-off used",
+            "dec1",
+            9
+          ],
+          [
+            "Comp-off left",
+            "dec1",
+            9
+          ]
+        ],
+        "rows": [
+          [
+            "Sneha Verma",
+            12,
+            3,
+            9,
+            7,
+            7,
+            0,
+            15,
+            4,
+            11,
+            1,
+            2,
+            -1
+          ],
+          [
+            "Akshay",
+            12,
+            0,
+            12,
+            7,
+            7,
+            0,
+            15,
+            0,
+            15,
+            2,
+            2,
+            0
+          ],
+          [
+            "Ravi Kumar",
+            12,
+            1,
+            11,
+            7,
+            2,
+            5,
+            15,
+            0,
+            15,
+            1,
+            2,
+            -1
+          ],
+          [
+            "Anil",
+            12,
+            0,
+            12,
+            7,
+            3,
+            4,
+            15,
+            5,
+            10,
+            2,
+            1,
+            1
+          ],
+          [
+            "Ravi Teja",
+            12,
+            2,
+            10,
+            7,
+            1,
+            6,
+            15,
+            6,
+            9,
+            0.5,
+            0,
+            0.5
+          ],
+          [
+            "Bijay Nayak",
+            12,
+            1,
+            11,
+            7,
+            1,
+            6,
+            15,
+            18,
+            -3,
+            1,
+            0,
+            1
+          ],
+          [
+            "Amit Patil",
+            12,
+            2,
+            10,
+            7,
+            1,
+            6,
+            15,
+            8,
+            7,
+            0,
+            2,
+            -2
+          ],
+          [
+            "Swapnil Rawal",
+            12,
+            3,
+            9,
+            7,
+            4,
+            3,
+            15,
+            6,
+            9,
+            0,
+            4,
+            -4
+          ]
+        ]
+      }
+    ],
+    "notes": []
+  },
+  {
+    "no": 9,
+    "title": "Vendor price comparison",
+    "sub": "Every item quoted by two or more vendors: L1, L2, L3, the spread above L1 and what picking L1 saves per unit.",
+    "period": "Quotes received 01-Sep-2026 to 30-Nov-2026",
+    "source": "Vendors \u203a Items & quotes and Price comparison",
+    "landscape": true,
+    "cols": [
+      [
+        "item",
+        "Item ID",
+        "text",
+        9
+      ],
+      [
+        "it",
+        "Item",
+        "text",
+        38
+      ],
+      [
+        "cat",
+        "Category",
+        "text",
+        18
+      ],
+      [
+        "unit",
+        "Unit",
+        "text",
+        7
+      ],
+      [
+        "v",
+        "Vendor",
+        "text",
+        34
+      ],
+      [
+        "city",
+        "City",
+        "text",
+        12
+      ],
+      [
+        "pr",
+        "Price \u20b9/unit (ex GST)",
+        "inr2",
+        14
+      ],
+      [
+        "gst",
+        "GST %",
+        "int",
+        6
+      ],
+      [
+        "landed",
+        "Price incl. GST",
+        "inr2",
+        14
+      ],
+      [
+        "lt",
+        "Lead time (days)",
+        "int",
+        8
+      ],
+      [
+        "pay",
+        "Payment terms",
+        "text",
+        18
+      ],
+      [
+        "valid",
+        "Valid till",
+        "date",
+        12
+      ],
+      [
+        "rk",
+        "Rank",
+        "text",
+        6
+      ],
+      [
+        "sp",
+        "Above L1",
+        "pct",
+        9
+      ],
+      [
+        "extra",
+        "\u20b9 above L1",
+        "inr2",
+        12
+      ],
+      [
+        "q",
+        "Quote date",
+        "date",
+        12
+      ]
+    ],
+    "filters": [
+      "cat",
+      "v",
+      "rk"
+    ],
+    "kpis": [
+      {
+        "label": "Items compared",
+        "kind": "count",
+        "crit": [
+          [
+            "rk",
+            "L1"
+          ]
+        ]
+      },
+      {
+        "label": "Quotes",
+        "kind": "count",
+        "crit": []
+      },
+      {
+        "label": "Avg spread over L1",
+        "kind": "avg",
+        "key": "sp",
+        "fmt": "pct",
+        "note": "L2 and above",
+        "crit": [
+          [
+            "rk",
+            {
+              "op": "<>",
+              "v": "L1"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "Saved per unit set",
+        "kind": "sum",
+        "key": "extra",
+        "fmt": "inr",
+        "note": "picking L1 over L2, one of each item",
+        "crit": [
+          [
+            "rk",
+            "L2"
+          ]
+        ]
+      }
+    ],
+    "breakdowns": [
+      {
+        "title": "Average spread above L1, by category",
+        "dim": "cat",
+        "kind": "avg",
+        "key": "sp",
+        "fmt": "pct",
+        "chart": "bar",
+        "order": [
+          "Valves",
+          "Pipes & fittings",
+          "Filters & strainers",
+          "Detection & safety",
+          "Vaporisers",
+          "Regulators",
+          "Civil & fabrication",
+          "Services & labour",
+          "Manifolds & LOT",
+          "Gas trains & controls",
+          "Electrical & cables",
+          "Burners"
+        ],
+        "crit": [
+          [
+            "rk",
+            {
+              "op": "<>",
+              "v": "L1"
+            }
+          ]
+        ]
+      },
+      {
+        "title": "L1 wins by vendor",
+        "dim": "v",
+        "chart": "bar",
+        "sub": "How often each vendor is the lowest quote",
+        "order": [
+          "Gas-train dealer \u2013 Madas (Mumbai)",
+          "Valves & instrumentation stockist (Secunderabad)",
+          "Manifold fabricator (Hyderabad)",
+          "Pipeline & fittings dealer (Hyderabad)",
+          "Vaporiser OEM (forced draft)",
+          "Gas detection \u2013 Detect Right",
+          "Electrical contractor (Kukatpally)",
+          "Civil & shed contractor",
+          "Industrial valves trader (Balanagar)",
+          "Fire safety dealer (Ameerpet)",
+          "Hose & fittings supplier (Ranigunj)",
+          "Burner OEM \u2013 TBR"
+        ],
+        "crit": [
+          [
+            "rk",
+            "L1"
+          ]
+        ]
+      },
+      {
+        "title": "Quotes by category",
+        "dim": "cat",
+        "chart": "bar",
+        "order": [
+          "Valves",
+          "Pipes & fittings",
+          "Filters & strainers",
+          "Detection & safety",
+          "Vaporisers",
+          "Regulators",
+          "Civil & fabrication",
+          "Services & labour",
+          "Manifolds & LOT",
+          "Gas trains & controls",
+          "Electrical & cables",
+          "Burners"
+        ],
+        "series": [
+          "rk",
+          [
+            "L1",
+            "L2",
+            "L3"
+          ]
+        ],
+        "crit": []
+      }
+    ],
+    "extra": [],
+    "notes": []
+  },
+  {
+    "no": 10,
+    "title": "Purchase orders",
+    "sub": "Every PO raised from a vendor quote: value by month, category and vendor, delivery status and on-time delivery.",
+    "period": "POs raised 01-Jul-2026 to 03-Dec-2026",
+    "source": "Vendors \u203a Raise PO to L1 (from the item row menu and the comparison screen)",
+    "landscape": true,
+    "cols": [
+      [
+        "po",
+        "PO number",
+        "text",
+        12
+      ],
+      [
+        "d",
+        "PO date",
+        "date",
+        12
+      ],
+      [
+        "m",
+        "Month",
+        "text",
+        10
+      ],
+      [
+        "v",
+        "Vendor",
+        "text",
+        32
+      ],
+      [
+        "city",
+        "City",
+        "text",
+        12
+      ],
+      [
+        "cat",
+        "Category",
+        "text",
+        18
+      ],
+      [
+        "it",
+        "Item",
+        "text",
+        36
+      ],
+      [
+        "proj",
+        "For customer",
+        "text",
+        24
+      ],
+      [
+        "qty",
+        "Qty",
+        "int",
+        6
+      ],
+      [
+        "val",
+        "Value \u20b9 (ex GST)",
+        "inr",
+        14
+      ],
+      [
+        "gst",
+        "GST \u20b9",
+        "inr",
+        11
+      ],
+      [
+        "tot",
+        "Total \u20b9",
+        "inr",
+        14
+      ],
+      [
+        "st",
+        "Status",
+        "text",
+        13
+      ],
+      [
+        "exp",
+        "Expected",
+        "date",
+        12
+      ],
+      [
+        "got",
+        "Received",
+        "date",
+        12
+      ],
+      [
+        "late",
+        "Days late",
+        "int",
+        7
+      ],
+      [
+        "ot",
+        "Delivery",
+        "text",
+        8
+      ],
+      [
+        "by",
+        "Raised by",
+        "text",
+        14
+      ],
+      [
+        "ap",
+        "Approved by",
+        "text",
+        14
+      ]
+    ],
+    "filters": [
+      "cat",
+      "st",
+      "m"
+    ],
+    "kpis": [
+      {
+        "label": "Purchase orders",
+        "kind": "count",
+        "crit": []
+      },
+      {
+        "label": "Value (ex GST)",
+        "kind": "sum",
+        "key": "val",
+        "fmt": "inr",
+        "crit": []
+      },
+      {
+        "label": "Open value",
+        "kind": "sum",
+        "key": "val",
+        "fmt": "inr",
+        "note": "not fully received",
+        "crit": [
+          [
+            "st",
+            [
+              "Approved",
+              "Sent to vendor",
+              "Partly received",
+              "Draft"
+            ]
+          ]
+        ]
+      },
+      {
+        "label": "Delivered on time",
+        "kind": "ratio",
+        "fmt": "pct",
+        "num": [
+          [
+            "ot",
+            "On time"
+          ]
+        ],
+        "den": [
+          [
+            "got",
+            {
+              "op": "<>",
+              "v": ""
+            }
+          ]
+        ]
+      },
+      {
+        "label": "Cancelled",
+        "kind": "count",
+        "color": "C0392B",
+        "crit": [
+          [
+            "st",
+            "Cancelled"
+          ]
+        ]
+      }
+    ],
+    "breakdowns": [
+      {
+        "title": "PO value per month",
+        "dim": "m",
+        "kind": "sum",
+        "key": "val",
+        "fmt": "inr",
+        "chart": "col",
+        "order": [
+          "Jul-2026",
+          "Aug-2026",
+          "Sep-2026",
+          "Oct-2026",
+          "Nov-2026",
+          "Dec-2026"
+        ],
+        "crit": []
+      },
+      {
+        "title": "PO value by category",
+        "dim": "cat",
+        "kind": "sum",
+        "key": "val",
+        "fmt": "inr",
+        "chart": "bar",
+        "order": [
+          "Pipes & fittings",
+          "Valves",
+          "Filters & strainers",
+          "Detection & safety",
+          "Regulators",
+          "Civil & fabrication",
+          "Vaporisers",
+          "Manifolds & LOT",
+          "Electrical & cables",
+          "Burners",
+          "Gas trains & controls",
+          "Services & labour"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Top 10 vendors by value",
+        "dim": "v",
+        "kind": "sum",
+        "key": "val",
+        "fmt": "inr",
+        "chart": "bar",
+        "order": [
+          "Manifold fabricator (Hyderabad)",
+          "Civil & shed contractor",
+          "Burner OEM \u2013 TBR",
+          "Gas-train dealer \u2013 Madas (Mumbai)",
+          "Vaporiser OEM (forced draft)",
+          "Industrial valves trader (Balanagar)",
+          "Fire safety dealer (Ameerpet)",
+          "Pipeline & fittings dealer (Hyderabad)",
+          "Valves & instrumentation stockist (Secunderabad)",
+          "Gas detection \u2013 Detect Right"
+        ],
+        "crit": []
+      },
+      {
+        "title": "POs by status",
+        "dim": "st",
+        "chart": "col",
+        "order": [
+          "Draft",
+          "Approved",
+          "Sent to vendor",
+          "Partly received",
+          "Received",
+          "Cancelled"
+        ],
+        "crit": []
+      }
+    ],
+    "extra": [],
+    "notes": []
+  },
+  {
+    "no": 11,
+    "title": "Proposals",
+    "sub": "Every proposal from the Proposal Builder with the price basis it used, so a September proposal shows September\u2019s LPG and fuel prices.",
+    "period": "Proposals sent 01-Jul-2026 to 03-Dec-2026",
+    "source": "Proposal Builder (Generate proposal from the lead page) and Priority parameters \u203a Price basis history",
+    "landscape": true,
+    "cols": [
+      [
+        "sno",
+        "S.No",
+        "int",
+        6
+      ],
+      [
+        "no",
+        "Proposal",
+        "text",
+        22
+      ],
+      [
+        "lead",
+        "Lead ID",
+        "text",
+        9
+      ],
+      [
+        "n",
+        "Customer",
+        "text",
+        28
+      ],
+      [
+        "owner",
+        "Owner",
+        "text",
+        14
+      ],
+      [
+        "d",
+        "Sent on",
+        "date",
+        12
+      ],
+      [
+        "m",
+        "Month",
+        "text",
+        10
+      ],
+      [
+        "pb",
+        "Price basis",
+        "text",
+        9
+      ],
+      [
+        "pbm",
+        "Basis month",
+        "text",
+        10
+      ],
+      [
+        "lpg",
+        "LPG \u20b9/kg used",
+        "inr2",
+        10
+      ],
+      [
+        "fuel",
+        "Fuel replaced",
+        "text",
+        12
+      ],
+      [
+        "fp",
+        "Fuel price used",
+        "inr2",
+        10
+      ],
+      [
+        "kg",
+        "LPG kg/month",
+        "int",
+        11
+      ],
+      [
+        "sav",
+        "Saving \u20b9/month",
+        "inr",
+        13
+      ],
+      [
+        "ver",
+        "Version",
+        "int",
+        7
+      ],
+      [
+        "st",
+        "Status",
+        "text",
+        10
+      ],
+      [
+        "valid",
+        "Valid till",
+        "date",
+        12
+      ],
+      [
+        "tesa",
+        "TESA years",
+        "int",
+        7
+      ],
+      [
+        "pages",
+        "Pages",
+        "int",
+        6
+      ]
+    ],
+    "filters": [
+      "owner",
+      "st",
+      "m"
+    ],
+    "kpis": [
+      {
+        "label": "Proposals sent",
+        "kind": "count",
+        "crit": []
+      },
+      {
+        "label": "Accepted",
+        "kind": "count",
+        "color": "23875A",
+        "crit": [
+          [
+            "st",
+            "Accepted"
+          ]
+        ]
+      },
+      {
+        "label": "Win rate",
+        "kind": "ratio",
+        "fmt": "pct",
+        "note": "accepted \u00f7 proposals sent (latest version)",
+        "num": [
+          [
+            "st",
+            "Accepted"
+          ]
+        ],
+        "den": [
+          [
+            "st",
+            [
+              "Accepted",
+              "Sent",
+              "Lost"
+            ]
+          ]
+        ]
+      },
+      {
+        "label": "Open (awaiting reply)",
+        "kind": "count",
+        "crit": [
+          [
+            "st",
+            "Sent"
+          ]
+        ]
+      },
+      {
+        "label": "LPG accepted",
+        "kind": "sum",
+        "key": "kg",
+        "fmt": "kg",
+        "note": "kg / month",
+        "crit": [
+          [
+            "st",
+            "Accepted"
+          ]
+        ]
+      },
+      {
+        "label": "Avg LPG price used",
+        "kind": "avg",
+        "key": "lpg",
+        "fmt": "inr2",
+        "note": "\u20b9/kg, from the price basis",
+        "crit": []
+      }
+    ],
+    "breakdowns": [
+      {
+        "title": "Proposals per month, by status",
+        "dim": "m",
+        "chart": "col",
+        "order": [
+          "Jul-2026",
+          "Aug-2026",
+          "Sep-2026",
+          "Oct-2026",
+          "Nov-2026"
+        ],
+        "series": [
+          "st",
+          [
+            "Accepted",
+            "Sent",
+            "Revised",
+            "Lost"
+          ]
+        ],
+        "crit": []
+      },
+      {
+        "title": "LPG price used in proposals",
+        "dim": "m",
+        "kind": "avg",
+        "key": "lpg",
+        "fmt": "inr2",
+        "chart": "line",
+        "sub": "\u20b9/kg \u2014 follows the price basis in force when each was sent",
+        "order": [
+          "Jul-2026",
+          "Aug-2026",
+          "Sep-2026",
+          "Oct-2026",
+          "Nov-2026"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Proposals by owner",
+        "dim": "owner",
+        "chart": "bar",
+        "order": [
+          "Sneha Verma",
+          "Dhiraj",
+          "Ravi Kumar",
+          "Bijay Nayak",
+          "Ravi Teja",
+          "Amit Patil"
+        ],
+        "series": [
+          "st",
+          [
+            "Accepted",
+            "Sent",
+            "Revised",
+            "Lost"
+          ]
+        ],
+        "crit": []
+      },
+      {
+        "title": "Saving offered by fuel replaced",
+        "dim": "fuel",
+        "kind": "sum",
+        "key": "sav",
+        "fmt": "inr",
+        "chart": "bar",
+        "crit": [
+          [
+            "st",
+            {
+              "op": "<>",
+              "v": "Revised"
+            }
+          ]
+        ]
+      }
+    ],
+    "extra": [],
+    "notes": []
+  },
+  {
+    "no": 12,
+    "title": "System activity",
+    "sub": "Who did what in Grid: creates, updates, deletes, restores, approvals, check-ins, settings and price-basis changes, from web and phone.",
+    "period": "01-Nov-2026 to 03-Dec-2026",
+    "source": "System activity (admin) \u2014 the audit log written by every module",
+    "landscape": true,
+    "cols": [
+      [
+        "sno",
+        "S.No",
+        "int",
+        6
+      ],
+      [
+        "ts",
+        "When",
+        "dt",
+        16
+      ],
+      [
+        "d",
+        "Date",
+        "date",
+        12
+      ],
+      [
+        "dl",
+        "Day",
+        "text",
+        8
+      ],
+      [
+        "wk",
+        "Week",
+        "text",
+        7
+      ],
+      [
+        "u",
+        "User",
+        "text",
+        15
+      ],
+      [
+        "mod",
+        "Module",
+        "text",
+        14
+      ],
+      [
+        "a",
+        "Action",
+        "text",
+        13
+      ],
+      [
+        "rec",
+        "Record",
+        "text",
+        9
+      ],
+      [
+        "desc",
+        "What happened",
+        "text",
+        52
+      ],
+      [
+        "dev",
+        "Device",
+        "text",
+        8
+      ]
+    ],
+    "filters": [
+      "u",
+      "mod",
+      "a"
+    ],
+    "kpis": [
+      {
+        "label": "Events",
+        "kind": "count",
+        "crit": []
+      },
+      {
+        "label": "Deletes",
+        "kind": "count",
+        "color": "C0392B",
+        "crit": [
+          [
+            "a",
+            [
+              "Delete",
+              "Delete forever"
+            ]
+          ]
+        ]
+      },
+      {
+        "label": "Restores from Trash",
+        "kind": "count",
+        "crit": [
+          [
+            "a",
+            "Restore"
+          ]
+        ]
+      },
+      {
+        "label": "Settings changes",
+        "kind": "count",
+        "crit": [
+          [
+            "mod",
+            "Settings"
+          ]
+        ]
+      },
+      {
+        "label": "From the phone",
+        "kind": "ratio",
+        "fmt": "pct",
+        "num": [
+          [
+            "dev",
+            {
+              "op": "<>",
+              "v": "Web"
+            }
+          ]
+        ],
+        "den": []
+      }
+    ],
+    "breakdowns": [
+      {
+        "title": "Events per day",
+        "dim": "dl",
+        "chart": "line",
+        "order": [
+          "01-Nov",
+          "02-Nov",
+          "03-Nov",
+          "04-Nov",
+          "05-Nov",
+          "06-Nov",
+          "07-Nov",
+          "09-Nov",
+          "10-Nov",
+          "11-Nov",
+          "12-Nov",
+          "13-Nov",
+          "14-Nov",
+          "16-Nov",
+          "17-Nov",
+          "18-Nov",
+          "19-Nov",
+          "20-Nov",
+          "21-Nov",
+          "23-Nov",
+          "24-Nov",
+          "25-Nov",
+          "26-Nov",
+          "27-Nov",
+          "28-Nov",
+          "30-Nov",
+          "01-Dec",
+          "02-Dec",
+          "03-Dec"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Events by module",
+        "dim": "mod",
+        "chart": "bar",
+        "crit": []
+      },
+      {
+        "title": "Events by user",
+        "dim": "u",
+        "chart": "bar",
+        "order": [
+          "Priya",
+          "Dhiraj",
+          "Rajender Reddy",
+          "Naveen Kumar S",
+          "Amit Patil",
+          "Akshay",
+          "Bijay Nayak",
+          "Ravi Kumar",
+          "Swapnil Rawal",
+          "Ravi Teja",
+          "Anil",
+          "Sneha Verma"
+        ],
+        "series": [
+          "dev",
+          [
+            "Web",
+            "Android",
+            "iOS"
+          ]
+        ],
+        "crit": []
+      },
+      {
+        "title": "Action mix",
+        "dim": "a",
+        "chart": "bar",
+        "top": 12,
+        "crit": []
+      }
+    ],
+    "extra": [],
+    "notes": []
+  },
+  {
+    "no": 13,
+    "title": "Price basis history",
+    "sub": "Every price-basis record with the dates it applies from and until \u2014 kept on the 1st of each month and whenever an admin changes a price \u2014 and which record each month\u2019s reports used.",
+    "period": "Records from 01-Jul-2026 to 03-Dec-2026",
+    "source": "Priority parameters \u203a Price basis history (web and phone)",
+    "landscape": true,
+    "cols": [
+      [
+        "id",
+        "Record",
+        "text",
+        9
+      ],
+      [
+        "eff",
+        "Applies from",
+        "date",
+        12
+      ],
+      [
+        "to",
+        "Applies until",
+        "date",
+        12
+      ],
+      [
+        "how",
+        "Until",
+        "text",
+        16
+      ],
+      [
+        "m",
+        "Month",
+        "text",
+        10
+      ],
+      [
+        "lpg",
+        "LPG \u20b9/kg",
+        "inr2",
+        10
+      ],
+      [
+        "netoff",
+        "Net-off \u20b9/kg",
+        "inr2",
+        9
+      ],
+      [
+        "tr",
+        "Transport \u20b9/L",
+        "inr2",
+        9
+      ],
+      [
+        "mt",
+        "Maintenance",
+        "pct",
+        9
+      ],
+      [
+        "FO",
+        "FO \u20b9/L",
+        "inr2",
+        9
+      ],
+      [
+        "LDO",
+        "LDO \u20b9/L",
+        "inr2",
+        9
+      ],
+      [
+        "HSD",
+        "HSD \u20b9/L",
+        "inr2",
+        9
+      ],
+      [
+        "TPO",
+        "Tyre oil \u20b9/L",
+        "inr2",
+        9
+      ],
+      [
+        "COAL",
+        "Coal \u20b9/kg",
+        "inr2",
+        9
+      ],
+      [
+        "ch",
+        "LPG change",
+        "pct",
+        9
+      ],
+      [
+        "kind",
+        "Type",
+        "text",
+        12
+      ],
+      [
+        "why",
+        "Why",
+        "text",
+        44
+      ],
+      [
+        "by",
+        "By",
+        "text",
+        14
+      ],
+      [
+        "at",
+        "Recorded",
+        "dt",
+        16
+      ]
+    ],
+    "filters": [
+      "kind",
+      "by"
+    ],
+    "kpis": [
+      {
+        "label": "Records",
+        "kind": "count",
+        "crit": []
+      },
+      {
+        "label": "Admin changes",
+        "kind": "count",
+        "note": "between monthly records",
+        "crit": [
+          [
+            "kind",
+            "Admin change"
+          ]
+        ]
+      },
+      {
+        "label": "Average LPG \u20b9/kg",
+        "kind": "avg",
+        "key": "lpg",
+        "fmt": "inr2",
+        "crit": []
+      },
+      {
+        "label": "Average LDO \u20b9/L",
+        "kind": "avg",
+        "key": "LDO",
+        "fmt": "inr2",
+        "crit": []
+      }
+    ],
+    "breakdowns": [
+      {
+        "title": "Records by type",
+        "dim": "kind",
+        "chart": "bar",
+        "crit": []
+      }
+    ],
+    "extra": [
+      {
+        "name": "Price trend",
+        "title": "LPG and liquid fuels, record by record",
+        "sub": "\u20b9 per kg for LPG, \u20b9 per litre for the liquid fuels",
+        "head": [
+          [
+            "In force from",
+            "date",
+            12
+          ],
+          [
+            "Record",
+            "text",
+            9
+          ],
+          [
+            "LPG \u20b9/kg",
+            "inr2",
+            10
+          ],
+          [
+            "LDO \u20b9/L",
+            "inr2",
+            10
+          ],
+          [
+            "HSD \u20b9/L",
+            "inr2",
+            10
+          ],
+          [
+            "FO \u20b9/L",
+            "inr2",
+            10
+          ],
+          [
+            "Tyre oil \u20b9/L",
+            "inr2",
+            10
+          ]
+        ],
+        "rows": [
+          [
+            "2026-07-01",
+            "PB-007",
+            128.4,
+            104.5,
+            94.1,
+            71.2,
+            56
+          ],
+          [
+            "2026-08-01",
+            "PB-008",
+            130.15,
+            105.8,
+            94.6,
+            72,
+            57
+          ],
+          [
+            "2026-09-01",
+            "PB-009",
+            133.63,
+            107,
+            95.65,
+            73.3,
+            58
+          ],
+          [
+            "2026-10-01",
+            "PB-010",
+            135.1,
+            108.2,
+            96.1,
+            73.9,
+            58
+          ],
+          [
+            "2026-11-01",
+            "PB-011",
+            131.85,
+            109,
+            96.4,
+            74.4,
+            59
+          ],
+          [
+            "2026-11-16",
+            "PB-012",
+            131.85,
+            111.5,
+            96.4,
+            74.4,
+            59
+          ],
+          [
+            "2026-12-01",
+            "PB-013",
+            129.7,
+            111.5,
+            96.9,
+            74.8,
+            59
+          ]
+        ]
+      },
+      {
+        "name": "Basis used per month",
+        "title": "Which record each month\u2019s reports use",
+        "sub": "The record in force on the last day of the month (today for December). A second record in a month applies from its date.",
+        "head": [
+          [
+            "Month",
+            "text",
+            11
+          ],
+          [
+            "Record on the 1st",
+            "text",
+            12
+          ],
+          [
+            "Record at month end",
+            "text",
+            13
+          ],
+          [
+            "LPG \u20b9/kg",
+            "inr2",
+            10
+          ],
+          [
+            "LDO \u20b9/L",
+            "inr2",
+            10
+          ],
+          [
+            "FO \u20b9/L",
+            "inr2",
+            10
+          ],
+          [
+            "HSD \u20b9/L",
+            "inr2",
+            10
+          ],
+          [
+            "Records in month",
+            "int",
+            9
+          ],
+          [
+            "Changed mid-month",
+            "text",
+            10
+          ]
+        ],
+        "rows": [
+          [
+            "Jul-2026",
+            "PB-007",
+            "PB-007",
+            128.4,
+            104.5,
+            71.2,
+            94.1,
+            1,
+            "No"
+          ],
+          [
+            "Aug-2026",
+            "PB-008",
+            "PB-008",
+            130.15,
+            105.8,
+            72,
+            94.6,
+            1,
+            "No"
+          ],
+          [
+            "Sep-2026",
+            "PB-009",
+            "PB-009",
+            133.63,
+            107,
+            73.3,
+            95.65,
+            1,
+            "No"
+          ],
+          [
+            "Oct-2026",
+            "PB-010",
+            "PB-010",
+            135.1,
+            108.2,
+            73.9,
+            96.1,
+            1,
+            "No"
+          ],
+          [
+            "Nov-2026",
+            "PB-011",
+            "PB-012",
+            131.85,
+            111.5,
+            74.4,
+            96.4,
+            2,
+            "Yes"
+          ],
+          [
+            "Dec-2026",
+            "PB-013",
+            "PB-013",
+            129.7,
+            111.5,
+            74.8,
+            96.9,
+            1,
+            "No"
+          ]
+        ]
+      }
+    ],
+    "notes": []
+  },
+  {
+    "no": 14,
+    "title": "Retail Business refills",
+    "sub": "Cylinder refills to the supplying Retail Business customers \u2014 kg and revenue per month, customer and cylinder size, priced from the month\u2019s price basis.",
+    "period": "Deliveries 01-Jul-2026 to 03-Dec-2026",
+    "source": "Leads \u203a Retail Business (supplying customers) and the refill log",
+    "landscape": true,
+    "cols": [
+      [
+        "sno",
+        "S.No",
+        "int",
+        6
+      ],
+      [
+        "inv_no",
+        "Invoice",
+        "text",
+        12
+      ],
+      [
+        "d",
+        "Delivered",
+        "date",
+        12
+      ],
+      [
+        "m",
+        "Month",
+        "text",
+        10
+      ],
+      [
+        "id",
+        "Lead ID",
+        "text",
+        9
+      ],
+      [
+        "n",
+        "Customer",
+        "text",
+        24
+      ],
+      [
+        "area",
+        "Area",
+        "text",
+        14
+      ],
+      [
+        "owner",
+        "Owner",
+        "text",
+        14
+      ],
+      [
+        "cyl",
+        "Cylinder",
+        "text",
+        9
+      ],
+      [
+        "q",
+        "Cylinders",
+        "int",
+        8
+      ],
+      [
+        "kg",
+        "kg delivered",
+        "dec1",
+        10
+      ],
+      [
+        "pb",
+        "Price basis",
+        "text",
+        9
+      ],
+      [
+        "basis",
+        "LPG basis \u20b9/kg",
+        "inr2",
+        10
+      ],
+      [
+        "rate",
+        "Sold at \u20b9/kg",
+        "inr2",
+        10
+      ],
+      [
+        "inv",
+        "Invoice \u20b9 (ex GST)",
+        "inr",
+        13
+      ],
+      [
+        "gst",
+        "GST \u20b9",
+        "inr",
+        10
+      ],
+      [
+        "tot",
+        "Total \u20b9",
+        "inr",
+        12
+      ],
+      [
+        "drv",
+        "Delivered by",
+        "text",
+        20
+      ],
+      [
+        "gap",
+        "Days since last",
+        "int",
+        8
+      ]
+    ],
+    "filters": [
+      "n",
+      "cyl",
+      "m"
+    ],
+    "kpis": [
+      {
+        "label": "Deliveries",
+        "kind": "count",
+        "crit": []
+      },
+      {
+        "label": "LPG delivered",
+        "kind": "sum",
+        "key": "kg",
+        "fmt": "kg",
+        "crit": []
+      },
+      {
+        "label": "Revenue (ex GST)",
+        "kind": "sum",
+        "key": "inv",
+        "fmt": "inr",
+        "crit": []
+      },
+      {
+        "label": "Average \u20b9/kg",
+        "kind": "sumratio",
+        "fmt": "inr2",
+        "note": "revenue \u00f7 kg",
+        "num": "inv",
+        "den": "kg",
+        "crit": []
+      },
+      {
+        "label": "Avg days between refills",
+        "kind": "avg",
+        "key": "gap",
+        "fmt": "dec1",
+        "crit": []
+      }
+    ],
+    "breakdowns": [
+      {
+        "title": "kg delivered per month",
+        "dim": "m",
+        "kind": "sum",
+        "key": "kg",
+        "fmt": "int",
+        "chart": "col",
+        "order": [
+          "Jul-2026",
+          "Aug-2026",
+          "Sep-2026",
+          "Oct-2026",
+          "Nov-2026",
+          "Dec-2026"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Average selling price per month",
+        "dim": "m",
+        "kind": "avg",
+        "key": "rate",
+        "fmt": "inr2",
+        "chart": "line",
+        "sub": "\u20b9/kg \u2014 moves with the LPG price basis",
+        "order": [
+          "Jul-2026",
+          "Aug-2026",
+          "Sep-2026",
+          "Oct-2026",
+          "Nov-2026",
+          "Dec-2026"
+        ],
+        "crit": []
+      },
+      {
+        "title": "kg by customer",
+        "dim": "n",
+        "kind": "sum",
+        "key": "kg",
+        "fmt": "int",
+        "chart": "bar",
+        "order": [
+          "Sagar Biryani House",
+          "Karachi Bakery",
+          "Hotel Krishna Residency",
+          "Sri Sai Sweets & Bakery",
+          "Krupa Tiffin Centre",
+          "Sri Balaji Family Dhaba",
+          "Nilachal Bakery",
+          "Vasavi Ladies Hostel"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Revenue by cylinder size",
+        "dim": "m",
+        "kind": "sum",
+        "key": "inv",
+        "fmt": "inr",
+        "chart": "col",
+        "order": [
+          "Jul-2026",
+          "Aug-2026",
+          "Sep-2026",
+          "Oct-2026",
+          "Nov-2026",
+          "Dec-2026"
+        ],
+        "series": [
+          "cyl",
+          [
+            "19 kg",
+            "47.5 kg"
+          ]
+        ],
+        "crit": []
+      }
+    ],
+    "extra": [],
+    "notes": [
+      "Each invoice is priced from the price basis and the Admin retail price list in force on the delivery date. Margin is not shown in this report \u2014 it is Admin-only (Report 17)."
+    ]
+  },
+  {
+    "no": 15,
+    "title": "Retail Business leads",
+    "sub": "Every retail lead, one row per cylinder line: existing brand and vendor, what they pay today, our offer, deal value and priority.",
+    "period": "Status as on 03-Dec-2026",
+    "source": "Leads \u203a Retail Business tab and the retail lead form (cylinder lines)",
+    "landscape": true,
+    "cols": [
+      [
+        "id",
+        "Lead ID",
+        "text",
+        9
+      ],
+      [
+        "n",
+        "Customer",
+        "text",
+        26
+      ],
+      [
+        "line",
+        "Line",
+        "int",
+        5
+      ],
+      [
+        "one",
+        "Lead count (1 on first line)",
+        "int",
+        8
+      ],
+      [
+        "area",
+        "Area",
+        "text",
+        13
+      ],
+      [
+        "biz",
+        "Business",
+        "text",
+        14
+      ],
+      [
+        "owner",
+        "Owner",
+        "text",
+        14
+      ],
+      [
+        "st",
+        "Stage",
+        "text",
+        12
+      ],
+      [
+        "status",
+        "Status",
+        "text",
+        10
+      ],
+      [
+        "brand",
+        "Existing brand",
+        "text",
+        13
+      ],
+      [
+        "vendor",
+        "Existing vendor",
+        "text",
+        22
+      ],
+      [
+        "cyl",
+        "Cylinder",
+        "text",
+        8
+      ],
+      [
+        "qty",
+        "Cylinders / month",
+        "int",
+        10
+      ],
+      [
+        "cur",
+        "Their price \u20b9 incl. GST",
+        "inr",
+        11
+      ],
+      [
+        "cd",
+        "Their discount \u20b9/cyl",
+        "inr",
+        10
+      ],
+      [
+        "our",
+        "Our price \u20b9 incl. GST",
+        "inr",
+        11
+      ],
+      [
+        "od",
+        "Discount we offer \u20b9/cyl",
+        "inr",
+        10
+      ],
+      [
+        "dmo",
+        "Deal value \u20b9 / month",
+        "inr",
+        13
+      ],
+      [
+        "dyr",
+        "Deal value \u20b9 / year",
+        "inr",
+        14
+      ],
+      [
+        "score",
+        "Score",
+        "int",
+        7
+      ],
+      [
+        "band",
+        "Priority",
+        "text",
+        10
+      ],
+      [
+        "fu",
+        "Next follow-up",
+        "date",
+        12
+      ]
+    ],
+    "filters": [
+      "owner",
+      "status",
+      "brand"
+    ],
+    "kpis": [
+      {
+        "label": "Retail leads",
+        "kind": "sum",
+        "key": "one",
+        "fmt": "int",
+        "crit": []
+      },
+      {
+        "label": "Open leads",
+        "kind": "sum",
+        "key": "one",
+        "fmt": "int",
+        "crit": [
+          [
+            "status",
+            "Open"
+          ]
+        ]
+      },
+      {
+        "label": "Cylinders / month (open)",
+        "kind": "sum",
+        "key": "qty",
+        "fmt": "int",
+        "crit": [
+          [
+            "status",
+            "Open"
+          ]
+        ]
+      },
+      {
+        "label": "Deal value / year (open)",
+        "kind": "sum",
+        "key": "dyr",
+        "fmt": "inr",
+        "color": "23875A",
+        "crit": [
+          [
+            "status",
+            "Open"
+          ]
+        ]
+      },
+      {
+        "label": "Supplying \u00b7 cylinders / month",
+        "kind": "sum",
+        "key": "qty",
+        "fmt": "int",
+        "crit": [
+          [
+            "status",
+            "Supplying"
+          ]
+        ]
+      },
+      {
+        "label": "High priority leads",
+        "kind": "sum",
+        "key": "one",
+        "fmt": "int",
+        "crit": [
+          [
+            "band",
+            "High"
+          ]
+        ]
+      }
+    ],
+    "breakdowns": [
+      {
+        "title": "Cylinders a month by existing brand",
+        "dim": "brand",
+        "kind": "sum",
+        "key": "qty",
+        "fmt": "int",
+        "chart": "bar",
+        "sub": "Whose customers we are winning",
+        "order": [
+          "Bharat",
+          "Go Gas",
+          "Indane",
+          "HP",
+          "Local refiller",
+          "Pure",
+          "Total",
+          "Super Gas"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Cylinders a month by type",
+        "dim": "cyl",
+        "kind": "sum",
+        "key": "qty",
+        "fmt": "int",
+        "chart": "col",
+        "order": [
+          "17 kg",
+          "19 kg",
+          "21 kg",
+          "33 kg",
+          "35 kg",
+          "47.5 kg"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Deal value a year by stage",
+        "dim": "st",
+        "kind": "sum",
+        "key": "dyr",
+        "fmt": "inr",
+        "chart": "col",
+        "sub": "Cylinders \u00d7 our price \u00d7 12",
+        "order": [
+          "New",
+          "Contacted",
+          "Qualified",
+          "Site Survey",
+          "Proposal Sent",
+          "Negotiation",
+          "Won",
+          "On Hold"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Leads by business type",
+        "dim": "biz",
+        "kind": "sum",
+        "key": "one",
+        "fmt": "int",
+        "chart": "bar",
+        "sub": "Retail leads per business type",
+        "crit": []
+      },
+      {
+        "title": "Deal value a year by owner",
+        "dim": "owner",
+        "kind": "sum",
+        "key": "dyr",
+        "fmt": "inr",
+        "chart": "bar",
+        "crit": []
+      }
+    ],
+    "extra": [],
+    "notes": [
+      "Deal value = cylinders/month \u00d7 our price \u00d7 12, with our price from the Admin retail price list (Dec-2026) unless the engineer quoted another.",
+      "Score and priority come from the Admin retail rubric. Margin is Admin-only and is not in this report (see Report 17)."
+    ]
+  },
+  {
+    "no": 16,
+    "title": "SAAS - TEaaS pipeline",
+    "sub": "Every SAAS/TEaaS lead: equipment by industry, heat load, today\u2019s fuel bill, the TEaaS bill at the quoted tariff, the customer saving and contract value.",
+    "period": "Status as on 03-Dec-2026",
+    "source": "Leads \u203a SAAS / TEaaS tab and the TEaaS lead form (equipment, fuel, tariff, tenure)",
+    "landscape": true,
+    "cols": [
+      [
+        "id",
+        "Lead ID",
+        "text",
+        9
+      ],
+      [
+        "n",
+        "Company",
+        "text",
+        28
+      ],
+      [
+        "city",
+        "City",
+        "text",
+        12
+      ],
+      [
+        "state",
+        "State",
+        "text",
+        13
+      ],
+      [
+        "ind",
+        "Industry",
+        "text",
+        22
+      ],
+      [
+        "equip",
+        "Equipment",
+        "text",
+        34
+      ],
+      [
+        "neq",
+        "No. of units",
+        "int",
+        7
+      ],
+      [
+        "kcal",
+        "Heat load kcal/hr",
+        "int",
+        12
+      ],
+      [
+        "lk",
+        "Heat load lakh kcal/hr",
+        "dec1",
+        10
+      ],
+      [
+        "steam",
+        "Steam kg/hr",
+        "int",
+        9
+      ],
+      [
+        "gcal",
+        "Heat Gcal / month",
+        "dec1",
+        10
+      ],
+      [
+        "fuel",
+        "Current fuel",
+        "text",
+        18
+      ],
+      [
+        "cost",
+        "Fuel bill today \u20b9 / month",
+        "inr",
+        14
+      ],
+      [
+        "tst",
+        "Tariff \u20b9 / t steam",
+        "inr",
+        10
+      ],
+      [
+        "tkc",
+        "Tariff \u20b9 / 1,000 kcal",
+        "inr2",
+        10
+      ],
+      [
+        "bill",
+        "TEaaS bill \u20b9 / month",
+        "inr",
+        14
+      ],
+      [
+        "sav",
+        "Customer saving \u20b9 / month",
+        "inr",
+        14
+      ],
+      [
+        "supply",
+        "We supply",
+        "text",
+        18
+      ],
+      [
+        "ten",
+        "Tenure (years)",
+        "int",
+        8
+      ],
+      [
+        "cv",
+        "Contract value \u20b9",
+        "inr",
+        15
+      ],
+      [
+        "st",
+        "Stage",
+        "text",
+        12
+      ],
+      [
+        "status",
+        "Status",
+        "text",
+        9
+      ],
+      [
+        "owner",
+        "Owner",
+        "text",
+        14
+      ],
+      [
+        "score",
+        "Score",
+        "int",
+        7
+      ],
+      [
+        "band",
+        "Priority",
+        "text",
+        9
+      ],
+      [
+        "fu",
+        "Next follow-up",
+        "date",
+        12
+      ]
+    ],
+    "filters": [
+      "owner",
+      "state",
+      "status"
+    ],
+    "kpis": [
+      {
+        "label": "TEaaS leads",
+        "kind": "count",
+        "crit": []
+      },
+      {
+        "label": "Heat load (open)",
+        "kind": "sum",
+        "key": "lk",
+        "fmt": "dec1",
+        "note": "lakh kcal / hr",
+        "crit": [
+          [
+            "status",
+            "Open"
+          ]
+        ]
+      },
+      {
+        "label": "TEaaS billing / month (open)",
+        "kind": "sum",
+        "key": "bill",
+        "fmt": "inr",
+        "color": "23875A",
+        "crit": [
+          [
+            "status",
+            "Open"
+          ]
+        ]
+      },
+      {
+        "label": "Customer saving / month",
+        "kind": "sum",
+        "key": "sav",
+        "fmt": "inr",
+        "note": "leads with a saving",
+        "crit": [
+          [
+            "sav",
+            {
+              "op": ">",
+              "v": "0"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "Contract value (open)",
+        "kind": "sum",
+        "key": "cv",
+        "fmt": "inr",
+        "note": "bill \u00d7 12 \u00d7 tenure",
+        "crit": [
+          [
+            "status",
+            "Open"
+          ]
+        ]
+      },
+      {
+        "label": "High priority",
+        "kind": "count",
+        "crit": [
+          [
+            "band",
+            "High"
+          ]
+        ]
+      }
+    ],
+    "breakdowns": [
+      {
+        "title": "TEaaS billing a month by stage",
+        "dim": "st",
+        "kind": "sum",
+        "key": "bill",
+        "fmt": "inr",
+        "chart": "col",
+        "sub": "At the tariff quoted on each lead",
+        "order": [
+          "New",
+          "Contacted",
+          "Qualified",
+          "Site Survey",
+          "Proposal Sent",
+          "Negotiation",
+          "Won"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Heat load by industry",
+        "dim": "ind",
+        "kind": "sum",
+        "key": "lk",
+        "fmt": "dec1",
+        "chart": "bar",
+        "sub": "lakh kcal per hour",
+        "crit": []
+      },
+      {
+        "title": "Fuel bill today by company",
+        "dim": "n",
+        "kind": "sum",
+        "key": "cost",
+        "fmt": "inr",
+        "chart": "bar",
+        "sub": "\u20b9 per month the customer pays now",
+        "crit": []
+      },
+      {
+        "title": "Leads by current fuel",
+        "dim": "fuel",
+        "chart": "bar",
+        "crit": []
+      }
+    ],
+    "extra": [
+      {
+        "name": "Equipment",
+        "title": "Every boiler and heater on a TEaaS lead",
+        "sub": "The equipment list follows the lead\u2019s industry (Admin \u203a Masters). Heat load counts a boiler at 600 kcal per kg of steam.",
+        "head": [
+          [
+            "Lead ID",
+            "text",
+            9
+          ],
+          [
+            "Company",
+            "text",
+            28
+          ],
+          [
+            "Equipment",
+            "text",
+            20
+          ],
+          [
+            "Specs",
+            "text",
+            52
+          ],
+          [
+            "Heat kcal/hr",
+            "int",
+            12
+          ],
+          [
+            "Hours / day",
+            "int",
+            8
+          ],
+          [
+            "Days / month",
+            "int",
+            8
+          ],
+          [
+            "Days / year",
+            "int",
+            8
+          ]
+        ],
+        "rows": [
+          [
+            "L-0545",
+            "Sri Lakshmi Dairy Products Pvt Ltd",
+            "Boiler",
+            "steam 2000 kg/hr, peak 2600 kg/hr, 10.5 bar(g), feed water 60 \u00b0C, condensate 40 %",
+            1200000,
+            20,
+            30,
+            360
+          ],
+          [
+            "L-0545",
+            "Sri Lakshmi Dairy Products Pvt Ltd",
+            "Hot water generator",
+            "300000 kcal/hr",
+            300000,
+            16,
+            30,
+            360
+          ],
+          [
+            "L-0546",
+            "Mahaveer Textile Processors",
+            "Boiler",
+            "steam 4000 kg/hr, peak 5000 kg/hr, 10.5 bar(g), feed water 70 \u00b0C, condensate 55 %",
+            2400000,
+            22,
+            28,
+            330
+          ],
+          [
+            "L-0546",
+            "Mahaveer Textile Processors",
+            "Thermic fluid heater",
+            "1000000 kcal/hr, oil 280 / 250 \u00b0C",
+            1000000,
+            22,
+            28,
+            330
+          ],
+          [
+            "L-0547",
+            "Medchal Pharma Labs Pvt Ltd",
+            "Boiler",
+            "steam 3000 kg/hr, peak 3500 kg/hr, 17.5 bar(g), feed water 80 \u00b0C, condensate 60 %",
+            1800000,
+            24,
+            30,
+            350
+          ],
+          [
+            "L-0548",
+            "Godavari Rice Industries",
+            "Boiler",
+            "steam 1500 kg/hr, peak 1800 kg/hr, 8 bar(g), feed water 40 \u00b0C, condensate 20 %",
+            900000,
+            16,
+            26,
+            300
+          ],
+          [
+            "L-0548",
+            "Godavari Rice Industries",
+            "Hot air generator",
+            "800000 kcal/hr, air 110 \u00b0C",
+            800000,
+            16,
+            26,
+            300
+          ],
+          [
+            "L-0549",
+            "Krishna Galvanisers",
+            "Hot water generator",
+            "400000 kcal/hr",
+            400000,
+            18,
+            26,
+            310
+          ],
+          [
+            "L-0550",
+            "Nizam Biscuits Pvt Ltd",
+            "Thermic fluid heater",
+            "600000 kcal/hr, oil 260 / 230 \u00b0C",
+            600000,
+            20,
+            26,
+            310
+          ],
+          [
+            "L-0550",
+            "Nizam Biscuits Pvt Ltd",
+            "Hot air generator",
+            "300000 kcal/hr, air 180 \u00b0C",
+            300000,
+            20,
+            26,
+            310
+          ]
+        ]
+      }
+    ],
+    "notes": [
+      "Saving = fuel bill today \u2212 TEaaS bill. A blank or negative saving means TEaaS is dearer than the customer\u2019s fuel today (for example against own rice husk or cheap coal).",
+      "Score uses the Industrial rubric on the heat load: heat load 30 \u00b7 saving 20 \u00b7 current fuel 15 \u00b7 contact 15 \u00b7 stage 20."
+    ]
+  },
+  {
+    "no": 17,
+    "title": "Retail margin - Admin only",
+    "sub": "ADMIN ONLY \u2014 do not share with Managers or Members. Margin per cylinder line after the discount we offer, and the margin that sets each retail score.",
+    "period": "Admin price list Dec-2026 \u00b7 status as on 03-Dec-2026",
+    "source": "Admin \u203a Priority parameters \u203a Retail Business price list and margin, and the retail cylinder lines",
+    "landscape": true,
+    "cols": [
+      [
+        "id",
+        "Lead ID",
+        "text",
+        9
+      ],
+      [
+        "n",
+        "Customer",
+        "text",
+        28
+      ],
+      [
+        "line",
+        "Line",
+        "int",
+        5
+      ],
+      [
+        "owner",
+        "Owner",
+        "text",
+        14
+      ],
+      [
+        "st",
+        "Stage",
+        "text",
+        12
+      ],
+      [
+        "status",
+        "Status",
+        "text",
+        10
+      ],
+      [
+        "cyl",
+        "Cylinder",
+        "text",
+        8
+      ],
+      [
+        "qty",
+        "Cylinders / month",
+        "int",
+        10
+      ],
+      [
+        "our",
+        "Our price \u20b9 incl. GST",
+        "inr",
+        11
+      ],
+      [
+        "gm",
+        "Our margin \u20b9/cyl",
+        "inr",
+        10
+      ],
+      [
+        "od",
+        "Discount we offer \u20b9/cyl",
+        "inr",
+        10
+      ],
+      [
+        "nm",
+        "Margin after discount \u20b9/cyl",
+        "inr",
+        12
+      ],
+      [
+        "mmo",
+        "Margin \u20b9 / month",
+        "inr",
+        13
+      ],
+      [
+        "myr",
+        "Margin \u20b9 / year",
+        "inr",
+        14
+      ],
+      [
+        "lmo",
+        "Lead margin \u20b9 / month",
+        "inr",
+        13
+      ],
+      [
+        "score",
+        "Score",
+        "int",
+        7
+      ],
+      [
+        "band",
+        "Priority",
+        "text",
+        10
+      ]
+    ],
+    "filters": [
+      "owner",
+      "status",
+      "cyl"
+    ],
+    "kpis": [
+      {
+        "label": "Margin / month (open)",
+        "kind": "sum",
+        "key": "mmo",
+        "fmt": "inr",
+        "color": "23875A",
+        "crit": [
+          [
+            "status",
+            "Open"
+          ]
+        ]
+      },
+      {
+        "label": "Margin / year (open)",
+        "kind": "sum",
+        "key": "myr",
+        "fmt": "inr",
+        "crit": [
+          [
+            "status",
+            "Open"
+          ]
+        ]
+      },
+      {
+        "label": "Margin / month (supplying)",
+        "kind": "sum",
+        "key": "mmo",
+        "fmt": "inr",
+        "crit": [
+          [
+            "status",
+            "Supplying"
+          ]
+        ]
+      },
+      {
+        "label": "Avg margin after discount",
+        "kind": "sumratio",
+        "fmt": "inr",
+        "note": "\u20b9 per cylinder",
+        "num": "mmo",
+        "den": "qty",
+        "crit": []
+      },
+      {
+        "label": "Cylinder lines",
+        "kind": "count",
+        "crit": []
+      }
+    ],
+    "breakdowns": [
+      {
+        "title": "Margin a month by stage",
+        "dim": "st",
+        "kind": "sum",
+        "key": "mmo",
+        "fmt": "inr",
+        "chart": "col",
+        "order": [
+          "New",
+          "Contacted",
+          "Qualified",
+          "Site Survey",
+          "Proposal Sent",
+          "Negotiation",
+          "Won",
+          "On Hold"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Margin a month by cylinder type",
+        "dim": "cyl",
+        "kind": "sum",
+        "key": "mmo",
+        "fmt": "inr",
+        "chart": "col",
+        "order": [
+          "17 kg",
+          "19 kg",
+          "21 kg",
+          "33 kg",
+          "35 kg",
+          "47.5 kg"
+        ],
+        "crit": []
+      },
+      {
+        "title": "Margin a month by owner",
+        "dim": "owner",
+        "kind": "sum",
+        "key": "mmo",
+        "fmt": "inr",
+        "chart": "bar",
+        "crit": []
+      }
+    ],
+    "extra": [
+      {
+        "name": "Price list",
+        "title": "Admin retail price list and score scale",
+        "sub": "Priority parameters \u203a Retail Business. Score = 0 at \u20b910,000 margin a month, 100 at \u20b9500,000, straight line between; High \u2265 70 \u00b7 Medium 45\u201369 \u00b7 Low < 45.",
+        "head": [
+          [
+            "Cylinder",
+            "text",
+            10
+          ],
+          [
+            "Our price \u20b9 incl. GST",
+            "inr",
+            14
+          ],
+          [
+            "Our margin \u20b9 / cylinder",
+            "inr",
+            14
+          ]
+        ],
+        "rows": [
+          [
+            "17 kg",
+            1480,
+            150
+          ],
+          [
+            "19 kg",
+            1690,
+            165
+          ],
+          [
+            "21 kg",
+            1860,
+            180
+          ],
+          [
+            "33 kg",
+            2920,
+            260
+          ],
+          [
+            "35 kg",
+            3090,
+            275
+          ],
+          [
+            "47.5 kg",
+            4190,
+            370
+          ]
+        ]
+      }
+    ],
+    "notes": [
+      "ADMIN ONLY. Margin = cylinders/month \u00d7 (our margin per cylinder \u2212 the discount we offer). Grid shows these figures to Admin only \u2014 never on the lead form, lead page or reports for other roles."
+    ]
+  }
+]

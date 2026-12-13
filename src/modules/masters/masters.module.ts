@@ -1,0 +1,90 @@
+import {Controller,Inject,Module,Get,Post,Patch,Put,Delete,Req,Res,UseInterceptors,HttpCode} from '@nestjs/common';
+import {FileInterceptor} from '@nestjs/platform-express';
+import {ApiTags,ApiOperation,ApiBody,ApiParam,ApiQuery,ApiResponse,ApiConsumes} from '@nestjs/swagger';
+import {DispatcherService} from '../../common/dispatcher.service';
+@ApiTags("Masters")
+@Controller('api/v1')
+export class MastersController {
+ constructor(@Inject(DispatcherService) private dispatcher:DispatcherService){}
+ @ApiOperation({"summary":"/api/v1/masters/types","description":"— | Signed-in user"})
+ @ApiResponse({"status":200,"description":"Allowed master types, field schemas, permissions"})
+ @ApiQuery({"name":"page","required":false,"type":"number"})
+ @ApiQuery({"name":"pageSize","required":false,"type":"number"})
+ @ApiQuery({"name":"search","required":false,"type":"string"})
+ @ApiQuery({"name":"sortBy","required":false,"type":"string"})
+ @ApiQuery({"name":"sortOrder","required":false,"type":"string"})
+ @Get("masters/types")
+ async operation0(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Masters","method":"GET","path":"/api/v1/masters/types","fields":"—","response":"Allowed master types, field schemas, permissions","access":"Signed-in user"},req,res);}
+ @ApiOperation({"summary":"/api/v1/masters/{masterType}/order","description":"orderedIds[]* | Admin"})
+ @ApiParam({"name":"masterType","required":true})
+ @ApiResponse({"status":200,"description":"Updated order"})
+ @ApiBody({"schema":{"type":"object","description":"orderedIds[]*","properties":{"orderedIds":{"type":"array","items":{"type":"string"}}},"required":["orderedIds"],"additionalProperties":true}})
+ @Put("masters/:masterType/order")
+ async operation1(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Masters","method":"PUT","path":"/api/v1/masters/{masterType}/order","fields":"orderedIds[]*","response":"Updated order","access":"Admin"},req,res);}
+ @ApiOperation({"summary":"/api/v1/masters/{masterType}","description":"Path: masterType; Query: PageQuery, parentId | Read permission"})
+ @ApiParam({"name":"masterType","required":true})
+ @ApiResponse({"status":200,"description":"Paginated master records"})
+ @ApiQuery({"name":"page","required":false,"type":"number"})
+ @ApiQuery({"name":"pageSize","required":false,"type":"number"})
+ @ApiQuery({"name":"search","required":false,"type":"string"})
+ @ApiQuery({"name":"sortBy","required":false,"type":"string"})
+ @ApiQuery({"name":"sortOrder","required":false,"type":"string"})
+ @Get("masters/:masterType")
+ async operation2(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Masters","method":"GET","path":"/api/v1/masters/{masterType}","fields":"Path: masterType; Query: PageQuery, parentId","response":"Paginated master records","access":"Read permission"},req,res);}
+ @ApiOperation({"summary":"/api/v1/masters/{masterType}","description":"Path: masterType; Body: fields from master type table | Admin"})
+ @ApiParam({"name":"masterType","required":true})
+ @ApiResponse({"status":200,"description":"Master record (201)"})
+ @ApiBody({"schema":{"type":"object","description":"Path: masterType; Body: fields from master type table","properties":{"from":{"type":"string"}},"required":[],"additionalProperties":true}})
+ @Post("masters/:masterType")
+ @HttpCode(200)
+ async operation3(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Masters","method":"POST","path":"/api/v1/masters/{masterType}","fields":"Path: masterType; Body: fields from master type table","response":"Master record (201)","access":"Admin"},req,res);}
+ @ApiOperation({"summary":"/api/v1/masters/{masterType}/{id}/history","description":"Query: page, pageSize | Admin"})
+ @ApiParam({"name":"masterType","required":true})
+ @ApiParam({"name":"id","required":true})
+ @ApiResponse({"status":200,"description":"Master change history"})
+ @ApiQuery({"name":"page","required":false,"type":"number"})
+ @ApiQuery({"name":"pageSize","required":false,"type":"number"})
+ @ApiQuery({"name":"search","required":false,"type":"string"})
+ @ApiQuery({"name":"sortBy","required":false,"type":"string"})
+ @ApiQuery({"name":"sortOrder","required":false,"type":"string"})
+ @Get("masters/:masterType/:id/history")
+ async operation4(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Masters","method":"GET","path":"/api/v1/masters/{masterType}/{id}/history","fields":"Query: page, pageSize","response":"Master change history","access":"Admin"},req,res);}
+ @ApiOperation({"summary":"/api/v1/masters/{masterType}/{id}/status","description":"active*, version* | Admin"})
+ @ApiParam({"name":"masterType","required":true})
+ @ApiParam({"name":"id","required":true})
+ @ApiResponse({"status":200,"description":"Updated master record"})
+ @ApiBody({"schema":{"type":"object","description":"active*, version*","properties":{"active":{"type":"boolean"},"version":{"type":"integer"}},"required":["active","version"],"additionalProperties":true}})
+ @Patch("masters/:masterType/:id/status")
+ async operation5(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Masters","method":"PATCH","path":"/api/v1/masters/{masterType}/{id}/status","fields":"active*, version*","response":"Updated master record","access":"Admin"},req,res);}
+ @ApiOperation({"summary":"/api/v1/masters/{masterType}/{id}/usage","description":"Path: masterType, id | Admin"})
+ @ApiParam({"name":"masterType","required":true})
+ @ApiParam({"name":"id","required":true})
+ @ApiResponse({"status":200,"description":"Reference counts by module"})
+ @ApiQuery({"name":"page","required":false,"type":"number"})
+ @ApiQuery({"name":"pageSize","required":false,"type":"number"})
+ @ApiQuery({"name":"search","required":false,"type":"string"})
+ @ApiQuery({"name":"sortBy","required":false,"type":"string"})
+ @ApiQuery({"name":"sortOrder","required":false,"type":"string"})
+ @Get("masters/:masterType/:id/usage")
+ async operation6(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Masters","method":"GET","path":"/api/v1/masters/{masterType}/{id}/usage","fields":"Path: masterType, id","response":"Reference counts by module","access":"Admin"},req,res);}
+ @ApiOperation({"summary":"/api/v1/masters/{masterType}/{id}","description":"Path: masterType, id | Read permission"})
+ @ApiParam({"name":"masterType","required":true})
+ @ApiParam({"name":"id","required":true})
+ @ApiResponse({"status":200,"description":"Master record"})
+ @ApiQuery({"name":"page","required":false,"type":"number"})
+ @ApiQuery({"name":"pageSize","required":false,"type":"number"})
+ @ApiQuery({"name":"search","required":false,"type":"string"})
+ @ApiQuery({"name":"sortBy","required":false,"type":"string"})
+ @ApiQuery({"name":"sortOrder","required":false,"type":"string"})
+ @Get("masters/:masterType/:id")
+ async operation7(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Masters","method":"GET","path":"/api/v1/masters/{masterType}/{id}","fields":"Path: masterType, id","response":"Master record","access":"Read permission"},req,res);}
+ @ApiOperation({"summary":"/api/v1/masters/{masterType}/{id}","description":"Path: masterType, id; Body: editable master fields + version* | Admin"})
+ @ApiParam({"name":"masterType","required":true})
+ @ApiParam({"name":"id","required":true})
+ @ApiResponse({"status":200,"description":"Updated master record"})
+ @ApiBody({"schema":{"type":"object","description":"Path: masterType, id; Body: editable master fields + version*","properties":{"master":{"type":"string"},"version":{"type":"integer"}},"required":["version"],"additionalProperties":true}})
+ @Patch("masters/:masterType/:id")
+ async operation8(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Masters","method":"PATCH","path":"/api/v1/masters/{masterType}/{id}","fields":"Path: masterType, id; Body: editable master fields + version*","response":"Updated master record","access":"Admin"},req,res);}
+}
+@Module({controllers:[MastersController]})
+export class MastersModule {}

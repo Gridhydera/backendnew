@@ -1,0 +1,86 @@
+generator client {
+ provider = "prisma-client"
+ output = "../src/generated/prisma"
+ moduleFormat = "cjs"
+}
+datasource db {
+ provider = "mysql"
+}
+model Organization {
+ id String @id @default(uuid()) @db.VarChar(36)
+ name String @db.VarChar(191)
+ timezone String @default("Asia/Kolkata") @db.VarChar(64)
+ createdAt DateTime @default(now())
+ users User[]
+ resources Resource[]
+ auditEvents AuditEvent[]
+}
+model User {
+ id String @id @default(uuid()) @db.VarChar(36)
+ organizationId String @db.VarChar(36)
+ organization Organization @relation(fields:[organizationId],references:[id])
+ email String @unique @db.VarChar(191)
+ fullName String @db.VarChar(191)
+ passwordHash String @db.VarChar(255)
+ roleCode String @default("Member") @db.VarChar(64)
+ employeeId String? @db.VarChar(36)
+ active Boolean @default(true)
+ failedAttempts Int @default(0)
+ lockedUntil DateTime?
+ createdAt DateTime @default(now())
+ sessions Session[]
+ resetTokens PasswordResetToken[]
+ @@index([organizationId,active])
+}
+model Session {
+ id String @id @default(uuid()) @db.VarChar(36)
+ tokenHash String @unique @db.Char(64)
+ csrfHash String @db.Char(64)
+ userId String @db.VarChar(36)
+ user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+ expiresAt DateTime
+ createdAt DateTime @default(now())
+ @@index([userId,expiresAt])
+}
+model PasswordResetToken {
+ id String @id @default(uuid()) @db.VarChar(36)
+ tokenHash String @unique @db.Char(64)
+ userId String @db.VarChar(36)
+ user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+ expiresAt DateTime
+ usedAt DateTime?
+}
+model Resource {
+ id String @id @default(uuid()) @db.VarChar(36)
+ organizationId String @db.VarChar(36)
+ organization Organization @relation(fields:[organizationId],references:[id])
+ kind String @db.VarChar(80)
+ parentId String? @db.VarChar(36)
+ ownerId String? @db.VarChar(36)
+ code String? @db.VarChar(191)
+ version Int @default(1)
+ active Boolean @default(true)
+ deletedAt DateTime?
+ data Json
+ createdBy String @db.VarChar(36)
+ updatedBy String @db.VarChar(36)
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@unique([organizationId,kind,code])
+ @@index([organizationId,kind,deletedAt])
+ @@index([organizationId,kind,parentId])
+ @@index([organizationId,kind,ownerId])
+}
+model AuditEvent {
+ id String @id @default(uuid()) @db.VarChar(36)
+ organizationId String @db.VarChar(36)
+ organization Organization @relation(fields:[organizationId],references:[id])
+ actorId String @db.VarChar(36)
+ moduleCode String @db.VarChar(80)
+ actionCode String @db.VarChar(80)
+ entityId String? @db.VarChar(36)
+ changes Json
+ createdAt DateTime @default(now())
+ @@index([organizationId,createdAt])
+ @@index([organizationId,entityId,createdAt])
+}

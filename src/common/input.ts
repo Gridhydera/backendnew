@@ -1,0 +1,94 @@
+import {BadRequestException} from '@nestjs/common';
+import {z} from 'zod';
+import catalogue from '../../docs/Grid-Backend-API-Catalog.json';
+import {Operation,Data} from './types';
+const groups=catalogue.fieldGroups as Record<string,string>;
+function fields(text:string):{name:string;required:boolean;array:boolean}[]{
+ text=text.replace(/Path:[^;]+;?/g,'').replace(/Query:[^;]+;?/g,'');
+ text=text.replace(/\b(?:Body:|Multipart:)\s*/g,'').replace(/\b(?:editable|changed)\s+/gi,'').replace(/\s+fields\b/gi,'').replace(/\s*\+\s*/g,',');
+ for(const [name,definition] of Object.entries(groups))text=text.replace(new RegExp('\\b'+name+'\\b','g'),definition);
+ return text.split(',').flatMap(part=>{
+  const match=part.replace(/^\s*(Body|Multipart):\s*/,'').trim().match(/^([a-z][A-Za-z0-9]*)(\[\])?(\*)?(?:\s|$)/);
+  return match?[{name:match[1],array:!!match[2],required:!!match[3]}]:[];
+ });
+}
+export function bodyDefinition(op:Operation,masterType?:string){
+ if(op.path.includes('/masters/')&&['POST','PATCH'].includes(op.method)&&masterType){
+  const definition=(catalogue.masterTypes as Record<string,string>)[masterType];
+  if(!definition)throw new BadRequestException('Unknown master type');
+  if(op.path.endsWith('/status'))return [{name:'active',required:true,array:false},{name:'version',required:true,array:false}];
+  return [...fields(definition).map(f=>({...f,required:op.method==='POST'&&f.required})),...(op.method==='PATCH'?[{name:'version',required:true,array:false}]:[])];
+ }
+ let text=op.fields;
+ if(op.path.endsWith('/contacts/{contactId}')&&op.method==='PATCH')text='name, designation, phone, email, primary, version*';
+ if(op.path==='/api/v1/proposal-templates/{id}'&&op.method==='PATCH')text='name, leadTypeId, sections[], terms, branding, version*';
+ if(op.path==='/api/v1/reporting-timings/{employeeId}')text=groups.Timing.replace('employeeId*,','')+', version';
+ const result=fields(text);
+ if(/\bversion\*/.test(op.fields)&&!result.some(x=>x.name==='version'))result.push({name:'version',required:true,array:false});
+ return op.method==='PATCH'&&op.path.endsWith('/{id}')?result.map(f=>({...f,required:f.name==='version'})):result;
+}
+export function validateBody(op:Operation,body:Data,masterType?:string):Data{
+ if(['GET','DELETE'].includes(op.method)||op.path.startsWith('/api/v1/auth/')||op.path.includes('/webhooks/')||op.path==='/api/v1/files')return body;
+ if(op.path==='/api/v1/field/location-batches'){
+  const point=z.object({timestamp:z.iso.datetime(),latitude:z.coerce.number().min(-90).max(90),longitude:z.coerce.number().min(-180).max(180),accuracyMetres:z.coerce.number().nonnegative().optional(),speedMetresPerSecond:z.coerce.number().nonnegative().optional(),visitId:z.string().optional()}).strict();
+  const result=z.object({points:z.array(point).min(1).max(1000),deviceId:z.string().max(191).optional()}).strict().safeParse(body);
+  if(!result.success)throw new BadRequestException({message:'Invalid location batch',fields:result.error.flatten()});
+  return result.data;
+ }
+ const definitions=bodyDefinition(op,masterType);
+ const shape:Record<string,z.ZodType>={};
+ for(const f of definitions){
+  let v:z.ZodType;
+  const name=f.name;
+  if(f.array) v=z.array(/Ids$/.test(name)||['channels','serialNumbers','actions','orderedIds','brands','deliveryAreas','allowedNextStageCodes','allowedMovementTypes'].includes(name)?z.string().min(1).max(191):z.unknown());
+  else if(['email','workEmail','fromEmail','replyToEmail'].includes(name)) v=z.email();
+  else if(/Date$/.test(name)||['date','effectiveFrom','effectiveUntil','workedDate','issuedOn','expiresOn','validFrom','validUntil','repeatUntil'].includes(name)) v=z.iso.date();
+  else if(['scheduledAt','checkInAt','checkOutAt','contactedAt'].includes(name)) v=z.iso.datetime({offset:true});
+  else if(name==='rating') v=z.coerce.number().min(1).max(5);
+  else if(name==='version') v=z.number().int().positive();
+  else if(['active','serialTracked','freightIncluded','pinned','halfDay','allowOutsideCheckIn','requiresExpiry','mandatory','closesLead','completesTask','paid','balanceTracked','quietHoursEnabled','urgentBypass','digestEnabled','whatsappEnabled','primary','internal','optional','otherAllowed','objectiveResultRequired','allowHalfDay','appealEnabled'].includes(name)) v=z.boolean();
+  else if(name==='footer'&&op.path==='/api/v1/settings/channels') v=z.string().max(64000);
+  else if(['filters','columnMappings','bankDetails','credentialValues','serialSelections','edits','fieldPermissions','branding','header','footer','criteria','criterion','quantities','parameters','specifications','testVariables','templateMappings','specificationFields','variableDefinitions','proposedQuote'].includes(name)) v=z.record(z.string(),z.unknown());
+  else if(/quantity|price|cost|tariff|margin|percent|latitude|longitude|radius|graceMinutes|intervalDays|creditDays|padding|nextSequence|annualEntitlement|carryForwardLimit|noticeDays|maxConsecutiveDays|appealDays|maxAppeals|durationSeconds|accuracyMetres|Hours|DaysPerMonth|tenureYears|capacityKg|density|efficiency|Calorific|Conversion|co2Factor|minimumQuantity|factor|rank|sortOrder/i.test(name)) v=z.union([z.number(),z.string().min(1)]).refine(x=>Number.isFinite(Number(x)),'Finite number required');
+  else v=z.string().max(['text','content','notes','description','message','reason'].includes(name)?64000:2000);
+  if(!f.required)v=v.nullable();
+  if(f.required)v=v.refine(x=>x!==null&&x!==''&&(typeof x!=='string'||x.trim().length>0)&&(!Array.isArray(x)||x.length>0),'Required');
+  shape[f.name]=f.required?v:v.optional();
+ }
+ if(!definitions.length&&Object.keys(body).length)throw new BadRequestException('This action does not accept body fields');
+ const result=z.object(shape).strict().safeParse(body);
+ if(!result.success)throw new BadRequestException({code:'VALIDATION_ERROR',message:'Invalid request fields',fields:result.error.flatten()});
+ const parsed=result.data;
+ const nested:Record<string,string>={equipment:'EquipmentLine',cylinderLines:'CylinderLine',thermalEquipment:'ThermalEquipmentLine',fuelPrices:'FuelPrice',cylinderPrices:'CylinderPrice',boqLines:'BoqLine',permissions:'Permission'};
+ if(op.path.includes('/inventory/'))nested.lines='InventoryLine';
+ for(const [key,group] of Object.entries(nested))if(Array.isArray(parsed[key]))parsed[key]=parsed[key].map((entry:Data)=>validateBody({...op,path:'/nested/'+key,method:'POST',fields:groups[group]},entry));
+ return parsed;
+}
+export function filterRows(rows:Data[],q:Data){
+ const filtered=rows.filter(r=>{
+  if(q.search&&!JSON.stringify(r).toLowerCase().includes(String(q.search).toLowerCase()))return false;
+  for(const key of ['ownerId','stateId','officeId','stageId','leadTypeId','sourceId','status','priorityId','assigneeId','employeeId','itemId','warehouseId','vendorId','channel','entityType','entityId','date','kind','priorityBand','leadId','categoryId']){
+   if(q[key]==null||q[key]==='')continue;
+   if(key==='assigneeId'){if(!r.assigneeIds?.includes(q[key]))return false;}
+   else if(String(r[key]??'')!==String(q[key]))return false;
+  }
+  if(q.active!=null&&r.active!==(['true',true].includes(q.active)))return false;
+  if(q.statusId!=null&&q.statusId!==''&&String(r.statusId??r.status??'')!==String(q.statusId))return false;
+  const date=r.dueDate||r.date||(r.createdAt instanceof Date?r.createdAt.toISOString().slice(0,10):r.createdAt?.slice(0,10));
+  if((q.fromDate||q.toDate)&&!date)return false;
+  if(q.fromDate&&date<q.fromDate||q.toDate&&date>q.toDate)return false;
+  const due=r.dueDate||r.followUpDate;
+  if((q.dueFrom||q.dueTo)&&!due)return false;
+  if(q.dueFrom&&due<q.dueFrom||q.dueTo&&due>q.dueTo)return false;
+  return true;
+ });
+ return filtered;
+}
+export function listResult(rows:Data[],q:Data){
+ const filtered=filterRows(rows,q);
+ const sortBy=String(q.sortBy||'createdAt');if(['__proto__','constructor','prototype'].includes(sortBy))throw new BadRequestException('Invalid sort field');
+ filtered.sort((a,b)=>{const x=a[sortBy] instanceof Date?a[sortBy].getTime():a[sortBy],y=b[sortBy] instanceof Date?b[sortBy].getTime():b[sortBy];return (typeof x==='number'&&typeof y==='number'?x-y:String(x??'').localeCompare(String(y??'')))*(q.sortOrder==='asc'?1:-1);});
+ const page=Number(q.page||1),pageSize=Number(q.pageSize||25);
+ if(!Number.isInteger(page)||page<1||!Number.isInteger(pageSize)||pageSize<1||pageSize>200)throw new BadRequestException('page >=1 and pageSize 1–200 required');
+ return {data:filtered.slice((page-1)*pageSize,page*pageSize),meta:{page,pageSize,total:filtered.length}};
+}

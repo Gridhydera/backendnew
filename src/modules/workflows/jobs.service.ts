@@ -1,0 +1,101 @@
+import {Injectable,Inject,OnModuleInit,OnModuleDestroy} from '@nestjs/common';
+import {sendProvider} from './provider';
+import {PrismaService} from '../../database/prisma.service';
+import {StoreService} from '../../database/store.service';
+import {Actor,Data} from '../../common/types';
+import {decrypt} from './secrets';
+import {zonedTime} from '../../common/clock';
+import {today,plusDays} from '../../common/graph';
+import {publish} from './workflow.service';
+@Injectable()
+export class JobsService implements OnModuleInit,OnModuleDestroy{
+ private timer?:NodeJS.Timeout;private busy=false;
+ constructor(@Inject(PrismaService) private db:PrismaService,@Inject(StoreService) private store:StoreService){}
+ onModuleInit(){if(process.env.RUN_WORKER!=='false'){this.timer=setInterval(()=>void this.tick(),10000);this.timer.unref();}}
+ onModuleDestroy(){if(this.timer)clearInterval(this.timer);}
+ async tick(){
+  if(this.busy)return;this.busy=true;
+  try{
+   for(const org of await this.db.organization.findMany()){
+    const actor:Actor={id:'system',organizationId:org.id,employeeId:null,roleCode:'Admin',fullName:'System'};
+    const job=await this.store.run(actor,true,g=>{
+     const now=new Date().toISOString();
+     const selected=g.list('jobs').find(j=>(j.status==='queued'&&(!j.payload?.scheduledAt||j.payload.scheduledAt<=now))||(j.status==='running'&&j.leaseUntil<now));
+     if(!selected)return null;
+     const notificationPolicy=g.setting('notifications');
+     if(notificationPolicy.quietHoursEnabled&&['reminder','announcement','remind-unread'].includes(selected.type)){
+      const localTime=new Intl.DateTimeFormat('en-GB',{timeZone:g.timezone,hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date());
+      const from=notificationPolicy.quietFrom||'21:00',to=notificationPolicy.quietUntil||'08:00';
+      const quiet=from>to?(localTime>=from||localTime<to):(localTime>=from&&localTime<to);
+      if(quiet){
+       const date=from>to&&localTime>=from?plusDays(today(g.timezone),1):today(g.timezone);
+       g.update(selected,{payload:{...selected.payload,scheduledAt:zonedTime(date,to,g.timezone)}},false);return null;
+      }
+     }
+     if(selected.payload?.scheduledAt&&selected.payload.scheduledAt>now)return null;
+     return g.update(selected,{status:'running',attempts:Number(selected.attempts||0)+1,leaseUntil:new Date(Date.now()+120000).toISOString()},false);
+    });
+    if(!job)continue;
+    try{
+     if(job.type==='channel-test'){
+      const config=await this.store.run(actor,false,g=>{const c=g.setting('channel-credentials:'+job.payload.channel);return c.encryptedCredentials?decrypt(c.encryptedCredentials):null;});
+      const providerMessageId=await sendProvider(job.payload.channel,job.payload.recipient,'Grid channel test',job.payload.message||'Grid delivery test',config);
+      await this.store.run(actor,true,g=>g.update(g.get('jobs',job.id),{status:'completed',providerMessageId,completedAt:new Date().toISOString()},false));continue;
+     }
+     if(job.type==='account-email'){
+      const config=await this.store.run(actor,false,g=>{const c=g.setting('channel-credentials:Email');return c.encryptedCredentials?decrypt(c.encryptedCredentials):null;});
+      if(!config)throw new Error('CHANNEL_NOT_CONFIGURED: Email');
+      const providerMessageId=await sendProvider('Email',job.payload.recipient,job.payload.title,decrypt(job.payload.encryptedMessage),config);
+      await this.store.run(actor,true,g=>g.update(g.get('jobs',job.id),{status:'completed',completedAt:new Date().toISOString(),payload:{recipient:job.payload.recipient},providerMessageId},false));continue;
+     }
+     if(job.type==='scheduled-announcement'){
+      await this.store.run(actor,true,g=>{const a=g.get('announcements',job.payload.announcementId);if(a.status==='scheduled')publish(g,a.id,{version:a.version});g.update(g.get('jobs',job.id),{status:'completed'},false);});continue;
+     }
+     if(!['reminder','announcement','remind-unread'].includes(job.type))throw new Error('Job handler not configured: '+job.type);
+     const deliveries=await this.store.run(actor,true,g=>{
+      const root=job.type==='reminder'?g.get('reminders',job.payload.reminderId):g.get('announcements',job.payload.announcementId);
+      if(root.status==='cancelled'||root.status==='stopped')return [];
+      if(job.type==='reminder'){
+       const parent=g.rows.find(x=>x.id===root.entityId&&x.kind===root.entityType);
+       if(parent&&(parent.deletedAt||parent.status==='done'||parent.status==='completed')){
+        g.update(root,{status:'stopped'},false);return [];
+       }
+      }
+      const recipients=job.type==='reminder'?root.recipientIds:g.list('announcement-recipients',root.id).filter(x=>job.type!=='remind-unread'||!x.readAt).map(x=>x.employeeId);
+      const pending:Data[]=[];
+      for(const recipientId of recipients)for(const channel of root.channels||[]){
+       const key=job.id+':'+recipientId+':'+channel;
+       const previous=g.list('notification-deliveries').find(x=>x.code===key);
+       if(previous&&['accepted','delivered','read'].includes(previous.status))continue;
+       const employee=g.list('employees').find(x=>x.id===recipientId||x.userId===recipientId);
+       const config=g.setting('channel-credentials:'+channel);
+       const delivery=previous||g.create('notification-deliveries',{code:key,channel,recipientId,status:'pending',ownerId:recipientId},root.id);
+       if(channel==='App'){g.create('notifications',{title:root.title||'Reminder',message:root.message||root.content,recipientIds:[recipientId],entityId:root.entityId,entityType:root.entityType,ownerId:recipientId});g.update(delivery,{status:'delivered'},false);}
+       else pending.push({id:delivery.id,channel,recipient:channel==='Email'?employee?.workEmail:employee?.phone,message:root.message||root.content,title:root.title||'Grid reminder',config:config.encryptedCredentials?decrypt(config.encryptedCredentials):null,templateCode:root.templateCode});
+      }
+      return pending;
+     });
+     for(const delivery of deliveries){
+      const providerId=await sendProvider(delivery.channel,delivery.recipient,delivery.title,delivery.message,delivery.config);
+      await this.store.run(actor,true,g=>g.update(g.get('notification-deliveries',delivery.id),{status:'accepted',providerMessageId:providerId},false));
+     }
+     await this.store.run(actor,true,g=>{
+      const current=g.get('jobs',job.id);
+      const rem=job.type==='reminder'?g.get('reminders',job.payload.reminderId):null;
+      if(rem&&rem.scheduleType==='daily'&&!['cancelled','stopped'].includes(rem.status)&&rem.repeatUntil>=plusDays(today(g.timezone),1)){
+       const next=zonedTime(plusDays(today(g.timezone),1),rem.repeatTime,g.timezone);
+       g.update(rem,{status:'scheduled',lastRunAt:new Date().toISOString()},false);
+       // Each recurrence has a separate daily delivery key.
+       g.create('jobs',{type:'reminder',payload:{reminderId:rem.id,scheduledAt:next},status:'queued',attempts:0,ownerId:rem.ownerId});
+      }
+      if(rem&&!['cancelled','stopped','scheduled'].includes(rem.status)){
+       const deliveries=g.list('notification-deliveries',rem.id);g.update(rem,{status:deliveries.some(d=>d.status==='accepted')?'accepted':'delivered',lastRunAt:new Date().toISOString()},false);
+      }
+      g.update(current,{status:'completed',completedAt:new Date().toISOString()},false);
+     });
+    }catch(e:any){await this.store.run(actor,true,g=>g.update(g.get('jobs',job.id),{status:'blocked',error:String(e.message).slice(0,200)},false));}
+   }
+  }catch{/* A database failure is exposed by readiness; the next worker tick retries. */}
+  finally{this.busy=false;}
+ }
+}

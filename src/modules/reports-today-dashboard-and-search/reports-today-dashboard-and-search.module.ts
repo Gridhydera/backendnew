@@ -1,0 +1,95 @@
+import {Controller,Inject,Module,Get,Post,Patch,Put,Delete,Req,Res,UseInterceptors,HttpCode} from '@nestjs/common';
+import {FileInterceptor} from '@nestjs/platform-express';
+import {ApiTags,ApiOperation,ApiBody,ApiParam,ApiQuery,ApiResponse,ApiConsumes} from '@nestjs/swagger';
+import {DispatcherService} from '../../common/dispatcher.service';
+@ApiTags("Reports, Today, Dashboard and search")
+@Controller('api/v1')
+export class ReportsTodayDashboardAndSearchController {
+ constructor(@Inject(DispatcherService) private dispatcher:DispatcherService){}
+ @ApiOperation({"summary":"/api/v1/dashboard","description":"Query: fromDate, toDate, officeId, ownerId, stateId, leadTypeId | Module permission"})
+ @ApiResponse({"status":200,"description":"Permitted dashboard KPIs and chart series"})
+ @ApiQuery({"name":"page","required":false,"type":"number"})
+ @ApiQuery({"name":"pageSize","required":false,"type":"number"})
+ @ApiQuery({"name":"search","required":false,"type":"string"})
+ @ApiQuery({"name":"sortBy","required":false,"type":"string"})
+ @ApiQuery({"name":"sortOrder","required":false,"type":"string"})
+ @Get("dashboard")
+ async operation0(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Reports, Today, Dashboard and search","method":"GET","path":"/api/v1/dashboard","fields":"Query: fromDate, toDate, officeId, ownerId, stateId, leadTypeId","response":"Permitted dashboard KPIs and chart series","access":"Module permission"},req,res);}
+ @ApiOperation({"summary":"/api/v1/reports","description":"Query: moduleCode, search | Module permission"})
+ @ApiResponse({"status":200,"description":"Report definitions"})
+ @ApiQuery({"name":"page","required":false,"type":"number"})
+ @ApiQuery({"name":"pageSize","required":false,"type":"number"})
+ @ApiQuery({"name":"search","required":false,"type":"string"})
+ @ApiQuery({"name":"sortBy","required":false,"type":"string"})
+ @ApiQuery({"name":"sortOrder","required":false,"type":"string"})
+ @Get("reports")
+ async operation1(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Reports, Today, Dashboard and search","method":"GET","path":"/api/v1/reports","fields":"Query: moduleCode, search","response":"Report definitions","access":"Module permission"},req,res);}
+ @ApiOperation({"summary":"/api/v1/search","description":"Query: q*, moduleCodes[], page, pageSize | Module permission"})
+ @ApiResponse({"status":200,"description":"Permitted results grouped by module"})
+ @ApiQuery({"name":"page","required":false,"type":"number"})
+ @ApiQuery({"name":"pageSize","required":false,"type":"number"})
+ @ApiQuery({"name":"search","required":false,"type":"string"})
+ @ApiQuery({"name":"sortBy","required":false,"type":"string"})
+ @ApiQuery({"name":"sortOrder","required":false,"type":"string"})
+ @Get("search")
+ async operation2(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Reports, Today, Dashboard and search","method":"GET","path":"/api/v1/search","fields":"Query: q*, moduleCodes[], page, pageSize","response":"Permitted results grouped by module","access":"Module permission"},req,res);}
+ @ApiOperation({"summary":"/api/v1/today","description":"Query: date, officeId | Module permission"})
+ @ApiResponse({"status":200,"description":"Personal/team launchpad aggregates"})
+ @ApiQuery({"name":"page","required":false,"type":"number"})
+ @ApiQuery({"name":"pageSize","required":false,"type":"number"})
+ @ApiQuery({"name":"search","required":false,"type":"string"})
+ @ApiQuery({"name":"sortBy","required":false,"type":"string"})
+ @ApiQuery({"name":"sortOrder","required":false,"type":"string"})
+ @Get("today")
+ async operation3(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Reports, Today, Dashboard and search","method":"GET","path":"/api/v1/today","fields":"Query: date, officeId","response":"Personal/team launchpad aggregates","access":"Module permission"},req,res);}
+ @ApiOperation({"summary":"/api/v1/reports/{reportId}/definition","description":"Path: reportId | Module permission"})
+ @ApiParam({"name":"reportId","required":true})
+ @ApiResponse({"status":200,"description":"Columns, filter definitions, period date and metrics"})
+ @ApiQuery({"name":"page","required":false,"type":"number"})
+ @ApiQuery({"name":"pageSize","required":false,"type":"number"})
+ @ApiQuery({"name":"search","required":false,"type":"string"})
+ @ApiQuery({"name":"sortBy","required":false,"type":"string"})
+ @ApiQuery({"name":"sortOrder","required":false,"type":"string"})
+ @Get("reports/:reportId/definition")
+ async operation4(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Reports, Today, Dashboard and search","method":"GET","path":"/api/v1/reports/{reportId}/definition","fields":"Path: reportId","response":"Columns, filter definitions, period date and metrics","access":"Module permission"},req,res);}
+ @ApiOperation({"summary":"/api/v1/reports/{reportId}/drill-down","description":"ReportRun + criterion* | Module permission"})
+ @ApiParam({"name":"reportId","required":true})
+ @ApiResponse({"status":200,"description":"Underlying permitted rows"})
+ @ApiBody({"schema":{"type":"object","description":"ReportRun + criterion*","properties":{"period":{"type":"string"},"fromDate":{"type":"string"},"toDate":{"type":"string"},"asOfDate":{"type":"string"},"stateId":{"type":"string"},"ownerId":{"type":"string"},"officeId":{"type":"string"},"leadTypeId":{"type":"string"},"stageId":{"type":"string"},"filters":{"type":"object"},"sortBy":{"type":"string"},"sortOrder":{"type":"string"},"criterion":{"type":"object"}},"required":["period","criterion"],"additionalProperties":false}})
+ @Post("reports/:reportId/drill-down")
+ @HttpCode(200)
+ async operation5(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Reports, Today, Dashboard and search","method":"POST","path":"/api/v1/reports/{reportId}/drill-down","fields":"ReportRun + criterion*","response":"Underlying permitted rows","access":"Module permission"},req,res);}
+ @ApiOperation({"summary":"/api/v1/reports/{reportId}/export","description":"ReportRun + format* | Module permission"})
+ @ApiParam({"name":"reportId","required":true})
+ @ApiResponse({"status":200,"description":"Export job"})
+ @ApiBody({"schema":{"type":"object","description":"ReportRun + format*","properties":{"period":{"type":"string"},"fromDate":{"type":"string"},"toDate":{"type":"string"},"asOfDate":{"type":"string"},"stateId":{"type":"string"},"ownerId":{"type":"string"},"officeId":{"type":"string"},"leadTypeId":{"type":"string"},"stageId":{"type":"string"},"filters":{"type":"object"},"sortBy":{"type":"string"},"sortOrder":{"type":"string"},"format":{"type":"string"}},"required":["period","format"],"additionalProperties":false}})
+ @Post("reports/:reportId/export")
+ @HttpCode(200)
+ async operation6(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Reports, Today, Dashboard and search","method":"POST","path":"/api/v1/reports/{reportId}/export","fields":"ReportRun + format*","response":"Export job","access":"Module permission"},req,res);}
+ @ApiOperation({"summary":"/api/v1/reports/{reportId}/run","description":"ReportRun | Module permission"})
+ @ApiParam({"name":"reportId","required":true})
+ @ApiResponse({"status":200,"description":"Rows, totals, KPIs and chart series"})
+ @ApiBody({"schema":{"type":"object","description":"ReportRun","properties":{"period":{"type":"string"},"fromDate":{"type":"string"},"toDate":{"type":"string"},"asOfDate":{"type":"string"},"stateId":{"type":"string"},"ownerId":{"type":"string"},"officeId":{"type":"string"},"leadTypeId":{"type":"string"},"stageId":{"type":"string"},"filters":{"type":"object"},"sortBy":{"type":"string"},"sortOrder":{"type":"string"}},"required":["period"],"additionalProperties":false}})
+ @Post("reports/:reportId/run")
+ @HttpCode(200)
+ async operation7(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Reports, Today, Dashboard and search","method":"POST","path":"/api/v1/reports/{reportId}/run","fields":"ReportRun","response":"Rows, totals, KPIs and chart series","access":"Module permission"},req,res);}
+ @ApiOperation({"summary":"/api/v1/jobs/{jobId}/retry","description":"version*, reason | Admin"})
+ @ApiParam({"name":"jobId","required":true})
+ @ApiResponse({"status":200,"description":"Job requeued"})
+ @ApiBody({"schema":{"type":"object","description":"version*, reason","properties":{"version":{"type":"integer"},"reason":{"type":"string"}},"required":["version"],"additionalProperties":false}})
+ @Post("jobs/:jobId/retry")
+ @HttpCode(200)
+ async operation8(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Reports, Today, Dashboard and search","method":"POST","path":"/api/v1/jobs/{jobId}/retry","fields":"version*, reason","response":"Job requeued","access":"Admin"},req,res);}
+ @ApiOperation({"summary":"/api/v1/jobs/{jobId}","description":"Path: jobId | Module permission"})
+ @ApiParam({"name":"jobId","required":true})
+ @ApiResponse({"status":200,"description":"Job status, progress, error report or authorised resultFileId"})
+ @ApiQuery({"name":"page","required":false,"type":"number"})
+ @ApiQuery({"name":"pageSize","required":false,"type":"number"})
+ @ApiQuery({"name":"search","required":false,"type":"string"})
+ @ApiQuery({"name":"sortBy","required":false,"type":"string"})
+ @ApiQuery({"name":"sortOrder","required":false,"type":"string"})
+ @Get("jobs/:jobId")
+ async operation9(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Reports, Today, Dashboard and search","method":"GET","path":"/api/v1/jobs/{jobId}","fields":"Path: jobId","response":"Job status, progress, error report or authorised resultFileId","access":"Module permission"},req,res);}
+}
+@Module({controllers:[ReportsTodayDashboardAndSearchController]})
+export class ReportsTodayDashboardAndSearchModule {}

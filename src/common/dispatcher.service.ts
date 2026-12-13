@@ -1,0 +1,189 @@
+import {Injectable,Inject,BadRequestException,ForbiddenException,ServiceUnavailableException,NotImplementedException} from '@nestjs/common';
+import {StoreService} from '../database/store.service';
+import {PrismaService} from '../database/prisma.service';
+import {hashToken,passwordHash} from '../modules/auth/auth.service';
+import {randomBytes} from 'node:crypto';
+import {verifyWebhook} from '../modules/workflows/provider-webhooks';
+import {AuthService} from '../modules/auth/auth.service';
+import {Operation,Data} from './types';
+import {validateBody,listResult} from './input';
+import {Graph,required,changedVersion} from './graph';
+import {execute} from '../modules/workflows/engine';
+import {assertAccess,canSee,redact,checkOperation} from '../modules/workflows/access';
+import {storedFile,uploadDirectory,exportFile,importPreview,importCommit} from '../modules/workflows/files';
+import {encrypt} from '../modules/workflows/secrets';
+import {runReport} from '../modules/workflows/reports';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import catalogue from '../../docs/Grid-Backend-API-Catalog.json';
+import definitions from '../../assets/report-definitions.json';
+@Injectable()
+export class DispatcherService{
+ constructor(@Inject(AuthService) private auth:AuthService,@Inject(StoreService) private store:StoreService,@Inject(PrismaService) private db:PrismaService){}
+ async handle(op:Operation,req:any,res:any){
+  const route=op.path.slice(7);
+  if(route==='/health/live')return {status:'ok'};
+  if(route==='/health/ready'){try{await this.db.$queryRaw`SELECT 1`;return {status:'ready'};}catch{throw new ServiceUnavailableException('Database unavailable');}}
+  if(route.startsWith('/webhooks/')){
+   const channel=route.split('/')[2];verifyWebhook(channel,req);
+   const events=channel==='whatsapp'?(req.body.entry||[]).flatMap((e:any)=>(e.changes||[]).flatMap((c:any)=>c.value?.statuses||[])):[req.body];
+   let updated=0;
+   for(const event of events){
+    const messageId=event.id||event.messageId;
+    if(!messageId)continue;
+    const records=await this.db.resource.findMany({where:{kind:'notification-deliveries'}});
+    for(const record of records){
+     const data=record.data as Data;
+     if(data.providerMessageId!==messageId)continue;
+     const status=event.status;
+     if(!['sent','delivered','read','failed','bounced'].includes(status))continue;
+     await this.db.resource.update({where:{id:record.id},data:{data:{...data,status,providerUpdatedAt:new Date().toISOString()},version:{increment:1}}});updated++;
+    }
+   }
+   return {acknowledged:true,updated};
+  }
+  const publicAuth=['/auth/login','/auth/password/forgot','/auth/password/reset'];
+  if(!publicAuth.includes(route))await this.auth.authenticate(req);
+  if(route.startsWith('/auth/'))return {data:await this.auth.handle(route,op.method,req,res)};
+  const b=validateBody(op,req.body||{},req.params.masterType),p=req.params||{},q=req.query||{};
+  const readOnly=op.method==='GET'||['/leads/estimate-preview','/proposals/calculation-preview','/proposals/sizing-preview'].includes(route);
+  return this.store.run(req.actor,!readOnly,async g=>{
+   checkOperation(g,op);
+   for(const key of ['fileId','photoFileId','signatureFileId','voiceFileId','avatarFileId','logoFileId']){
+    if(b[key]&&route!=='/files')assertAccess(g,g.get('files',b[key]));
+   }
+   for(const fid of b.attachmentIds||[])assertAccess(g,g.get('files',fid));
+   let result:any;
+   if(route==='/files'&&op.method==='POST'){
+    if(!req.file)throw new BadRequestException('file is required');required(b,'purpose');
+    if(b.entityType&&b.entityId)assertAccess(g,g.get(b.entityType,b.entityId));
+    const allowed=['application/pdf','text/csv','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','application/vnd.openxmlformats-officedocument.wordprocessingml.document','image/png','image/jpeg','image/webp','audio/mpeg','audio/webm','audio/wav'];
+    if(!allowed.includes(req.file.mimetype))throw new BadRequestException('Unsupported file type');
+    result=await storedFile(g,path.basename(req.file.originalname),req.file.mimetype,req.file.buffer);
+    g.update(result,{purpose:b.purpose,entityType:b.entityType,entityId:b.entityId},false);
+   }else if(route.startsWith('/files/')&&p.id){
+    const f=g.get('files',p.id);assertAccess(g,f);
+    if(op.method==='DELETE'){g.remove(f);result={deleted:true};}
+    else if(route.endsWith('/download')){
+     const filename=path.join(uploadDirectory(),f.storageName);
+     const bytes=await fs.readFile(filename);
+     res.setHeader('Content-Type',f.mimeType);
+     res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(f.originalName));
+     res.setHeader('Cache-Control','private, no-store');res.send(bytes);return undefined;
+    }else result=f;
+   }else if(route.includes('/import/preview'))result=await importPreview(g,route.split('/')[1],b);
+   else if(route.includes('/import/commit'))result=importCommit(g,route.split('/')[1],b);
+   else if(route.endsWith('/import/template')){
+    const fields=route.startsWith('/leads')?Object.keys(catalogue.fieldGroups).includes('Lead')?catalogue.fieldGroups.Lead.split(',').map(x=>x.trim().replace(/\*/g,'')):[]:['name','vendorTypeId','categoryIds'];
+    res.setHeader('Content-Type','text/csv');res.setHeader('Content-Disposition','attachment; filename="import-template.csv"');res.send(fields.join(','));return;
+   }else if(route.startsWith('/activity')||route.endsWith('/timeline')&&route.startsWith('/leads/')||route.endsWith('/history')&&route.startsWith('/masters/')||route==='/settings/history'){
+    const where:any={organizationId:g.actor.organizationId};
+    if(p.id&&route.startsWith('/leads/')){assertAccess(g,g.get('leads',p.id));where.entityId=p.id;}
+    if(p.id&&route.startsWith('/masters/')){g.admin();where.entityId=p.id;}
+    if(route==='/settings/history'){g.admin();where.moduleCode='settings';}
+    if(route.startsWith('/activity'))g.approval();
+    if(q.actorId||p.employeeId)where.actorId=q.actorId||p.employeeId;
+    if(q.moduleCode)where.moduleCode=q.moduleCode;if(q.actionCode)where.actionCode=q.actionCode;
+    if(q.entityId)where.entityId=q.entityId;if(p.id&&route==='/activity/{id}')where.id=p.id;
+    const rows=await g.transaction.auditEvent.findMany({where,orderBy:{createdAt:'desc'},take:10000});
+    result=route.endsWith('/export')?await exportFile(g,'Activity',rows,b.format):listResult(rows,q);
+   }else if(route==='/reports')result=definitions.map(x=>({id:String(x.no),name:x.title,description:x.sub}));
+   else if(route.startsWith('/reports/')){
+    const def=definitions.find(x=>String(x.no)===p.reportId);if(!def)throw new BadRequestException('Unknown report');
+    if(route.endsWith('/definition'))result=def;
+    else{
+     let auditRows:Data[]|undefined;
+     if(p.reportId==='12'){
+      g.approval();
+      const events=await g.transaction.auditEvent.findMany({where:{organizationId:g.actor.organizationId},take:10000,orderBy:{createdAt:'desc'}});
+      auditRows=events.map((e:any,i:number)=>({sno:i+1,ts:e.createdAt.toISOString(),d:e.createdAt.toISOString().slice(0,10),u:e.actorId,mod:e.moduleCode,a:e.actionCode,rec:e.entityId,desc:JSON.stringify(e.changes),dev:'API'}));
+     }
+     const run=runReport(g,p.reportId,b,auditRows);
+     result=route.endsWith('/export')?await exportFile(g,def.title,run.data,b.format):run;
+    }
+   }else if(route==='/settings/organisation'&&op.method==='PATCH'){
+    g.admin();
+    if(b.timezone){try{new Intl.DateTimeFormat('en',{timeZone:b.timezone}).format(new Date());}catch{throw new BadRequestException('Invalid timezone');}}
+    await g.transaction.organization.update({where:{id:g.actor.organizationId},data:{name:b.name,timezone:b.timezone}});
+    if(b.timezone)g.timezone=b.timezone;
+    const setting=g.setting('organisation');
+    result=setting.id?g.update(setting as any,b):g.create('settings',{...b,code:'organisation'});
+   }else if(route==='/settings/channels'&&op.method==='GET'){
+    g.admin();result={...g.setting('channels'),configured:{Email:!!g.setting('channel-credentials:Email').encryptedCredentials,WhatsApp:!!g.setting('channel-credentials:WhatsApp').encryptedCredentials}};
+   }else if(route.includes('/credentials')){
+    g.admin();
+    if(!['Email','WhatsApp'].includes(p.channel))throw new BadRequestException('channel must be Email or WhatsApp');
+    if(!b.credentialValues||typeof b.credentialValues!=='object')throw new BadRequestException('credentialValues required');
+    if(p.channel==='Email')required(b.credentialValues,'host','from');else required(b.credentialValues,'apiVersion','phoneNumberId','token','templateName');
+    const section='channel-credentials:'+p.channel;
+    const existing=g.setting(section);const data={code:section,provider:b.provider,encryptedCredentials:encrypt(b.credentialValues)};
+    if(existing.id)g.update(existing as any,data,false);else g.create('settings',data);
+    result={configured:true,channel:p.channel};
+   }else if(route==='/settings/channels/{channel}/test'){
+    g.admin();required(b,'recipient');
+    if(p.channel==='Email')result=g.create('jobs',{type:'account-email',status:'queued',ownerId:g.actor.employeeId||g.actor.id,payload:{recipient:b.recipient,title:'Grid email configuration test',encryptedMessage:encrypt('Grid email delivery test')}});
+    else if(p.channel==='WhatsApp')result=g.create('jobs',{type:'channel-test',status:'queued',ownerId:g.actor.employeeId||g.actor.id,payload:{channel:'WhatsApp',recipient:b.recipient,message:'Grid WhatsApp delivery test'}});
+    else throw new BadRequestException('Unknown channel');
+   }else if(route==='/employees/{id}/status'&&op.method==='PATCH'){
+    const employee=g.get('employees',p.id);assertAccess(g,employee);changedVersion(employee,b);
+    const user=await g.transaction.user.findFirst({where:{organizationId:g.actor.organizationId,employeeId:p.id}});
+    if(user){
+     g.admin();
+     if(user.roleCode==='Admin'&&b.active===false){const count=await g.transaction.user.count({where:{organizationId:g.actor.organizationId,roleCode:'Admin',active:true}});if(count<=1)throw new BadRequestException('Keep at least one active Admin');}
+     await g.transaction.user.update({where:{id:user.id},data:{active:b.active}});
+     if(b.active===false){await g.transaction.session.deleteMany({where:{userId:user.id}});await g.transaction.passwordResetToken.deleteMany({where:{userId:user.id}});}
+    }
+    result=g.update(employee,b,false);
+   }else if(route==='/employees/{id}/invite'){
+    g.admin();const employee=g.get('employees',p.id);required(employee,'workEmail');
+    let user=await g.transaction.user.findUnique({where:{email:employee.workEmail.toLowerCase()}});
+    if(user&&user.organizationId!==g.actor.organizationId)throw new BadRequestException('Email already belongs to another organisation');
+    if(!user)user=await g.transaction.user.create({data:{email:employee.workEmail.toLowerCase(),fullName:employee.fullName,organizationId:g.actor.organizationId,employeeId:employee.id,passwordHash:passwordHash(randomBytes(32).toString('hex')),roleCode:'Member'}});
+    const token=randomBytes(32).toString('hex');
+    await g.transaction.passwordResetToken.create({data:{tokenHash:hashToken(token),userId:user.id,expiresAt:new Date(Date.now()+24*3600000)}});
+    result=g.create('jobs',{type:'account-email',status:'queued',ownerId:g.actor.employeeId||g.actor.id,payload:{recipient:employee.workEmail,title:'Set up your Grid account',encryptedMessage:encrypt('Set your password using the one-time token: '+token)}});
+   }else if(route==='/employees/{id}/revoke-sessions'){
+    g.admin();g.get('employees',p.id);const user=await g.transaction.user.findFirst({where:{organizationId:g.actor.organizationId,employeeId:p.id}});
+    result={revoked:user?(await g.transaction.session.deleteMany({where:{userId:user.id}})).count:0};
+   }else if(route==='/employees/{id}/access'){
+    g.admin();const employee=g.get('employees',p.id);const user=await g.transaction.user.findFirst({where:{organizationId:g.actor.organizationId,employeeId:p.id}});
+    if(!user)throw new BadRequestException('Employee does not have an account');
+    const role=g.get('roles',b.roleId);changedVersion(employee,b);
+    if(user.roleCode==='Admin'&&(b.active===false||(role.code||role.name)!=='Admin')){
+     const count=await g.transaction.user.count({where:{organizationId:g.actor.organizationId,roleCode:'Admin',active:true}});
+     if(count<=1)throw new BadRequestException('Keep at least one active Admin');
+    }
+    await g.transaction.user.update({where:{id:user.id},data:{roleCode:role.code||role.name,active:b.active??user.active}});
+    if(b.active===false){await g.transaction.session.deleteMany({where:{userId:user.id}});await g.transaction.passwordResetToken.deleteMany({where:{userId:user.id}});}
+    result=g.update(employee,b,false);
+   }else if(route==='/jobs/{jobId}/retry'){
+    g.admin();const job=g.get('jobs',p.jobId);changedVersion(job,b);
+    if(!['blocked','failed'].includes(job.status))throw new BadRequestException('Retry only a blocked or failed job');
+    result=g.update(job,{status:'queued',error:null,payload:{...job.payload,scheduledAt:undefined},version:b.version});
+   }else if(route.startsWith('/jobs/')||route.startsWith('/notification-deliveries/')){
+    const r=g.get(route.startsWith('/jobs/')?'jobs':'notification-deliveries',p.jobId||p.id);assertAccess(g,r);
+    result={...r,payload:undefined};
+   }else if(route==='/quote-comparisons/export'){
+    const rows=execute(g,op,p,b,q);
+    result=await exportFile(g,'Quote comparison',redact(g,rows),b.format);
+   }else if(route.endsWith('/export')){
+    const root=route.split('/')[1];
+    const kind=root==='field'?'visits':root==='leave'?'leave-requests':root==='inventory'?'inventory-movements':root;
+    const rows=g.list(kind).filter(r=>canSee(g,r));
+    const collected:Data[]=[];let page=1,total=0;
+    do{const chunk=listResult(rows,{...(b.filters||{}),sortBy:b.sortBy,sortOrder:b.sortOrder,page,pageSize:200});collected.push(...chunk.data);total=chunk.meta.total;page++;}while(collected.length<total);
+    result=await exportFile(g,root,collected,b.format);
+   }else if((route.endsWith('/documents')&&(route.startsWith('/proposals/')||route.startsWith('/purchase-orders/')))||route.endsWith('/challan')){
+    const kind=route.startsWith('/proposals')?'proposals':route.startsWith('/purchase-orders')?'purchase-orders':'inventory-movements';
+    const r=g.get(kind,p.id);assertAccess(g,r);
+    result=await exportFile(g,r.code||r.challanNumber||kind,[redact(Object.assign(Object.create(g),{actor:{...g.actor,roleCode:'Member'}}),r)],b.format||'pdf');
+   }else result=execute(g,op,p,b,q);
+   if(op.method==='POST'){
+    if(result?.kind==='jobs')res.status(202);
+    else if(op.response.includes('(201)')||/^\/(leads|tasks|vendors|items|employees|offices|warehouses|roles|announcements|comments|proposals|proposal-templates|document-templates|notification-templates|notes|reminders|price-bases|priority-rules|holidays|item-requests|purchase-orders)$/.test(route))res.status(201);
+   }
+   const output=redact(g,result);
+   return output?.meta&&Array.isArray(output.data)?output:{data:output};
+  });
+ }
+}

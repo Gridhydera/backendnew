@@ -1,0 +1,289 @@
+import {BadRequestException,ConflictException,NotImplementedException,ForbiddenException} from '@nestjs/common';
+import {Graph,required,today,plusDays,changedVersion,positive} from '../../common/graph';
+import {Data,Operation} from '../../common/types';
+import {listResult,filterRows} from '../../common/input';
+import {fieldSummary} from './field';
+import {canSee,assertAccess,checkOperation,redact} from './access';
+import {masterRequest} from '../masters/masters.service';
+import {saveLead,syncFollowUp,stageOf,cadence} from '../leads/leads.service';
+import {calculate,calculateProposal,effectivePrice,proposalSizing} from '../leads/calculations';
+import {stock,createMovement,inventoryAction} from '../inventory/inventory.service';
+import {createLeave,leaveAction,balance,recordAttendance,attendance,visitAction,queue,reminder,publish} from './workflow.service';
+const unsupported=(message:string):never=>{throw new NotImplementedException({code:'NOT_IMPLEMENTED',message});};
+const publicKinds=['leads','tasks','vendors','items','employees','offices','warehouses','roles','announcements','comments','proposals','proposal-templates','document-templates','notification-templates','price-bases','priority-rules','follow-up-rules','holidays','notes','item-requests','purchase-orders','reporting-timings','comp-off-claims','visits','reminders','notifications','jobs','quotes'];
+function get(g:Graph,kind:string,id:string,deleted=false){const r=g.get(kind,id,deleted);assertAccess(g,r);return r;}
+function permitted(g:Graph,kind:string,parent?:string){return g.list(kind,parent).filter(x=>canSee(g,x));}
+function completeTask(g:Graph,t:Data,b:Data){
+ changedVersion(t as any,b);
+ if(t.status==='done')throw new ConflictException('Task already completed');
+ if(!t.assigneeIds?.includes(g.actor.employeeId)&&!t.assigneeIds?.includes(g.actor.id))g.approval();
+ g.update(t as any,{status:'done',completedAt:new Date().toISOString(),completedBy:g.actor.id},false);
+ if(t.followUpOf){const l=g.get('leads',t.followUpOf);const stage=stageOf(g,l.stageId);if(!stage.closesLead){g.update(l,{followUpDate:plusDays(today(g.timezone),cadence(g,stage))},false);syncFollowUp(g,l);}}
+ return t;
+}
+function taskCreate(g:Graph,b:Data){
+ required(b,'title','assigneeIds','priorityId','dueDate');if(b.title.trim().length<4)throw new BadRequestException('Title needs at least four characters');
+ if(b.dueDate<today(g.timezone))throw new BadRequestException('New task due date cannot be past');
+ if(g.actor.roleCode==='Member'&&!b.assigneeIds.includes(g.actor.employeeId))throw new ForbiddenException('A Member must remain assigned to a task they create');
+ for(const id of b.assigneeIds)g.get('employees',id);
+ if(b.leadId)get(g,'leads',b.leadId);
+ return g.create('tasks',{...b,ownerId:b.assigneeIds[0],status:'todo',code:'TSK-'+String(g.list('tasks',undefined,true).length+1).padStart(5,'0')});
+}
+export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
+ checkOperation(g,op);
+ const path=op.path.slice('/api/v1'.length),method=op.method,root=path.split('/')[1],action=path.split('/').at(-1)!;
+ const read=method==='GET';
+ const list=(kind:string,query=q,parent?:string)=>listResult(permitted(g,kind,parent),query);
+ if(root==='masters')return masterRequest(g,method,p,b,q,path);
+ if(root==='permissions')return {modules:[...new Set(publicKinds)],actions:['read','write','approve','export','delete','restore','purge'],scopes:['own','team','all']};
+ if(path==='/leads/check-duplicate'){required(q,'companyName');const l=permitted(g,'leads').find(x=>x.id!==q.excludeLeadId&&x.companyName.toLowerCase()===q.companyName.trim().toLowerCase());return {duplicate:!!l,lead:l?{id:l.id,companyName:l.companyName,code:l.code}:null};}
+ if(path==='/leads/form-options')return Object.fromEntries(['lead-types','lead-sources','lead-stages','plant-types','equipment-types','plant-equipment-mappings','fuels','units','brands','cylinder-types','retail-business-types','biomass-types'].map(k=>[k,g.list('master:'+k).filter(x=>x.active)]));
+ if(root==='leads'&&['estimate-preview','estimate','score'].includes(action)){const input=p.id?get(g,'leads',p.id):b;return calculate(g,{...input,asOfDate:q.asOfDate||b.asOfDate});}
+ if(path==='/leads/summary'){
+  let rows=filterRows(permitted(g,'leads'),q);
+  if(q.openOnly===true||q.openOnly==='true')rows=rows.filter(l=>!stageOf(g,l.stageId).closesLead);
+  return {total:rows.length,open:rows.filter(l=>!stageOf(g,l.stageId).closesLead).length,highPriority:rows.filter(l=>l.priorityBand==='High').length,followUpsDue:rows.filter(l=>l.followUpDate&&l.followUpDate<=today(g.timezone)&&!stageOf(g,l.stageId).closesLead).length};
+ }
+ if(path==='/leads'&&method==='POST')return saveLead(g,b);
+ if(path==='/leads/{id}'&&method==='PATCH'){get(g,'leads',p.id);return saveLead(g,b,p.id);}
+ if(root==='leads'&&p.id){
+  const l=get(g,'leads',p.id);
+  if(action==='stage'&&method==='PATCH'){changedVersion(l,b);g.get('master:lead-stages',b.stageId);g.update(l,{stageId:b.stageId},false);syncFollowUp(g,l,true);return l;}
+  if(action==='owner'&&method==='PATCH'){changedVersion(l,b);if(b.ownerId)g.get('employees',b.ownerId);g.update(l,{ownerId:b.ownerId},false);syncFollowUp(g,l);return l;}
+  if(action==='site-location')return g.update(l,{siteLatitude:b.latitude,siteLongitude:b.longitude,siteAddress:b.address,version:b.version});
+  if(action==='follow-up'){changedVersion(l,b);g.update(l,b,false);syncFollowUp(g,l);return l;}
+  if(action==='tasks')return listResult(permitted(g,'tasks').filter(x=>x.leadId===l.id),q);
+  if(action==='follow-ups'){
+   if(read)return list('follow-ups',q,l.id);
+   const f=g.create('follow-ups',{...b,leadId:l.id,ownerId:l.ownerId},l.id);
+   if(b.followUpDate){g.update(l,{followUpDate:b.followUpDate},false);syncFollowUp(g,l);}return f;
+  }
+  if(action==='contact-logs')return read?list('contact-logs',q,l.id):g.create('contact-logs',{...b,leadId:l.id,ownerId:l.ownerId},l.id);
+  if(method==='DELETE'){changedVersion(l,{version:q.version});for(const t of g.list('tasks').filter(x=>x.leadId===l.id))g.remove(t);return g.remove(l);}
+ }
+ if(path==='/follow-ups')return listResult(permitted(g,'tasks').filter(t=>t.followUpOf&&(!q.overdueOnly||t.dueDate<today(g.timezone))),q);
+ if(path==='/tasks'&&method==='POST')return taskCreate(g,b);
+ if(path==='/tasks/summary'){const status=q.statusId?g.get('master:task-statuses',q.statusId):null;const rows=filterRows(permitted(g,'tasks'),{...q,statusId:undefined,...(status?{status:status.systemStateCode||status.code}: {})});return {total:rows.length,done:rows.filter(x=>x.status==='done').length,open:rows.filter(x=>x.status!=='done').length};}
+ if(root==='tasks'&&['calendar','timeline'].includes(action))return list('tasks');
+ if(root==='tasks'&&p.id){
+  const t=get(g,'tasks',p.id);
+  if(path==='/tasks/{id}'&&method==='PATCH'){
+   if(b.title!=null&&b.title.trim().length<4)throw new BadRequestException('Title needs at least four characters');
+   if(b.assigneeIds){required(b,'assigneeIds');for(const id of b.assigneeIds)g.get('employees',id);b.ownerId=b.assigneeIds[0];}
+   const updated=g.update(t,b);
+   if(t.followUpOf&&b.dueDate)g.update(g.get('leads',t.followUpOf),{followUpDate:b.dueDate},false);
+   return updated;
+  }
+  if(action==='complete')return completeTask(g,t,b);
+  if(action==='assignees'){required(b,'assigneeIds');for(const id of b.assigneeIds)g.get('employees',id);return g.update(t,{...b,ownerId:b.assigneeIds[0]});}
+  if(action==='due-date'){g.update(t,b);if(t.followUpOf){g.update(g.get('leads',t.followUpOf),{followUpDate:b.dueDate},false);}return t;}
+  if(action==='status'){
+   const status=g.get('master:task-statuses',b.statusId);if(status.completesTask)return completeTask(g,t,b);return g.update(t,{status:status.systemStateCode,version:b.version});
+  }
+ }
+ if(path==='/visits/check-in')return visitAction(g,undefined,'check-in',b);
+ if(root==='visits'&&['outcome','check-out'].includes(action)){get(g,'visits',p.id);return visitAction(g,p.id,action,b);}
+ if(path==='/field/location-batches'){
+  required(b,'points');if(b.points.length>1000)throw new BadRequestException('At most 1000 points');
+  const rows=b.points.map((point:Data)=>g.create('locations',{...point,employeeId:g.actor.employeeId,ownerId:g.actor.employeeId||g.actor.id,deviceId:b.deviceId}));return {accepted:rows.length};
+ }
+ if(root==='field'&&read){
+  if(action==='day-report'||action==='performance')return fieldSummary(g,q);
+  if(action==='live'){const latest=new Map<string,Data>();for(const l of permitted(g,'locations').sort((a,b)=>a.createdAt.localeCompare(b.createdAt)))latest.set(l.employeeId,l);return [...latest.values()];}
+  return listResult(permitted(g,action==='day-report'||action==='performance'?'visits':'locations'),{...q,employeeId:p.employeeId||q.employeeId});
+ }
+ if(path==='/inventory/summary'||path==='/inventory/stock'){
+  const ids=q.itemId?[q.itemId]:g.list('items').map(x=>x.id);return ids.map(id=>stock(g,id,q.warehouseId));
+ }
+ if(path==='/inventory/ledger')return list('inventory-movements');
+ if(path==='/inventory/serials')return (q.itemId?[g.get('items',q.itemId)]:g.list('items')).flatMap(item=>stock(g,item.id,q.warehouseId).serials);
+ if(path==='/inventory/serials/{serialId}/history')return g.list('inventory-movements').filter(x=>x.lines?.some((l:Data)=>l.serialNumbers?.includes(p.serialId)));
+ if(path==='/inventory/movements/{id}')return get(g,'inventory-movements',p.id);
+ if(root==='inventory'&&path.includes('/movements/')&&method==='POST'){get(g,'inventory-movements',p.id);return inventoryAction(g,p.id,action,b);}
+ const movementTypes:Data={'opening-balances':'open',receipts:'grn','material-requests':'issue',transfers:'xfer',adjustments:'adj',returns:'ret'};
+ if(root==='inventory'&&movementTypes[action]&&method==='POST')return createMovement(g,movementTypes[action],b);
+ if(path==='/inventory/reorder-levels'){
+  if(read)return list('reorder-levels');
+  g.approval();const existing=g.list('reorder-levels').find(x=>x.warehouseId===b.warehouseId&&x.itemId===b.itemId);return existing?g.update(existing,b):g.create('reorder-levels',b);
+ }
+ if(path==='/inventory/customer-stock/{leadId}'){get(g,'leads',p.leadId);const rows=g.list('inventory-movements').filter(m=>m.leadId===p.leadId&&m.status==='delivered');return rows.flatMap(m=>m.lines.map((l:Data)=>({...l,movementId:m.id})));}
+ if(root==='attendance'&&['check-in','check-out'].includes(action))return recordAttendance(g,action,b);
+ if(path==='/attendance'||path==='/attendance/summary'){
+  const date=q.date||today(g.timezone);
+  const rows=permitted(g,'employees').filter(e=>(!q.employeeId||e.id===q.employeeId)&&(!q.officeId||e.officeId===q.officeId)).map(e=>attendance(g,e,date));
+  if(path==='/attendance')return rows;
+  return {date,total:rows.length,present:rows.filter(r=>r.status==='present').length,late:rows.filter(r=>r.status==='late').length,leave:rows.filter(r=>r.status==='leave').length,absent:rows.filter(r=>r.status==='absent').length,weekOff:rows.filter(r=>r.status==='off').length,holiday:rows.filter(r=>r.status==='holiday').length,future:rows.filter(r=>r.status==='future').length};
+ }
+ if(path==='/attendance/regularisations'){
+  const employee=get(g,'employees',b.employeeId);
+  const date=new Date(b.date+'T12:00:00Z');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(b.date)||!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==b.date||b.date>today(g.timezone))throw new BadRequestException('Use a valid date on or before today');
+  if(!b.checkInAt&&!b.checkOutAt)throw new BadRequestException('Provide a corrected check-in or check-out');
+  for(const value of [b.checkInAt,b.checkOutAt].filter(Boolean)){
+   if(!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value)||!Number.isFinite(Date.parse(value)))throw new BadRequestException('Use an ISO timestamp with timezone');
+   if(today(g.timezone,new Date(value))!==b.date)throw new BadRequestException('Corrected times must belong to the requested date');
+  }
+  const current=attendance(g,employee,b.date);
+  const checkIn=b.checkInAt||('checkInAt' in current?current.checkInAt:null),checkOut=b.checkOutAt||('checkOutAt' in current?current.checkOutAt:null);
+  if(checkOut&&!checkIn)throw new BadRequestException('A check-in is required before check-out');
+  if(checkIn&&checkOut&&Date.parse(checkOut)<=Date.parse(checkIn))throw new BadRequestException('Check-out must follow check-in');
+  if(g.list('attendance-regularisations').some(r=>r.employeeId===employee.id&&r.date===b.date&&r.status==='Pending'))throw new ConflictException('A pending request already exists for this date');
+  return g.create('attendance-regularisations',{...b,status:'Pending',ownerId:employee.id});
+ }
+ if(path.startsWith('/attendance/regularisations/')&&method==='POST'){
+  g.approval();const r=get(g,'attendance-regularisations',p.id);changedVersion(r,b);
+  if(r.status!=='Pending')throw new ConflictException('Already decided');
+  if(action==='reject')required(b,'reason');
+  return g.update(r,{...b,status:action==='approve'?'Approved':'Rejected',decidedBy:g.actor.id,decidedAt:new Date().toISOString()},false);
+ }
+ if(root==='leave'){
+  if(path==='/leave/requests')return read?list('leave-requests'):createLeave(g,b);
+  if(path==='/leave/requests/{id}')return get(g,'leave-requests',p.id);
+  if(path.startsWith('/leave/requests/')&&method==='POST'){get(g,'leave-requests',p.id);return leaveAction(g,p.id,action,b);}
+  if(action==='balances')return balance(g,q.employeeId||g.actor.employeeId,q.asOfDate);
+  if(action==='calendar'||action==='monthly-report')return list('leave-requests');
+ }
+ if(path==='/comp-off/claims'){
+  if(read)return list('comp-off-claims');
+  required(b,'workedDate','reason');const employeeId=g.actor.employeeId;if(!employeeId)throw new BadRequestException('Employee profile required');
+  if(g.list('comp-off-claims').some(c=>c.employeeId===employeeId&&c.workedDate===b.workedDate&&c.status!=='Rejected'))throw new ConflictException('Worked day already claimed');
+  return g.create('comp-off-claims',{...b,status:'Pending',employeeId,ownerId:employeeId});
+ }
+ if(root==='comp-off'&&p.id){g.approval();const r=g.get('comp-off-claims',p.id);if(r.status!=='Pending')throw new ConflictException('Already decided');if(action==='approve')positive(b.creditDays);else required(b,'reason');return g.update(r,{...b,status:action==='approve'?'Approved':'Rejected'});}
+ if(root==='employees'&&p.id){
+  const e=get(g,'employees',p.id);
+  if(action==='profile')return e;
+  if(action==='attendance')return {data:permitted(g,'attendance').filter(x=>x.employeeId===e.id)};
+  if(action==='leave-balances')return balance(g,e.id,q.asOfDate);
+ }
+ if(path==='/organisation/chart')return permitted(g,'employees').map(e=>({id:e.id,name:e.fullName,reportingManagerId:e.reportingManagerId,officeId:e.officeId}));
+ if(path==='/item-requests'&&method==='POST'){
+  const request=g.create('item-requests',{...b,status:g.actor.roleCode==='Admin'?'approved':'pending',ownerId:g.actor.employeeId||g.actor.id});
+  if(request.status==='approved')g.create('items',{...b,requestId:request.id});
+  return request;
+ }
+ if(root==='item-requests'&&p.id&&method==='POST'){
+  g.admin();const r=g.get('item-requests',p.id);if(r.status!=='pending')throw new ConflictException('Request already decided');
+  if(action==='reject')required(b,'reason');
+  const out=g.update(r,{status:action==='approve'?'approved':'rejected',decisionBy:g.actor.id,decisionAt:new Date().toISOString(),reason:b.reason,...(b.edits||{}),version:b.version});
+  if(action==='approve')g.create('items',{...out,id:undefined,status:'active',requestId:out.id});return out;
+ }
+ if(root==='items'&&p.id){
+  const item=get(g,'items',p.id);
+  if(action==='quotes')return listResult(permitted(g,'quotes').filter(x=>x.itemId===item.id),q);
+  if(action==='stock')return stock(g,item.id,q.warehouseId);
+  if(action==='requests')return g.list('item-requests').filter(x=>x.itemId===item.id&&canSee(g,x));
+ }
+ if(path==='/quote-comparisons'||path==='/quote-comparisons/export'){
+  for(const id of b.itemIds) get(g,'items',id);
+  for(const id of b.vendorIds||[]) get(g,'vendors',id);
+  const records=permitted(g,'quotes').filter(x=>b.itemIds?.includes(x.itemId)&&(!b.vendorIds?.length||b.vendorIds.includes(x.vendorId))&&(!x.validUntil||x.validUntil>=(b.asOfDate||today(g.timezone))));
+  return b.itemIds.map((id:string)=>{const quotes=records.filter(x=>x.itemId===id).sort((a,b)=>Number(a.unitPrice)-Number(b.unitPrice));return {itemId:id,quotes,lowestQuoteId:quotes[0]?.id||null,basis:'Unit price before tax/freight; unlike terms are retained for review'};});
+ }
+ if(root==='vendors'&&p.id){
+  const vendor=get(g,'vendors',p.id);
+  if(['contacts','quotes','documents','ratings'].includes(action)||p.contactId||p.documentId){
+   const childKind=path.includes('/contacts')?'vendor-contacts':path.includes('/documents')?'vendor-documents':'quotes';
+   const childId=p.contactId||p.documentId;
+   if(childId){const c=g.get(childKind,childId);if(c.parentId!==vendor.id)throw new BadRequestException('Parent mismatch');return method==='DELETE'?g.remove(c):g.update(c,b);}
+   if(read)return list(childKind,q,vendor.id);
+   return g.create(childKind,{...b,vendorId:vendor.id,ownerId:vendor.ownerId},vendor.id);
+  }
+  if(action==='bank-details'){g.admin();if(read)return vendor.bankDetails?{...vendor.bankDetails,accountNumber:'****'+vendor.bankDetails.accountNumber?.slice(-4)}:null;return g.update(vendor,{bankDetails:b,version:b.version});}
+  if(action==='status'){if(b.statusId==='Blacklisted')required(b,'reason');return g.update(vendor,b);}
+  if(action==='performance'){const pos=g.list('purchase-orders').filter(x=>x.vendorId===vendor.id);return {purchaseOrders:pos.length,ratings:pos.flatMap(x=>g.list('po-ratings',x.id))};}
+ }
+ if(root==='purchase-orders'&&p.id&&action==='ratings'){get(g,'purchase-orders',p.id);const rating=Number(b.rating);if(!(Number.isFinite(rating)&&rating>=1&&rating<=5))throw new BadRequestException('Rating must be 1–5');return g.create('po-ratings',b,p.id);}
+ if(root==='purchase-orders'&&method==='POST'&&!p.id){get(g,'vendors',b.vendorId);required(b,'lines');return g.create('purchase-orders',{...b,status:'draft',ownerId:g.actor.employeeId||g.actor.id});}
+ if(path==='/reminders'&&method==='POST'){get(g,b.entityType,b.entityId);return reminder(g,b);}
+ if(path==='/reminders/{id}'&&read){
+  const r=get(g,'reminders',p.id);
+  return {...r,deliveries:g.list('notification-deliveries',r.id),jobs:g.list('jobs').filter(j=>j.payload?.reminderId===r.id).map(j=>({id:j.id,status:j.status,error:j.error,attempts:j.attempts}))};
+ }
+ if(root==='reminders'&&action==='cancel'){const r=get(g,'reminders',p.id);return g.update(r,{status:'cancelled',version:b.version});}
+ if(root==='announcements'&&p.id){
+  if(action==='publish')return publish(g,p.id,b);
+  const a=get(g,'announcements',p.id);
+  if(action==='schedule'){g.admin();if(new Date(b.scheduledAt)<=new Date())throw new BadRequestException('Schedule must be future');g.update(a,{status:'scheduled',scheduledAt:b.scheduledAt,version:b.version});queue(g,'scheduled-announcement',{announcementId:a.id,scheduledAt:b.scheduledAt});return a;}
+  if(action==='cancel-schedule'){g.admin();return g.update(a,{status:'draft',version:b.version});}
+  if(action==='read'){const recipient=g.list('announcement-recipients',a.id).find(r=>r.employeeId===g.actor.employeeId);if(!recipient)throw new ForbiddenException();return g.update(recipient,{readAt:new Date().toISOString()},false);}
+  if(action==='read-status'){g.admin();return list('announcement-recipients',q,a.id);}
+  if(action==='deliveries'){g.admin();return list('notification-deliveries',q,a.id);}
+  if(action==='remind-unread'){g.admin();return queue(g,'remind-unread',{announcementId:a.id,...b});}
+ }
+ if(root==='comments'&&p.id){
+  const c=get(g,'comments',p.id);
+  if(action==='pin'){g.approval();return g.update(c,b);}
+  if(path.includes('/reactions')){
+   const code=p.reactionCode||b.reactionCode;const existing=g.list('reactions',c.id).find(r=>r.code===code&&r.createdBy===g.actor.id);
+   if(method==='DELETE'){if(existing)g.remove(existing);return {removed:true};}
+   return existing||g.create('reactions',{code},c.id);
+  }
+ }
+ if(root==='comments'&&method==='POST'&&!p.id||root==='notes'&&method==='POST'&&!p.id){get(g,b.entityType,b.entityId);if(!b.text&&!b.attachmentIds?.length&&!b.voiceFileId)throw new BadRequestException('Text or attachment required');return g.create(root,{...b,ownerId:g.actor.employeeId||g.actor.id},b.entityId);}
+ if(path==='/notifications/{id}/read'){const r=get(g,'notifications',p.id);return g.update(r,{readAt:new Date().toISOString()},false);}
+ if(root==='trash'){
+  g.admin();if(read)return p.id?g.rows.find(x=>x.id===p.id&&x.deletedAt):listResult(g.rows.filter(x=>x.deletedAt),q);
+  const r=g.rows.find(x=>x.id===p.id&&x.deletedAt);if(!r)throw new BadRequestException('Trash entry not found');changedVersion(r,{version:b.version||q.version});
+  if(method==='DELETE'){g.purge(r);return {purged:true};}
+  const restored=g.restore(r);if(r.kind==='leads')for(const t of g.rows.filter(x=>x.kind==='tasks'&&x.leadId===r.id&&x.deletedAt))g.restore(t);return restored;
+ }
+ if(root==='settings'){
+  g.admin();const section=path.split('/')[2];
+  if(path.includes('credentials'))return unsupported('Provider secret storage is not implemented. Configure process environment instead.');
+  if(action==='test')return unsupported('Live channel adapter must be configured before delivery tests');
+  if(section==='leave-policy'){
+   if(read)return list('leave-policies');
+   const existing=g.list('leave-policies').find(x=>x.leaveTypeId===p.leaveTypeId&&x.effectiveFrom===b.effectiveFrom);return existing?g.update(existing,b):g.create('leave-policies',{...b,leaveTypeId:p.leaveTypeId});
+  }
+  if(section==='numbering'&&p.documentType){const code='numbering:'+p.documentType;const current=g.setting(code);return current.id?g.update(current as any,b):g.create('settings',{...b,code});}
+  const r=g.setting(section);
+  if(read)return r;
+  return r.id?g.update(r as any,b):g.create('settings',{...b,code:section});
+ }
+ if(path==='/roles/{id}/permissions'){g.admin();const r=g.get('roles',p.id);return read?r.permissions||[]:g.update(r,b);}
+ if(path==='/reporting-timings/{employeeId}'){g.admin();g.get('employees',p.employeeId);const existing=g.list('reporting-timings').find(x=>x.employeeId===p.employeeId&&x.effectiveFrom===b.effectiveFrom);return existing?g.update(existing,b):g.create('reporting-timings',{...b,employeeId:p.employeeId});}
+ if(path==='/price-bases/effective'){const row=effectivePrice(g.list('price-bases'),q.asOfDate);if(!row)throw new BadRequestException('No effective price record');return row;}
+ if(root==='follow-up-rules'&&p.stageId&&method==='PUT'){g.admin();const r=g.list(root).find(r=>r.stageId===p.stageId);return r?g.update(r,b):g.create(root,{...b,stageId:p.stageId});}
+ if(action==='recalculate'){
+  g.admin();const leads=g.list('leads').filter(l=>!b.leadIds?.length||b.leadIds.includes(l.id));const results=leads.map(l=>{try{const c=calculate(g,l);g.update(l,{calculation:c,score:c.score,priorityBand:c.priorityBand},false);return {id:l.id,ok:true};}catch(e:any){return {id:l.id,ok:false,error:e.message};}});return {results};
+ }
+ if(path==='/proposals/sizing-preview'){
+  const fuel=b.fuelId?g.get('master:fuels',b.fuelId):null;
+  return proposalSizing({...b,fuelCode:fuel?.code,settings:fuel?{factor:{[fuel.code||'FO']:Number(fuel.lpgConversionFactor)}}:undefined});
+ }
+ if(path==='/proposals/calculation-preview')return calculateProposal(g,b);
+ if(path==='/proposals/from-lead/{leadId}'){
+  const lead=get(g,'leads',p.leadId);g.get('proposal-templates',b.templateId);
+  const allowed=['companyName','address','plantTypeId','equipment','fuelId','dailyConsumption','monthlyConsumption','operatingHoursPerDay','workingDaysPerMonth','customerFuelPrice','tenureYears'];
+  const data=Object.fromEntries(allowed.filter(key=>lead[key]!=null).map(key=>[key,lead[key]]));
+  return g.create('proposals',{...data,attention:lead.contactName,templateId:b.templateId,leadId:lead.id,status:'draft',code:null,ownerId:lead.ownerId});
+ }
+ if(root==='proposals'&&p.id){
+  const proposal=get(g,'proposals',p.id);
+  if(action==='versions'){if(read)return list('proposal-versions',q,proposal.id);changedVersion(proposal,b);return g.create('proposal-versions',{snapshot:proposal,changeNote:b.changeNote},proposal.id);}
+  if(p.versionId){const v=g.get('proposal-versions',p.versionId);if(v.parentId!==proposal.id)throw new BadRequestException('Version mismatch');return v;}
+  if(action==='recalculate'){changedVersion(proposal,b);return g.update(proposal,{calculation:calculateProposal(g,{...proposal,...b})},false);}
+ }
+ if(root==='today'||root==='dashboard'){
+  const leads=permitted(g,'leads'),tasks=permitted(g,'tasks'),due=tasks.filter(x=>x.status!=='done'&&x.dueDate<=today(g.timezone));
+  return {date:today(g.timezone),leads:{total:leads.length,open:leads.filter(l=>!stageOf(g,l.stageId).closesLead).length},tasks:{total:tasks.length,due:due.length},dueTasks:due,announcements:permitted(g,'announcements'),pendingItemRequests:permitted(g,'item-requests').filter(r=>r.status==='pending'),inventoryApprovals:permitted(g,'inventory-movements').filter(r=>['pending','requested'].includes(r.status))};
+ }
+ if(root==='search'){required(q,'q');return listResult(g.rows.filter(r=>!r.deletedAt&&canSee(g,r)&&!['settings','jobs','files'].includes(r.kind)),{...q,search:q.q});}
+ if(action==='export'||action==='documents')return unsupported('Document/export worker is not implemented in this build');
+ if(path.includes('/import/'))return unsupported('Validated import preview/commit workers are not implemented in this build');
+ if(root==='files'||root==='webhooks'||root==='reports'||root==='activity'||root==='notification-deliveries'||root==='jobs'&&read)return unsupported('This endpoint needs a dedicated handler; see implementation status');
+ if(root==='inventory'&&action==='challan')return unsupported('Delivery challan renderer is not implemented in this build');
+ if(root==='employees'&&['invite','revoke-sessions','access'].includes(action))return unsupported('Identity provisioning actions need a dedicated handler');
+ if(publicKinds.includes(root)){
+  if(p.id){
+   const r=get(g,root,p.id);
+   if(read)return r;
+   if(method==='DELETE'){changedVersion(r,{version:q.version});return g.remove(r);}
+   if(method==='PATCH')return g.update(r,b);
+  }
+  if(read)return list(root);
+  if(method==='POST')return g.create(root,{...b,ownerId:b.ownerId||g.actor.employeeId||g.actor.id,...(root==='announcements'?{status:'draft'}:{})});
+ }
+ return unsupported('No implementation exists for this operation yet');
+}

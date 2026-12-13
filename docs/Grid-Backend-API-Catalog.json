@@ -1,0 +1,2475 @@
+{
+  "status": "proposed-not-implemented",
+  "basePath": "/api/v1",
+  "endpointCount": 300,
+  "masterTypeCount": 36,
+  "fieldGroups": {
+    "Lead": "companyName*, leadTypeId*, sourceId*, gstin, pan, cin, udyam, industryId, plantTypeId, otherPlantType, city, stateId, address, contactName, designation, phone, email, ownerId, siteLatitude, siteLongitude, siteAddress, equipment[], fuelId, otherFuel, dailyConsumption, dailyConsumptionMax, dailyUnitId, monthlyConsumption, monthlyUnitId, customerFuelPrice, operatingHoursPerDay, workingDaysPerMonth, plantMobilityId, consumptionNotes, notes, retailBusinessTypeId, cylinderLines[], thermalEquipment[], currentFuelQuantity, currentFuelUnitId, currentFuelPrice, steamTariff, heatTariff, proposedFuelIds[], biomassTypeId, tenureYears",
+    "EquipmentLine": "equipmentTypeId*, otherName, capacity, capacityUnitId, make, specifications",
+    "CylinderLine": "brandId*, otherBrandName, cylinderTypeId*, quantityPerMonth*, customerPrice, customerDiscount, ourPrice, ourDiscount",
+    "ThermalEquipmentLine": "equipmentTypeId*, otherName, steamKgPerHour, heatKcalPerHour, hoursPerDay*, workingDaysPerMonth*, specifications",
+    "Task": "taskTypeId, title*, assigneeIds[]*, priorityId*, dueDate*, leadId, description, attachmentIds[]",
+    "Vendor": "name*, vendorTypeId*, categoryIds[]*, gstin, pan, udyam, address, city, stateId, contactName, designation, phone, alternatePhone, email, website, establishedYear, brands[], authorisedBrandIds[], deliveryAreas[], paymentTermId, leadTimeDays, creditLimit, minimumOrderQuantity, warrantyTerms, afterSalesTerms, returnTerms, approvalNotes, bankDetails, attachmentIds[]",
+    "Quote": "itemId*, unitPrice*, currencyId, gstRateId, quantity, unitId, minimumOrderQuantity, leadTimeDays, validFrom, validUntil, paymentTermId, freightAmount, freightIncluded, warrantyTerms, referenceNumber, attachmentIds[], notes",
+    "Item": "name*, categoryId*, subcategoryId, description, specifications, unitId*, hsnCode, gstRateId, purchaseCost, sellingPrice, packQuantity, serialTracked, attachmentIds[]",
+    "InventoryLine": "itemId*, quantity*, unitCost, serialNumbers[]",
+    "Employee": "fullName*, workEmail*, phone, roleId*, reportingManagerId, departmentId, designationId, officeId*, joiningDate, employmentTypeId, baseLocation, avatarFileId",
+    "LeaveRequest": "leaveTypeId*, fromDate*, toDate*, halfDay, halfDaySession, reason*, attachmentIds[]",
+    "Announcement": "title*, content*, audienceType*, audienceUserIds[], audienceOfficeIds[], audienceRoleIds[], channels[]*, scheduledAt, attachmentIds[], remindUnreadAfterHours",
+    "Comment": "entityType*, entityId*, text, parentCommentId, mentionedUserIds[], attachmentIds[], voiceFileId, internal",
+    "Reminder": "entityType*, entityId*, recipientIds[]*, channels[]*, message*, scheduleType*, scheduledAt, repeatTime, repeatUntil",
+    "Proposal": "leadId, templateId*, companyName*, shortName, address, attention, plantTypeId, equipment[], fuelId, dailyConsumption, monthlyConsumption, consumptionUnitId, operatingHoursPerDay, workingDaysPerMonth, customerFuelPrice, priceBasisId, cylinderCountOverride, vaporiserCountOverride, installationDays, area, boqLines[], discount, paymentTermId, warrantyTermId, contractTermId, notes, logoFileId",
+    "BoqLine": "itemId*, vendorQuoteId, quantity*, unitId*, unitPrice, taxRateId, description",
+    "PriceBasis": "effectiveFrom*, effectiveUntil, priceMonth*, lpgPricePerKg*, internalNetOffPerKg*, liquidTransportPerUnit, maintenancePercent, standardBoqFunded, fuelPrices[], cylinderPrices[], reason*",
+    "FuelPrice": "fuelId*, benchmarkPrice*, adderPerUnit, conversionFactorOverride",
+    "CylinderPrice": "cylinderTypeId*, sellingPrice*, marginPerCylinder*",
+    "ScoreRule": "leadTypeId*, effectiveFrom*, effectiveUntil, highThreshold*, mediumThreshold*, rules[]*, retailMarginZeroPoint, retailMarginFullPoint, notes",
+    "Permission": "moduleCode*, actions[]*, scope*, fieldPermissions",
+    "Office": "name*, address*, city, stateId, latitude, longitude, geofenceRadiusMetres, allowOutsideCheckIn, timezone, active",
+    "Timing": "employeeId*, startTime*, endTime*, graceMinutes*, workingDays[]*, effectiveFrom*",
+    "FileMetadata": "id, originalName, mimeType, sizeBytes, purpose, entityType, entityId, createdAt, createdBy",
+    "PageQuery": "page, pageSize, search, sortBy, sortOrder, active",
+    "Export": "format*, filters, sortBy, sortOrder",
+    "ReportRun": "period*, fromDate, toDate, asOfDate, stateId, ownerId, officeId, leadTypeId, stageId, filters, sortBy, sortOrder"
+  },
+  "masterTypes": {
+    "lead-types": "code*, name*, active, sortOrder",
+    "lead-sources": "code*, name*, active, sortOrder",
+    "lead-stages": "code*, name*, closesLead*, terminalOutcome, allowedNextStageCodes[], active, sortOrder",
+    "industries": "code*, name*, active, sortOrder",
+    "plant-types": "code*, name*, industryId, otherAllowed, active, sortOrder",
+    "equipment-types": "code*, name*, specificationFields, defaultCapacityUnitId, active, sortOrder",
+    "plant-equipment-mappings": "plantTypeId*, equipmentTypeId*, leadTypeId, active, sortOrder",
+    "fuels": "code*, name*, fuelGroupId*, unitId*, density, netCalorificValue, efficiencyPercent, lpgConversionFactor, co2Factor, active, sortOrder",
+    "fuel-groups": "code*, name*, active, sortOrder",
+    "units": "code*, name*, dimension*, baseUnitCode, conversionMultiplier, active, sortOrder",
+    "cylinder-types": "code*, name*, capacityKg*, active, sortOrder",
+    "brands": "code*, name*, active, sortOrder",
+    "retail-business-types": "code*, name*, active, sortOrder",
+    "biomass-types": "code*, name*, active, sortOrder",
+    "loss-reasons": "code*, name*, active, sortOrder",
+    "visit-outcomes": "code*, name*, objectiveResultRequired, active, sortOrder",
+    "next-step-types": "code*, name*, defaultFollowUpDays, active, sortOrder",
+    "vendor-types": "code*, name*, active, sortOrder",
+    "vendor-categories": "code*, name*, active, sortOrder",
+    "payment-terms": "code*, name*, days, text, active, sortOrder",
+    "document-types": "code*, name*, entityType*, requiresExpiry, mandatory, active, sortOrder",
+    "item-categories": "code*, name*, active, sortOrder",
+    "item-subcategories": "code*, name*, categoryId*, active, sortOrder",
+    "tax-rates": "code*, name*, percent*, effectiveFrom*, effectiveUntil, active",
+    "task-types": "code*, name*, active, sortOrder",
+    "task-statuses": "code*, name*, systemStateCode*, completesTask*, active, sortOrder",
+    "task-priorities": "code*, name*, rank*, active, sortOrder",
+    "departments": "code*, name*, active, sortOrder",
+    "designations": "code*, name*, departmentId, active, sortOrder",
+    "employment-types": "code*, name*, active, sortOrder",
+    "leave-types": "code*, name*, paid, balanceTracked, active, sortOrder",
+    "movement-reasons": "code*, name*, allowedMovementTypes[], active, sortOrder",
+    "warehouse-locations": "code*, name*, warehouseId*, active, sortOrder",
+    "currencies": "code*, name*, symbol*, decimalPlaces*, active",
+    "warranty-terms": "code*, name*, text*, active, sortOrder",
+    "contract-terms": "code*, name*, text*, tenureYears, active, sortOrder"
+  },
+  "endpoints": [
+    {
+      "module": "Authentication and current user",
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "fields": "email*, password*",
+      "response": "User + permissions; secure session cookie",
+      "access": "Public for login/reset; otherwise signed-in user"
+    },
+    {
+      "module": "Authentication and current user",
+      "method": "POST",
+      "path": "/api/v1/auth/logout",
+      "fields": "CSRF token header",
+      "response": "Logged out (204)",
+      "access": "Public for login/reset; otherwise signed-in user"
+    },
+    {
+      "module": "Authentication and current user",
+      "method": "GET",
+      "path": "/api/v1/auth/me",
+      "fields": "\u2014",
+      "response": "Current user, permissions, preferences",
+      "access": "Public for login/reset; otherwise signed-in user"
+    },
+    {
+      "module": "Authentication and current user",
+      "method": "GET",
+      "path": "/api/v1/auth/sessions",
+      "fields": "\u2014",
+      "response": "Current user sessions",
+      "access": "Public for login/reset; otherwise signed-in user"
+    },
+    {
+      "module": "Authentication and current user",
+      "method": "DELETE",
+      "path": "/api/v1/auth/sessions/{id}",
+      "fields": "Path: id",
+      "response": "Session revoked (204)",
+      "access": "Public for login/reset; otherwise signed-in user"
+    },
+    {
+      "module": "Authentication and current user",
+      "method": "POST",
+      "path": "/api/v1/auth/password/forgot",
+      "fields": "email*",
+      "response": "Generic accepted response",
+      "access": "Public for login/reset; otherwise signed-in user"
+    },
+    {
+      "module": "Authentication and current user",
+      "method": "POST",
+      "path": "/api/v1/auth/password/reset",
+      "fields": "resetToken*, newPassword*",
+      "response": "Password reset confirmation",
+      "access": "Public for login/reset; otherwise signed-in user"
+    },
+    {
+      "module": "Authentication and current user",
+      "method": "POST",
+      "path": "/api/v1/auth/password/change",
+      "fields": "currentPassword*, newPassword*",
+      "response": "Password change confirmation",
+      "access": "Public for login/reset; otherwise signed-in user"
+    },
+    {
+      "module": "Masters",
+      "method": "GET",
+      "path": "/api/v1/masters/types",
+      "fields": "\u2014",
+      "response": "Allowed master types, field schemas, permissions",
+      "access": "Signed-in user"
+    },
+    {
+      "module": "Masters",
+      "method": "GET",
+      "path": "/api/v1/masters/{masterType}",
+      "fields": "Path: masterType; Query: PageQuery, parentId",
+      "response": "Paginated master records",
+      "access": "Read permission"
+    },
+    {
+      "module": "Masters",
+      "method": "POST",
+      "path": "/api/v1/masters/{masterType}",
+      "fields": "Path: masterType; Body: fields from master type table",
+      "response": "Master record (201)",
+      "access": "Admin"
+    },
+    {
+      "module": "Masters",
+      "method": "GET",
+      "path": "/api/v1/masters/{masterType}/{id}",
+      "fields": "Path: masterType, id",
+      "response": "Master record",
+      "access": "Read permission"
+    },
+    {
+      "module": "Masters",
+      "method": "PATCH",
+      "path": "/api/v1/masters/{masterType}/{id}",
+      "fields": "Path: masterType, id; Body: editable master fields + version*",
+      "response": "Updated master record",
+      "access": "Admin"
+    },
+    {
+      "module": "Masters",
+      "method": "PATCH",
+      "path": "/api/v1/masters/{masterType}/{id}/status",
+      "fields": "active*, version*",
+      "response": "Updated master record",
+      "access": "Admin"
+    },
+    {
+      "module": "Masters",
+      "method": "PUT",
+      "path": "/api/v1/masters/{masterType}/order",
+      "fields": "orderedIds[]*",
+      "response": "Updated order",
+      "access": "Admin"
+    },
+    {
+      "module": "Masters",
+      "method": "GET",
+      "path": "/api/v1/masters/{masterType}/{id}/usage",
+      "fields": "Path: masterType, id",
+      "response": "Reference counts by module",
+      "access": "Admin"
+    },
+    {
+      "module": "Masters",
+      "method": "GET",
+      "path": "/api/v1/masters/{masterType}/{id}/history",
+      "fields": "Query: page, pageSize",
+      "response": "Master change history",
+      "access": "Admin"
+    },
+    {
+      "module": "Leads",
+      "method": "GET",
+      "path": "/api/v1/leads",
+      "fields": "Query: PageQuery + module filters",
+      "response": "Paginated Lead list",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "POST",
+      "path": "/api/v1/leads",
+      "fields": "Body: Lead",
+      "response": "Lead (201)",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "GET",
+      "path": "/api/v1/leads/{id}",
+      "fields": "Path: id",
+      "response": "Lead",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "PATCH",
+      "path": "/api/v1/leads/{id}",
+      "fields": "Path: id; Body: editable Lead fields + version*",
+      "response": "Lead",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "DELETE",
+      "path": "/api/v1/leads/{id}",
+      "fields": "Path: id; Query: version*; no body",
+      "response": "Trash entry",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "GET",
+      "path": "/api/v1/leads/summary",
+      "fields": "Query: search, leadTypeId, sourceId, stageId, ownerId, stateId, priorityBand, dueFrom, dueTo, openOnly",
+      "response": "Filtered lead KPIs",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "GET",
+      "path": "/api/v1/leads/check-duplicate",
+      "fields": "Query: companyName*, excludeLeadId",
+      "response": "Match result and permitted existing lead reference",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "GET",
+      "path": "/api/v1/leads/form-options",
+      "fields": "Query: leadTypeId, plantTypeId, asOfDate",
+      "response": "Active master options, mapped equipment, permitted defaults",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "PATCH",
+      "path": "/api/v1/leads/{id}/stage",
+      "fields": "stageId*, reason, version*",
+      "response": "Lead + changed follow-up task references",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "PATCH",
+      "path": "/api/v1/leads/{id}/owner",
+      "fields": "ownerId (nullable)*, version*",
+      "response": "Lead + reassigned task references",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "PATCH",
+      "path": "/api/v1/leads/{id}/follow-up",
+      "fields": "followUpDate*, nextStepTypeId, notes, version*",
+      "response": "Lead + linked follow-up task",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "POST",
+      "path": "/api/v1/leads/estimate-preview",
+      "fields": "Lead + asOfDate",
+      "response": "Calculated savings, emissions, consumption; permitted score breakdown",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "GET",
+      "path": "/api/v1/leads/{id}/estimate",
+      "fields": "Query: asOfDate",
+      "response": "Current/as-of calculated estimate",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "GET",
+      "path": "/api/v1/leads/{id}/score",
+      "fields": "Query: asOfDate",
+      "response": "Score, priority band, permitted breakdown",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "GET",
+      "path": "/api/v1/leads/{id}/timeline",
+      "fields": "Query: page, pageSize, eventType",
+      "response": "Lead timeline",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "GET",
+      "path": "/api/v1/leads/{id}/tasks",
+      "fields": "Query: page, pageSize, statusId",
+      "response": "Linked tasks",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "GET",
+      "path": "/api/v1/leads/{id}/follow-ups",
+      "fields": "Query: page, pageSize, status",
+      "response": "Follow-up history",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "POST",
+      "path": "/api/v1/leads/{id}/follow-ups",
+      "fields": "outcomeId*, nextStepTypeId, notes, followUpDate, attachmentIds[]",
+      "response": "Logged follow-up + next task",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "POST",
+      "path": "/api/v1/leads/{id}/contact-logs",
+      "fields": "channel*, outcome, notes, contactedAt, durationSeconds",
+      "response": "Contact log",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "GET",
+      "path": "/api/v1/leads/{id}/contact-logs",
+      "fields": "Query: page, pageSize, channel",
+      "response": "Contact history",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "POST",
+      "path": "/api/v1/leads/export",
+      "fields": "Export",
+      "response": "Export job",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "POST",
+      "path": "/api/v1/leads/import/preview",
+      "fields": "fileId*, columnMappings, defaultLeadTypeId",
+      "response": "Validation report and previewId",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "POST",
+      "path": "/api/v1/leads/import/commit",
+      "fields": "previewId*, duplicateStrategy*",
+      "response": "Import job",
+      "access": "Module permission"
+    },
+    {
+      "module": "Leads",
+      "method": "GET",
+      "path": "/api/v1/leads/import/template",
+      "fields": "Query: format, leadTypeId",
+      "response": "Template download",
+      "access": "Module permission"
+    },
+    {
+      "module": "Tasks and follow-ups",
+      "method": "GET",
+      "path": "/api/v1/tasks",
+      "fields": "Query: PageQuery + module filters",
+      "response": "Paginated Task list",
+      "access": "Module permission"
+    },
+    {
+      "module": "Tasks and follow-ups",
+      "method": "POST",
+      "path": "/api/v1/tasks",
+      "fields": "Body: Task",
+      "response": "Task (201)",
+      "access": "Module permission"
+    },
+    {
+      "module": "Tasks and follow-ups",
+      "method": "GET",
+      "path": "/api/v1/tasks/{id}",
+      "fields": "Path: id",
+      "response": "Task",
+      "access": "Module permission"
+    },
+    {
+      "module": "Tasks and follow-ups",
+      "method": "PATCH",
+      "path": "/api/v1/tasks/{id}",
+      "fields": "Path: id; Body: editable Task fields + version*",
+      "response": "Task",
+      "access": "Module permission"
+    },
+    {
+      "module": "Tasks and follow-ups",
+      "method": "DELETE",
+      "path": "/api/v1/tasks/{id}",
+      "fields": "Path: id; Query: version*; no body",
+      "response": "Trash entry",
+      "access": "Module permission"
+    },
+    {
+      "module": "Tasks and follow-ups",
+      "method": "GET",
+      "path": "/api/v1/tasks/summary",
+      "fields": "Query: assigneeId, priorityId, statusId, leadId, dueFrom, dueTo",
+      "response": "Filtered task counts",
+      "access": "Module permission"
+    },
+    {
+      "module": "Tasks and follow-ups",
+      "method": "GET",
+      "path": "/api/v1/tasks/calendar",
+      "fields": "Query: fromDate*, toDate*, assigneeId",
+      "response": "Tasks grouped by due date",
+      "access": "Module permission"
+    },
+    {
+      "module": "Tasks and follow-ups",
+      "method": "GET",
+      "path": "/api/v1/tasks/timeline",
+      "fields": "Query: fromDate*, toDate*, assigneeId",
+      "response": "Timeline task records",
+      "access": "Module permission"
+    },
+    {
+      "module": "Tasks and follow-ups",
+      "method": "PATCH",
+      "path": "/api/v1/tasks/{id}/status",
+      "fields": "statusId*, note, version*",
+      "response": "Task + related lead updates",
+      "access": "Module permission"
+    },
+    {
+      "module": "Tasks and follow-ups",
+      "method": "PUT",
+      "path": "/api/v1/tasks/{id}/assignees",
+      "fields": "assigneeIds[]*, version*",
+      "response": "Task assignments",
+      "access": "Module permission"
+    },
+    {
+      "module": "Tasks and follow-ups",
+      "method": "PATCH",
+      "path": "/api/v1/tasks/{id}/due-date",
+      "fields": "dueDate*, reason, version*",
+      "response": "Task + linked lead follow-up",
+      "access": "Module permission"
+    },
+    {
+      "module": "Tasks and follow-ups",
+      "method": "POST",
+      "path": "/api/v1/tasks/{id}/complete",
+      "fields": "note, version*",
+      "response": "Completed task + next automatic follow-up, if applicable",
+      "access": "Module permission"
+    },
+    {
+      "module": "Tasks and follow-ups",
+      "method": "POST",
+      "path": "/api/v1/tasks/export",
+      "fields": "Export",
+      "response": "Export job",
+      "access": "Module permission"
+    },
+    {
+      "module": "Tasks and follow-ups",
+      "method": "GET",
+      "path": "/api/v1/follow-ups",
+      "fields": "Query: PageQuery, ownerId, leadId, dueFrom, dueTo, overdueOnly",
+      "response": "Cross-lead follow-up listing",
+      "access": "Module permission"
+    },
+    {
+      "module": "Visits and Field Activity",
+      "method": "PUT",
+      "path": "/api/v1/leads/{id}/site-location",
+      "fields": "latitude*, longitude*, address, accuracyMetres, version*",
+      "response": "Lead site pin",
+      "access": "Module permission"
+    },
+    {
+      "module": "Visits and Field Activity",
+      "method": "POST",
+      "path": "/api/v1/visits/check-in",
+      "fields": "leadId*, latitude*, longitude*, accuracyMetres, outsideRadiusReason, objective",
+      "response": "Visit with server check-in time and measured distance",
+      "access": "Module permission"
+    },
+    {
+      "module": "Visits and Field Activity",
+      "method": "PATCH",
+      "path": "/api/v1/visits/{id}/outcome",
+      "fields": "outcomeId*, objectiveResult*, nextStepTypeId, nextStepText, followUpDate, notes, attachmentIds[], version*",
+      "response": "Visit outcome",
+      "access": "Module permission"
+    },
+    {
+      "module": "Visits and Field Activity",
+      "method": "POST",
+      "path": "/api/v1/visits/{id}/check-out",
+      "fields": "latitude, longitude, accuracyMetres, locationUnavailableReason, version*",
+      "response": "Closed visit + linked lead/task changes",
+      "access": "Module permission"
+    },
+    {
+      "module": "Visits and Field Activity",
+      "method": "GET",
+      "path": "/api/v1/visits",
+      "fields": "Query: PageQuery, employeeId, leadId, fromDate, toDate",
+      "response": "Visits",
+      "access": "Module permission"
+    },
+    {
+      "module": "Visits and Field Activity",
+      "method": "GET",
+      "path": "/api/v1/visits/{id}",
+      "fields": "Path: id",
+      "response": "Visit with outcome, attachments and timeline",
+      "access": "Module permission"
+    },
+    {
+      "module": "Visits and Field Activity",
+      "method": "POST",
+      "path": "/api/v1/field/location-batches",
+      "fields": "points[]* each timestamp*, latitude*, longitude*, accuracyMetres, speedMetresPerSecond, visitId, deviceId",
+      "response": "Accepted/rejected point counts",
+      "access": "Module permission"
+    },
+    {
+      "module": "Visits and Field Activity",
+      "method": "GET",
+      "path": "/api/v1/field/live",
+      "fields": "Query: employeeId, officeId, stateId",
+      "response": "Latest permitted staff locations and signal ages",
+      "access": "Module permission"
+    },
+    {
+      "module": "Visits and Field Activity",
+      "method": "GET",
+      "path": "/api/v1/field/routes/{employeeId}",
+      "fields": "Query: fromDate*, toDate*",
+      "response": "Location points, visits, travel and stops",
+      "access": "Module permission"
+    },
+    {
+      "module": "Visits and Field Activity",
+      "method": "GET",
+      "path": "/api/v1/field/day-report",
+      "fields": "Query: date*, employeeId, officeId",
+      "response": "Daily field summary",
+      "access": "Module permission"
+    },
+    {
+      "module": "Visits and Field Activity",
+      "method": "GET",
+      "path": "/api/v1/field/performance",
+      "fields": "Query: fromDate*, toDate*, employeeId, officeId",
+      "response": "Field performance aggregates",
+      "access": "Module permission"
+    },
+    {
+      "module": "Visits and Field Activity",
+      "method": "POST",
+      "path": "/api/v1/field/export",
+      "fields": "Export + date or fromDate/toDate",
+      "response": "Export job",
+      "access": "Module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "GET",
+      "path": "/api/v1/vendors",
+      "fields": "Query: PageQuery + module filters",
+      "response": "Paginated Vendor list",
+      "access": "Module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "POST",
+      "path": "/api/v1/vendors",
+      "fields": "Body: Vendor",
+      "response": "Vendor (201)",
+      "access": "Module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "GET",
+      "path": "/api/v1/vendors/{id}",
+      "fields": "Path: id",
+      "response": "Vendor",
+      "access": "Module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "PATCH",
+      "path": "/api/v1/vendors/{id}",
+      "fields": "Path: id; Body: editable Vendor fields + version*",
+      "response": "Vendor",
+      "access": "Module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "DELETE",
+      "path": "/api/v1/vendors/{id}",
+      "fields": "Path: id; Query: version*; no body",
+      "response": "Trash entry",
+      "access": "Module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "PATCH",
+      "path": "/api/v1/vendors/{id}/status",
+      "fields": "statusId*, reason, version*",
+      "response": "Vendor status",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "PUT",
+      "path": "/api/v1/vendors/{id}/bank-details",
+      "fields": "accountHolderName*, bankName*, accountNumber*, ifsc*, branch, version*",
+      "response": "Masked bank details",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "GET",
+      "path": "/api/v1/vendors/{id}/bank-details",
+      "fields": "Path: id",
+      "response": "Masked bank details; full values only with explicit bank-data permission",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "POST",
+      "path": "/api/v1/vendors/{id}/contacts",
+      "fields": "name*, designation, phone, email, primary",
+      "response": "Contact",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "PATCH",
+      "path": "/api/v1/vendors/{id}/contacts/{contactId}",
+      "fields": "Editable contact fields + version*",
+      "response": "Contact",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "DELETE",
+      "path": "/api/v1/vendors/{id}/contacts/{contactId}",
+      "fields": "Path: id, contactId; Query: version*",
+      "response": "Contact soft-deleted",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "POST",
+      "path": "/api/v1/vendors/{id}/quotes",
+      "fields": "Quote",
+      "response": "Quote",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "GET",
+      "path": "/api/v1/vendors/{id}/quotes",
+      "fields": "Query: PageQuery, itemId, status, validOn",
+      "response": "Vendor quotes",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "GET",
+      "path": "/api/v1/quotes/{id}",
+      "fields": "Path: id",
+      "response": "Quote",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "PATCH",
+      "path": "/api/v1/quotes/{id}",
+      "fields": "Editable Quote fields + version*",
+      "response": "Quote",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "DELETE",
+      "path": "/api/v1/quotes/{id}",
+      "fields": "Query: version*",
+      "response": "Quote trash entry",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "POST",
+      "path": "/api/v1/vendors/{id}/documents",
+      "fields": "fileId*, documentTypeId*, issuedOn, expiresOn",
+      "response": "Vendor document",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "PATCH",
+      "path": "/api/v1/vendors/{id}/documents/{documentId}",
+      "fields": "documentTypeId, issuedOn, expiresOn, version*",
+      "response": "Vendor document",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "DELETE",
+      "path": "/api/v1/vendors/{id}/documents/{documentId}",
+      "fields": "Query: version*",
+      "response": "Document unlinked",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "GET",
+      "path": "/api/v1/vendors/{id}/documents",
+      "fields": "Query: documentTypeId, expired",
+      "response": "Vendor document metadata",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "GET",
+      "path": "/api/v1/vendors/{id}/performance",
+      "fields": "Query: fromDate, toDate",
+      "response": "Vendor performance from available PO and quote events",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "POST",
+      "path": "/api/v1/vendors/export",
+      "fields": "Export",
+      "response": "Export job",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "POST",
+      "path": "/api/v1/vendors/import/preview",
+      "fields": "fileId*, columnMappings",
+      "response": "Validation report and previewId",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "POST",
+      "path": "/api/v1/vendors/import/commit",
+      "fields": "previewId*, duplicateStrategy*",
+      "response": "Import job",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "POST",
+      "path": "/api/v1/quote-comparisons",
+      "fields": "itemIds[]*, vendorIds[], quantities, asOfDate",
+      "response": "Comparable quote rows and L1 basis",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "POST",
+      "path": "/api/v1/quote-comparisons/export",
+      "fields": "itemIds[]*, vendorIds[], quantities, asOfDate, format*",
+      "response": "Export job",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "POST",
+      "path": "/api/v1/purchase-orders",
+      "fields": "vendorId*, leadId, lines[]*, paymentTermId, expectedDeliveryDate, notes",
+      "response": "Purchase order + linked delivery task",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "GET",
+      "path": "/api/v1/purchase-orders",
+      "fields": "Query: PageQuery, vendorId, leadId, status",
+      "response": "Purchase orders",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "GET",
+      "path": "/api/v1/purchase-orders/{id}",
+      "fields": "Path: id",
+      "response": "PO header, lines, status and history",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "POST",
+      "path": "/api/v1/purchase-orders/{id}/documents",
+      "fields": "format*",
+      "response": "PO document job",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Vendors, quotes and purchase orders",
+      "method": "POST",
+      "path": "/api/v1/purchase-orders/{id}/ratings",
+      "fields": "rating*, notes",
+      "response": "PO vendor rating",
+      "access": "Bank endpoints Admin/bank-data permission; others module permission"
+    },
+    {
+      "module": "Items and item approvals",
+      "method": "GET",
+      "path": "/api/v1/items",
+      "fields": "Query: PageQuery + module filters",
+      "response": "Paginated Item list",
+      "access": "Module permission"
+    },
+    {
+      "module": "Items and item approvals",
+      "method": "POST",
+      "path": "/api/v1/items",
+      "fields": "Body: Item",
+      "response": "Item (201)",
+      "access": "Module permission"
+    },
+    {
+      "module": "Items and item approvals",
+      "method": "GET",
+      "path": "/api/v1/items/{id}",
+      "fields": "Path: id",
+      "response": "Item",
+      "access": "Module permission"
+    },
+    {
+      "module": "Items and item approvals",
+      "method": "PATCH",
+      "path": "/api/v1/items/{id}",
+      "fields": "Path: id; Body: editable Item fields + version*",
+      "response": "Item",
+      "access": "Module permission"
+    },
+    {
+      "module": "Items and item approvals",
+      "method": "DELETE",
+      "path": "/api/v1/items/{id}",
+      "fields": "Path: id; Query: version*; no body",
+      "response": "Trash entry",
+      "access": "Module permission"
+    },
+    {
+      "module": "Items and item approvals",
+      "method": "GET",
+      "path": "/api/v1/items/{id}/quotes",
+      "fields": "Query: validOn, vendorId",
+      "response": "Item quotations",
+      "access": "Approval decisions Admin; otherwise module permission"
+    },
+    {
+      "module": "Items and item approvals",
+      "method": "GET",
+      "path": "/api/v1/items/{id}/stock",
+      "fields": "Query: warehouseId",
+      "response": "Item stock, reservations, available and transit",
+      "access": "Approval decisions Admin; otherwise module permission"
+    },
+    {
+      "module": "Items and item approvals",
+      "method": "GET",
+      "path": "/api/v1/items/{id}/requests",
+      "fields": "Query: status",
+      "response": "New-item request links",
+      "access": "Approval decisions Admin; otherwise module permission"
+    },
+    {
+      "module": "Items and item approvals",
+      "method": "POST",
+      "path": "/api/v1/item-requests",
+      "fields": "Item + proposedQuote",
+      "response": "Item request; approved immediately only when authorised as in source",
+      "access": "Approval decisions Admin; otherwise module permission"
+    },
+    {
+      "module": "Items and item approvals",
+      "method": "GET",
+      "path": "/api/v1/item-requests",
+      "fields": "Query: PageQuery, status, submittedBy",
+      "response": "Permitted item requests",
+      "access": "Approval decisions Admin; otherwise module permission"
+    },
+    {
+      "module": "Items and item approvals",
+      "method": "GET",
+      "path": "/api/v1/item-requests/{id}",
+      "fields": "Path: id",
+      "response": "Request with decision trail",
+      "access": "Approval decisions Admin; otherwise module permission"
+    },
+    {
+      "module": "Items and item approvals",
+      "method": "POST",
+      "path": "/api/v1/item-requests/{id}/approve",
+      "fields": "edits, notes, version*",
+      "response": "Approved item and request",
+      "access": "Approval decisions Admin; otherwise module permission"
+    },
+    {
+      "module": "Items and item approvals",
+      "method": "POST",
+      "path": "/api/v1/item-requests/{id}/reject",
+      "fields": "reason*, version*",
+      "response": "Rejected request",
+      "access": "Approval decisions Admin; otherwise module permission"
+    },
+    {
+      "module": "Items and item approvals",
+      "method": "POST",
+      "path": "/api/v1/items/export",
+      "fields": "Export",
+      "response": "Export job",
+      "access": "Approval decisions Admin; otherwise module permission"
+    },
+    {
+      "module": "Inventory",
+      "method": "GET",
+      "path": "/api/v1/inventory/summary",
+      "fields": "Query: warehouseId, categoryId",
+      "response": "Stock KPIs",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "GET",
+      "path": "/api/v1/inventory/stock",
+      "fields": "Query: PageQuery, warehouseId, itemId, lowStockOnly",
+      "response": "On-hand, reserved, available, transit, cost",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "GET",
+      "path": "/api/v1/inventory/ledger",
+      "fields": "Query: PageQuery, itemId, warehouseId, movementType, status, fromDate, toDate",
+      "response": "Movement ledger",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "GET",
+      "path": "/api/v1/inventory/movements/{id}",
+      "fields": "Path: id",
+      "response": "Movement, lines, approval and delivery evidence",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "GET",
+      "path": "/api/v1/inventory/serials",
+      "fields": "Query: itemId, warehouseId, serialNumber, locationType",
+      "response": "Serial locations",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "GET",
+      "path": "/api/v1/inventory/serials/{serialId}/history",
+      "fields": "Path: serialId",
+      "response": "Serial movement history",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "POST",
+      "path": "/api/v1/inventory/opening-balances",
+      "fields": "warehouseId*, lines[]* (InventoryLine), effectiveDate*, reason*",
+      "response": "Opening movement",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "POST",
+      "path": "/api/v1/inventory/receipts",
+      "fields": "warehouseId*, vendorId*, supplierReference, receivedDate*, lines[]*, attachmentIds[], notes",
+      "response": "Goods receipt",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "POST",
+      "path": "/api/v1/inventory/material-requests",
+      "fields": "warehouseId*, leadId*, purpose, lines[]*, notes",
+      "response": "Issue request",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "POST",
+      "path": "/api/v1/inventory/transfers",
+      "fields": "sourceWarehouseId*, destinationWarehouseId*, lines[]*, reason",
+      "response": "Transfer",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "POST",
+      "path": "/api/v1/inventory/adjustments",
+      "fields": "warehouseId*, lines[]*, reason*",
+      "response": "Adjustment",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "POST",
+      "path": "/api/v1/inventory/returns",
+      "fields": "issueId*, warehouseId*, lines[]*, reason, attachmentIds[]",
+      "response": "Return",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "POST",
+      "path": "/api/v1/inventory/movements/{id}/approve",
+      "fields": "note, version*",
+      "response": "Approved/posted movement",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "POST",
+      "path": "/api/v1/inventory/movements/{id}/reject",
+      "fields": "reason*, version*",
+      "response": "Rejected movement",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "POST",
+      "path": "/api/v1/inventory/movements/{id}/cancel",
+      "fields": "reason, version*",
+      "response": "Cancelled movement",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "POST",
+      "path": "/api/v1/inventory/movements/{id}/dispatch",
+      "fields": "vehicleNumber*, driverName*, driverPhone, ewayBillNumber, serialSelections, version*",
+      "response": "Dispatched issue + delivery challan",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "POST",
+      "path": "/api/v1/inventory/movements/{id}/deliver",
+      "fields": "receiverName*, receiverPhone, photoFileId, signatureFileId, latitude, longitude, version*",
+      "response": "Delivered issue + proof of delivery",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "GET",
+      "path": "/api/v1/inventory/movements/{id}/challan",
+      "fields": "Path: id",
+      "response": "Delivery challan download",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "GET",
+      "path": "/api/v1/inventory/customer-stock/{leadId}",
+      "fields": "Query: itemId",
+      "response": "Items held by customer",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "PUT",
+      "path": "/api/v1/inventory/reorder-levels",
+      "fields": "warehouseId*, itemId*, minimumQuantity*, version",
+      "response": "Reorder setting",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "GET",
+      "path": "/api/v1/inventory/reorder-levels",
+      "fields": "Query: warehouseId, itemId",
+      "response": "Reorder settings",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "POST",
+      "path": "/api/v1/inventory/export",
+      "fields": "Export",
+      "response": "Export job",
+      "access": "Inventory permission; approvals/dispatch follow source Manager/Admin rules"
+    },
+    {
+      "module": "Inventory",
+      "method": "GET",
+      "path": "/api/v1/warehouses",
+      "fields": "Query: PageQuery + module filters",
+      "response": "Paginated Warehouse list",
+      "access": "Admin"
+    },
+    {
+      "module": "Inventory",
+      "method": "POST",
+      "path": "/api/v1/warehouses",
+      "fields": "Body: name*, code*, officeId, address, active",
+      "response": "Warehouse (201)",
+      "access": "Admin"
+    },
+    {
+      "module": "Inventory",
+      "method": "GET",
+      "path": "/api/v1/warehouses/{id}",
+      "fields": "Path: id",
+      "response": "Warehouse",
+      "access": "Admin"
+    },
+    {
+      "module": "Inventory",
+      "method": "PATCH",
+      "path": "/api/v1/warehouses/{id}",
+      "fields": "Path: id; Body: editable name*, code*, officeId, address, active fields + version*",
+      "response": "Warehouse",
+      "access": "Admin"
+    },
+    {
+      "module": "People and attendance",
+      "method": "GET",
+      "path": "/api/v1/employees",
+      "fields": "Query: PageQuery + module filters",
+      "response": "Paginated Employee list",
+      "access": "People permission"
+    },
+    {
+      "module": "People and attendance",
+      "method": "POST",
+      "path": "/api/v1/employees",
+      "fields": "Body: Employee",
+      "response": "Employee (201)",
+      "access": "People permission"
+    },
+    {
+      "module": "People and attendance",
+      "method": "GET",
+      "path": "/api/v1/employees/{id}",
+      "fields": "Path: id",
+      "response": "Employee",
+      "access": "People permission"
+    },
+    {
+      "module": "People and attendance",
+      "method": "PATCH",
+      "path": "/api/v1/employees/{id}",
+      "fields": "Path: id; Body: editable Employee fields + version*",
+      "response": "Employee",
+      "access": "People permission"
+    },
+    {
+      "module": "People and attendance",
+      "method": "PATCH",
+      "path": "/api/v1/employees/{id}/status",
+      "fields": "active*, reason, version*",
+      "response": "Employee status",
+      "access": "Own/team scope; regularisation decisions require approval permission"
+    },
+    {
+      "module": "People and attendance",
+      "method": "GET",
+      "path": "/api/v1/employees/{id}/profile",
+      "fields": "Path: id",
+      "response": "Profile, permitted contact data and module summaries",
+      "access": "Own/team scope; regularisation decisions require approval permission"
+    },
+    {
+      "module": "People and attendance",
+      "method": "GET",
+      "path": "/api/v1/organisation/chart",
+      "fields": "Query: rootEmployeeId, officeId",
+      "response": "Reporting hierarchy",
+      "access": "Own/team scope; regularisation decisions require approval permission"
+    },
+    {
+      "module": "People and attendance",
+      "method": "GET",
+      "path": "/api/v1/employees/{id}/attendance",
+      "fields": "Query: fromDate*, toDate*",
+      "response": "Attendance events and daily status",
+      "access": "Own/team scope; regularisation decisions require approval permission"
+    },
+    {
+      "module": "People and attendance",
+      "method": "GET",
+      "path": "/api/v1/employees/{id}/leave-balances",
+      "fields": "Query: asOfDate",
+      "response": "Leave balances by type",
+      "access": "Own/team scope; regularisation decisions require approval permission"
+    },
+    {
+      "module": "People and attendance",
+      "method": "POST",
+      "path": "/api/v1/attendance/check-in",
+      "fields": "officeId*, latitude, longitude, accuracyMetres, outsideRadiusReason, locationUnavailableReason",
+      "response": "Server-timestamped check-in",
+      "access": "Own/team scope; regularisation decisions require approval permission"
+    },
+    {
+      "module": "People and attendance",
+      "method": "POST",
+      "path": "/api/v1/attendance/check-out",
+      "fields": "latitude, longitude, accuracyMetres, locationUnavailableReason",
+      "response": "Server-timestamped check-out",
+      "access": "Own/team scope; regularisation decisions require approval permission"
+    },
+    {
+      "module": "People and attendance",
+      "method": "GET",
+      "path": "/api/v1/attendance",
+      "fields": "Query: date or fromDate/toDate, officeId, employeeId, status",
+      "response": "Permitted attendance listing",
+      "access": "Own/team scope; regularisation decisions require approval permission"
+    },
+    {
+      "module": "People and attendance",
+      "method": "GET",
+      "path": "/api/v1/attendance/summary",
+      "fields": "Query: date*, officeId",
+      "response": "Present, late, leave, absent, week-off and holiday counts",
+      "access": "Own/team scope; regularisation decisions require approval permission"
+    },
+    {
+      "module": "People and attendance",
+      "method": "POST",
+      "path": "/api/v1/attendance/regularisations",
+      "fields": "employeeId*, date*, checkInAt, checkOutAt, reason*",
+      "response": "Regularisation request",
+      "access": "Own/team scope; regularisation decisions require approval permission"
+    },
+    {
+      "module": "People and attendance",
+      "method": "POST",
+      "path": "/api/v1/attendance/regularisations/{id}/approve",
+      "fields": "note, version*",
+      "response": "Approved regularisation",
+      "access": "Own/team scope; regularisation decisions require approval permission"
+    },
+    {
+      "module": "People and attendance",
+      "method": "POST",
+      "path": "/api/v1/attendance/regularisations/{id}/reject",
+      "fields": "reason*, version*",
+      "response": "Rejected regularisation",
+      "access": "Own/team scope; regularisation decisions require approval permission"
+    },
+    {
+      "module": "People and attendance",
+      "method": "POST",
+      "path": "/api/v1/attendance/export",
+      "fields": "Export + fromDate*, toDate*",
+      "response": "Export job",
+      "access": "Own/team scope; regularisation decisions require approval permission"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "GET",
+      "path": "/api/v1/leave/requests",
+      "fields": "Query: PageQuery, employeeId, typeId, status, fromDate, toDate",
+      "response": "Leave requests",
+      "access": "Own/team scope; decisions by permitted approver"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "POST",
+      "path": "/api/v1/leave/requests",
+      "fields": "LeaveRequest",
+      "response": "Leave request",
+      "access": "Own/team scope; decisions by permitted approver"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "GET",
+      "path": "/api/v1/leave/requests/{id}",
+      "fields": "Path: id",
+      "response": "Leave with balance, approval journey and comments",
+      "access": "Own/team scope; decisions by permitted approver"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "POST",
+      "path": "/api/v1/leave/requests/{id}/approve",
+      "fields": "note, version*",
+      "response": "Approved request and affected balance",
+      "access": "Own/team scope; decisions by permitted approver"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "POST",
+      "path": "/api/v1/leave/requests/{id}/reject",
+      "fields": "reason*, version*",
+      "response": "Rejected request",
+      "access": "Own/team scope; decisions by permitted approver"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "POST",
+      "path": "/api/v1/leave/requests/{id}/appeal",
+      "fields": "reason*, attachmentIds[], version*",
+      "response": "Appealed request",
+      "access": "Own/team scope; decisions by permitted approver"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "POST",
+      "path": "/api/v1/leave/requests/{id}/reapprove",
+      "fields": "note, version*",
+      "response": "Re-approved request",
+      "access": "Own/team scope; decisions by permitted approver"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "POST",
+      "path": "/api/v1/leave/requests/{id}/keep-rejection",
+      "fields": "reason, version*",
+      "response": "Appeal rejected",
+      "access": "Own/team scope; decisions by permitted approver"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "GET",
+      "path": "/api/v1/leave/balances",
+      "fields": "Query: employeeId, year, officeId",
+      "response": "Balances",
+      "access": "Own/team scope; decisions by permitted approver"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "GET",
+      "path": "/api/v1/leave/calendar",
+      "fields": "Query: fromDate*, toDate*, officeId",
+      "response": "Leave/holiday calendar",
+      "access": "Own/team scope; decisions by permitted approver"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "GET",
+      "path": "/api/v1/leave/monthly-report",
+      "fields": "Query: year*, month*, officeId",
+      "response": "Monthly leave report",
+      "access": "Own/team scope; decisions by permitted approver"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "POST",
+      "path": "/api/v1/leave/export",
+      "fields": "Export",
+      "response": "Export job",
+      "access": "Own/team scope; decisions by permitted approver"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "POST",
+      "path": "/api/v1/comp-off/claims",
+      "fields": "workedDate*, reason*, attendanceId, attachmentIds[]",
+      "response": "Comp-off claim",
+      "access": "Own/team scope; decisions by permitted approver"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "GET",
+      "path": "/api/v1/comp-off/claims",
+      "fields": "Query: PageQuery, employeeId, status",
+      "response": "Comp-off claims",
+      "access": "Own/team scope; decisions by permitted approver"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "POST",
+      "path": "/api/v1/comp-off/claims/{id}/approve",
+      "fields": "creditDays*, notes, version*",
+      "response": "Approved claim + balance credit",
+      "access": "Own/team scope; decisions by permitted approver"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "POST",
+      "path": "/api/v1/comp-off/claims/{id}/reject",
+      "fields": "reason*, version*",
+      "response": "Rejected claim",
+      "access": "Own/team scope; decisions by permitted approver"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "GET",
+      "path": "/api/v1/holidays",
+      "fields": "Query: PageQuery + module filters",
+      "response": "Paginated Holiday list",
+      "access": "Admin"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "POST",
+      "path": "/api/v1/holidays",
+      "fields": "Body: date*, name*, officeIds[]*, optional",
+      "response": "Holiday (201)",
+      "access": "Admin"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "GET",
+      "path": "/api/v1/holidays/{id}",
+      "fields": "Path: id",
+      "response": "Holiday",
+      "access": "Admin"
+    },
+    {
+      "module": "Leave and compensatory off",
+      "method": "PATCH",
+      "path": "/api/v1/holidays/{id}",
+      "fields": "Path: id; Body: editable date*, name*, officeIds[]*, optional fields + version*",
+      "response": "Holiday",
+      "access": "Admin"
+    },
+    {
+      "module": "Announcements",
+      "method": "GET",
+      "path": "/api/v1/announcements",
+      "fields": "Query: PageQuery + module filters",
+      "response": "Paginated Announcement list",
+      "access": "Module permission"
+    },
+    {
+      "module": "Announcements",
+      "method": "POST",
+      "path": "/api/v1/announcements",
+      "fields": "Body: Announcement",
+      "response": "Announcement (201)",
+      "access": "Module permission"
+    },
+    {
+      "module": "Announcements",
+      "method": "GET",
+      "path": "/api/v1/announcements/{id}",
+      "fields": "Path: id",
+      "response": "Announcement",
+      "access": "Module permission"
+    },
+    {
+      "module": "Announcements",
+      "method": "PATCH",
+      "path": "/api/v1/announcements/{id}",
+      "fields": "Path: id; Body: editable Announcement fields + version*",
+      "response": "Announcement",
+      "access": "Module permission"
+    },
+    {
+      "module": "Announcements",
+      "method": "DELETE",
+      "path": "/api/v1/announcements/{id}",
+      "fields": "Path: id; Query: version*; no body",
+      "response": "Trash entry",
+      "access": "Module permission"
+    },
+    {
+      "module": "Announcements",
+      "method": "POST",
+      "path": "/api/v1/announcements/{id}/publish",
+      "fields": "version*",
+      "response": "Published announcement + delivery jobs",
+      "access": "Admin publishing; audience members can read/acknowledge"
+    },
+    {
+      "module": "Announcements",
+      "method": "POST",
+      "path": "/api/v1/announcements/{id}/schedule",
+      "fields": "scheduledAt*, version*",
+      "response": "Scheduled announcement",
+      "access": "Admin publishing; audience members can read/acknowledge"
+    },
+    {
+      "module": "Announcements",
+      "method": "POST",
+      "path": "/api/v1/announcements/{id}/cancel-schedule",
+      "fields": "version*",
+      "response": "Draft announcement",
+      "access": "Admin publishing; audience members can read/acknowledge"
+    },
+    {
+      "module": "Announcements",
+      "method": "POST",
+      "path": "/api/v1/announcements/{id}/read",
+      "fields": "\u2014",
+      "response": "Read acknowledgement",
+      "access": "Admin publishing; audience members can read/acknowledge"
+    },
+    {
+      "module": "Announcements",
+      "method": "GET",
+      "path": "/api/v1/announcements/{id}/read-status",
+      "fields": "Query: PageQuery, read",
+      "response": "Recipient read statuses",
+      "access": "Admin publishing; audience members can read/acknowledge"
+    },
+    {
+      "module": "Announcements",
+      "method": "GET",
+      "path": "/api/v1/announcements/{id}/deliveries",
+      "fields": "Query: channel, status",
+      "response": "Channel delivery statuses",
+      "access": "Admin publishing; audience members can read/acknowledge"
+    },
+    {
+      "module": "Announcements",
+      "method": "POST",
+      "path": "/api/v1/announcements/{id}/remind-unread",
+      "fields": "channels[]*, message",
+      "response": "Reminder jobs",
+      "access": "Admin publishing; audience members can read/acknowledge"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "GET",
+      "path": "/api/v1/comments",
+      "fields": "Query: PageQuery + module filters",
+      "response": "Paginated Comment list",
+      "access": "Module permission"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "POST",
+      "path": "/api/v1/comments",
+      "fields": "Body: Comment",
+      "response": "Comment (201)",
+      "access": "Module permission"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "GET",
+      "path": "/api/v1/comments/{id}",
+      "fields": "Path: id",
+      "response": "Comment",
+      "access": "Module permission"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "PATCH",
+      "path": "/api/v1/comments/{id}",
+      "fields": "Path: id; Body: editable Comment fields + version*",
+      "response": "Comment",
+      "access": "Module permission"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "DELETE",
+      "path": "/api/v1/comments/{id}",
+      "fields": "Path: id; Query: version*; no body",
+      "response": "Trash entry",
+      "access": "Module permission"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "POST",
+      "path": "/api/v1/comments/{id}/reactions",
+      "fields": "reactionCode*",
+      "response": "Reaction state",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "DELETE",
+      "path": "/api/v1/comments/{id}/reactions/{reactionCode}",
+      "fields": "Path: id, reactionCode",
+      "response": "Own reaction removed",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "PATCH",
+      "path": "/api/v1/comments/{id}/pin",
+      "fields": "pinned*, version*",
+      "response": "Pinned comment state",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "POST",
+      "path": "/api/v1/notes",
+      "fields": "entityType*, entityId*, text*, attachmentIds[], internal",
+      "response": "Note",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "PATCH",
+      "path": "/api/v1/notes/{id}",
+      "fields": "text, attachmentIds[], version*",
+      "response": "Note",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "DELETE",
+      "path": "/api/v1/notes/{id}",
+      "fields": "Query: version*",
+      "response": "Note trash entry",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "GET",
+      "path": "/api/v1/notes",
+      "fields": "Query: entityType*, entityId*, page, pageSize",
+      "response": "Permitted notes",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "POST",
+      "path": "/api/v1/files",
+      "fields": "Multipart: file*, purpose*, entityType, entityId",
+      "response": "FileMetadata (201)",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "GET",
+      "path": "/api/v1/files/{id}",
+      "fields": "Path: id",
+      "response": "FileMetadata",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "GET",
+      "path": "/api/v1/files/{id}/download",
+      "fields": "Path: id",
+      "response": "Authorised stream or short-lived download URL",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "DELETE",
+      "path": "/api/v1/files/{id}",
+      "fields": "Path: id",
+      "response": "File marked deleted, subject to references",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "POST",
+      "path": "/api/v1/reminders",
+      "fields": "Reminder",
+      "response": "Reminder + schedule/delivery job references",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "GET",
+      "path": "/api/v1/reminders",
+      "fields": "Query: PageQuery, entityType, entityId, status, scheduledFrom, scheduledTo",
+      "response": "Reminders",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "GET",
+      "path": "/api/v1/reminders/{id}",
+      "fields": "Path: id",
+      "response": "Reminder with schedule and delivery history",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "PATCH",
+      "path": "/api/v1/reminders/{id}",
+      "fields": "message, channels[], recipientIds[], scheduledAt, repeatTime, repeatUntil, version*",
+      "response": "Updated pending schedule",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "POST",
+      "path": "/api/v1/reminders/{id}/cancel",
+      "fields": "reason, version*",
+      "response": "Cancelled future schedule",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "GET",
+      "path": "/api/v1/notifications",
+      "fields": "Query: PageQuery, unreadOnly",
+      "response": "Current user notifications",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "POST",
+      "path": "/api/v1/notifications/{id}/read",
+      "fields": "\u2014",
+      "response": "Read acknowledgement",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "GET",
+      "path": "/api/v1/notification-deliveries/{id}",
+      "fields": "Path: id",
+      "response": "Permitted delivery status",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "POST",
+      "path": "/api/v1/webhooks/email",
+      "fields": "Provider-specific signed payload",
+      "response": "Acknowledgement",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
+      "method": "POST",
+      "path": "/api/v1/webhooks/whatsapp",
+      "fields": "Provider-specific signed payload",
+      "response": "Acknowledgement",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Proposals",
+      "method": "GET",
+      "path": "/api/v1/proposals",
+      "fields": "Query: PageQuery + module filters",
+      "response": "Paginated Proposal list",
+      "access": "Module permission"
+    },
+    {
+      "module": "Proposals",
+      "method": "POST",
+      "path": "/api/v1/proposals",
+      "fields": "Body: Proposal",
+      "response": "Proposal (201)",
+      "access": "Module permission"
+    },
+    {
+      "module": "Proposals",
+      "method": "GET",
+      "path": "/api/v1/proposals/{id}",
+      "fields": "Path: id",
+      "response": "Proposal",
+      "access": "Module permission"
+    },
+    {
+      "module": "Proposals",
+      "method": "PATCH",
+      "path": "/api/v1/proposals/{id}",
+      "fields": "Path: id; Body: editable Proposal fields + version*",
+      "response": "Proposal",
+      "access": "Module permission"
+    },
+    {
+      "module": "Proposals",
+      "method": "DELETE",
+      "path": "/api/v1/proposals/{id}",
+      "fields": "Path: id; Query: version*; no body",
+      "response": "Trash entry",
+      "access": "Module permission"
+    },
+    {
+      "module": "Proposals",
+      "method": "POST",
+      "path": "/api/v1/proposals/from-lead/{leadId}",
+      "fields": "templateId*, asOfDate",
+      "response": "Draft prefilled from lead",
+      "access": "Proposal permission; template writes Admin; internal margin excluded from customer outputs"
+    },
+    {
+      "module": "Proposals",
+      "method": "POST",
+      "path": "/api/v1/proposals/calculation-preview",
+      "fields": "Proposal",
+      "response": "Savings, emissions, BOQ, payback and sizing results",
+      "access": "Proposal permission; template writes Admin; internal margin excluded from customer outputs"
+    },
+    {
+      "module": "Proposals",
+      "method": "POST",
+      "path": "/api/v1/proposals/sizing-preview",
+      "fields": "plantTypeId*, equipment[], plantCapacity, capacityUnitId, fuelId, dailyConsumption, monthlyConsumption, operatingHoursPerDay, workingDaysPerMonth, priceBasisId",
+      "response": "Equipment sizing and assumptions",
+      "access": "Proposal permission; template writes Admin; internal margin excluded from customer outputs"
+    },
+    {
+      "module": "Proposals",
+      "method": "POST",
+      "path": "/api/v1/proposals/{id}/recalculate",
+      "fields": "priceBasisId, asOfDate, version*",
+      "response": "Updated draft calculation snapshot",
+      "access": "Proposal permission; template writes Admin; internal margin excluded from customer outputs"
+    },
+    {
+      "module": "Proposals",
+      "method": "POST",
+      "path": "/api/v1/proposals/{id}/versions",
+      "fields": "changeNote, version*",
+      "response": "Immutable saved version",
+      "access": "Proposal permission; template writes Admin; internal margin excluded from customer outputs"
+    },
+    {
+      "module": "Proposals",
+      "method": "GET",
+      "path": "/api/v1/proposals/{id}/versions",
+      "fields": "Path: id",
+      "response": "Proposal versions",
+      "access": "Proposal permission; template writes Admin; internal margin excluded from customer outputs"
+    },
+    {
+      "module": "Proposals",
+      "method": "GET",
+      "path": "/api/v1/proposals/{id}/versions/{versionId}",
+      "fields": "Path: id, versionId",
+      "response": "Saved inputs, rules and calculation snapshot",
+      "access": "Proposal permission; template writes Admin; internal margin excluded from customer outputs"
+    },
+    {
+      "module": "Proposals",
+      "method": "POST",
+      "path": "/api/v1/proposals/{id}/documents",
+      "fields": "format*, versionId, documentType",
+      "response": "Document job",
+      "access": "Proposal permission; template writes Admin; internal margin excluded from customer outputs"
+    },
+    {
+      "module": "Proposals",
+      "method": "GET",
+      "path": "/api/v1/proposal-templates",
+      "fields": "Query: active, leadTypeId",
+      "response": "Templates",
+      "access": "Proposal permission; template writes Admin; internal margin excluded from customer outputs"
+    },
+    {
+      "module": "Proposals",
+      "method": "POST",
+      "path": "/api/v1/proposal-templates",
+      "fields": "name*, leadTypeId, sections[]*, terms, branding",
+      "response": "Template",
+      "access": "Proposal permission; template writes Admin; internal margin excluded from customer outputs"
+    },
+    {
+      "module": "Proposals",
+      "method": "PATCH",
+      "path": "/api/v1/proposal-templates/{id}",
+      "fields": "Editable template fields + version*",
+      "response": "Template",
+      "access": "Proposal permission; template writes Admin; internal margin excluded from customer outputs"
+    },
+    {
+      "module": "Reports, Today, Dashboard and search",
+      "method": "GET",
+      "path": "/api/v1/today",
+      "fields": "Query: date, officeId",
+      "response": "Personal/team launchpad aggregates",
+      "access": "Module permission"
+    },
+    {
+      "module": "Reports, Today, Dashboard and search",
+      "method": "GET",
+      "path": "/api/v1/dashboard",
+      "fields": "Query: fromDate, toDate, officeId, ownerId, stateId, leadTypeId",
+      "response": "Permitted dashboard KPIs and chart series",
+      "access": "Module permission"
+    },
+    {
+      "module": "Reports, Today, Dashboard and search",
+      "method": "GET",
+      "path": "/api/v1/reports",
+      "fields": "Query: moduleCode, search",
+      "response": "Report definitions",
+      "access": "Module permission"
+    },
+    {
+      "module": "Reports, Today, Dashboard and search",
+      "method": "GET",
+      "path": "/api/v1/reports/{reportId}/definition",
+      "fields": "Path: reportId",
+      "response": "Columns, filter definitions, period date and metrics",
+      "access": "Module permission"
+    },
+    {
+      "module": "Reports, Today, Dashboard and search",
+      "method": "POST",
+      "path": "/api/v1/reports/{reportId}/run",
+      "fields": "ReportRun",
+      "response": "Rows, totals, KPIs and chart series",
+      "access": "Module permission"
+    },
+    {
+      "module": "Reports, Today, Dashboard and search",
+      "method": "POST",
+      "path": "/api/v1/reports/{reportId}/drill-down",
+      "fields": "ReportRun + criterion*",
+      "response": "Underlying permitted rows",
+      "access": "Module permission"
+    },
+    {
+      "module": "Reports, Today, Dashboard and search",
+      "method": "POST",
+      "path": "/api/v1/reports/{reportId}/export",
+      "fields": "ReportRun + format*",
+      "response": "Export job",
+      "access": "Module permission"
+    },
+    {
+      "module": "Reports, Today, Dashboard and search",
+      "method": "GET",
+      "path": "/api/v1/search",
+      "fields": "Query: q*, moduleCodes[], page, pageSize",
+      "response": "Permitted results grouped by module",
+      "access": "Module permission"
+    },
+    {
+      "module": "Reports, Today, Dashboard and search",
+      "method": "GET",
+      "path": "/api/v1/jobs/{jobId}",
+      "fields": "Path: jobId",
+      "response": "Job status, progress, error report or authorised resultFileId",
+      "access": "Module permission"
+    },
+    {
+      "module": "Priority, pricing and follow-up rules",
+      "method": "GET",
+      "path": "/api/v1/price-bases",
+      "fields": "Query: PageQuery, fromDate, toDate",
+      "response": "Price history",
+      "access": "Read by field permission; writes Admin; internal net-off/margins Admin only"
+    },
+    {
+      "module": "Priority, pricing and follow-up rules",
+      "method": "POST",
+      "path": "/api/v1/price-bases",
+      "fields": "PriceBasis",
+      "response": "Versioned price basis",
+      "access": "Read by field permission; writes Admin; internal net-off/margins Admin only"
+    },
+    {
+      "module": "Priority, pricing and follow-up rules",
+      "method": "GET",
+      "path": "/api/v1/price-bases/{id}",
+      "fields": "Path: id",
+      "response": "Price record and permitted private fields",
+      "access": "Read by field permission; writes Admin; internal net-off/margins Admin only"
+    },
+    {
+      "module": "Priority, pricing and follow-up rules",
+      "method": "PATCH",
+      "path": "/api/v1/price-bases/{id}",
+      "fields": "PriceBasis editable fields + version*",
+      "response": "Amended record with audit history",
+      "access": "Read by field permission; writes Admin; internal net-off/margins Admin only"
+    },
+    {
+      "module": "Priority, pricing and follow-up rules",
+      "method": "GET",
+      "path": "/api/v1/price-bases/effective",
+      "fields": "Query: asOfDate*",
+      "response": "Price record effective on date",
+      "access": "Read by field permission; writes Admin; internal net-off/margins Admin only"
+    },
+    {
+      "module": "Priority, pricing and follow-up rules",
+      "method": "POST",
+      "path": "/api/v1/price-bases/{id}/recalculate",
+      "fields": "leadIds[], scope",
+      "response": "Recalculation job",
+      "access": "Read by field permission; writes Admin; internal net-off/margins Admin only"
+    },
+    {
+      "module": "Priority, pricing and follow-up rules",
+      "method": "GET",
+      "path": "/api/v1/priority-rules",
+      "fields": "Query: leadTypeId, asOfDate",
+      "response": "Effective score rules",
+      "access": "Read by field permission; writes Admin; internal net-off/margins Admin only"
+    },
+    {
+      "module": "Priority, pricing and follow-up rules",
+      "method": "POST",
+      "path": "/api/v1/priority-rules",
+      "fields": "ScoreRule",
+      "response": "Versioned score rules",
+      "access": "Read by field permission; writes Admin; internal net-off/margins Admin only"
+    },
+    {
+      "module": "Priority, pricing and follow-up rules",
+      "method": "PATCH",
+      "path": "/api/v1/priority-rules/{id}",
+      "fields": "Editable ScoreRule + version*",
+      "response": "Rule version/update history",
+      "access": "Read by field permission; writes Admin; internal net-off/margins Admin only"
+    },
+    {
+      "module": "Priority, pricing and follow-up rules",
+      "method": "GET",
+      "path": "/api/v1/follow-up-rules",
+      "fields": "Query: stageId, asOfDate",
+      "response": "Cadence rules",
+      "access": "Read by field permission; writes Admin; internal net-off/margins Admin only"
+    },
+    {
+      "module": "Priority, pricing and follow-up rules",
+      "method": "PUT",
+      "path": "/api/v1/follow-up-rules/{stageId}",
+      "fields": "intervalDays*, effectiveFrom*, unassignedFallbackRoleId, version",
+      "response": "Stage cadence",
+      "access": "Read by field permission; writes Admin; internal net-off/margins Admin only"
+    },
+    {
+      "module": "Priority, pricing and follow-up rules",
+      "method": "POST",
+      "path": "/api/v1/priority-rules/recalculate",
+      "fields": "leadTypeId, leadIds[], asOfDate",
+      "response": "Recalculation job",
+      "access": "Read by field permission; writes Admin; internal net-off/margins Admin only"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "GET",
+      "path": "/api/v1/roles",
+      "fields": "Query: PageQuery + module filters",
+      "response": "Paginated Role list",
+      "access": "Admin"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "POST",
+      "path": "/api/v1/roles",
+      "fields": "Body: name*, description, baseRoleId",
+      "response": "Role (201)",
+      "access": "Admin"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "GET",
+      "path": "/api/v1/roles/{id}",
+      "fields": "Path: id",
+      "response": "Role",
+      "access": "Admin"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "PATCH",
+      "path": "/api/v1/roles/{id}",
+      "fields": "Path: id; Body: editable name*, description, baseRoleId fields + version*",
+      "response": "Role",
+      "access": "Admin"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "GET",
+      "path": "/api/v1/offices",
+      "fields": "Query: PageQuery + module filters",
+      "response": "Paginated Office list",
+      "access": "Admin"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "POST",
+      "path": "/api/v1/offices",
+      "fields": "Body: Office",
+      "response": "Office (201)",
+      "access": "Admin"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "GET",
+      "path": "/api/v1/offices/{id}",
+      "fields": "Path: id",
+      "response": "Office",
+      "access": "Admin"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "PATCH",
+      "path": "/api/v1/offices/{id}",
+      "fields": "Path: id; Body: editable Office fields + version*",
+      "response": "Office",
+      "access": "Admin"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "GET",
+      "path": "/api/v1/permissions/catalog",
+      "fields": "\u2014",
+      "response": "Module/action/scope definitions",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "GET",
+      "path": "/api/v1/roles/{id}/permissions",
+      "fields": "Path: id",
+      "response": "Permission matrix",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "PUT",
+      "path": "/api/v1/roles/{id}/permissions",
+      "fields": "permissions[]* (Permission), version*",
+      "response": "Updated permission matrix",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "PATCH",
+      "path": "/api/v1/employees/{id}/access",
+      "fields": "roleId*, reportingManagerId, active, version*",
+      "response": "User access settings",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "POST",
+      "path": "/api/v1/employees/{id}/invite",
+      "fields": "\u2014",
+      "response": "Invitation delivery job",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "POST",
+      "path": "/api/v1/employees/{id}/revoke-sessions",
+      "fields": "reason",
+      "response": "Revoked session count",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "GET",
+      "path": "/api/v1/reporting-timings",
+      "fields": "Query: employeeId, officeId, effectiveOn",
+      "response": "Employee timing rules",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "PUT",
+      "path": "/api/v1/reporting-timings/{employeeId}",
+      "fields": "Timing except employeeId from path",
+      "response": "Effective timing version",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "GET",
+      "path": "/api/v1/settings/organisation",
+      "fields": "\u2014",
+      "response": "Organisation settings",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "PATCH",
+      "path": "/api/v1/settings/organisation",
+      "fields": "name, legalName, website, address, timezone, currencyId, dateFormat, timeFormat, logoFileId, version*",
+      "response": "Updated organisation",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "GET",
+      "path": "/api/v1/settings/leave-policy",
+      "fields": "Query: leaveTypeId, effectiveOn",
+      "response": "Leave policies",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "PUT",
+      "path": "/api/v1/settings/leave-policy/{leaveTypeId}",
+      "fields": "annualEntitlement*, accrualMethod*, carryForwardLimit, allowHalfDay, noticeDays, maxConsecutiveDays, approvalRoleId, escalationDays, appealEnabled, appealDays, maxAppeals, effectiveFrom*, version",
+      "response": "Leave policy version",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "GET",
+      "path": "/api/v1/settings/notifications",
+      "fields": "\u2014",
+      "response": "Notification events, channels and quiet-hour settings",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "PUT",
+      "path": "/api/v1/settings/notifications",
+      "fields": "events[]*, quietHoursEnabled, quietFrom, quietUntil, urgentBypass, digestEnabled, digestTime, version*",
+      "response": "Updated notification settings",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "GET",
+      "path": "/api/v1/settings/channels",
+      "fields": "\u2014",
+      "response": "Channel settings and credential-configured flags; no secrets",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "PATCH",
+      "path": "/api/v1/settings/channels",
+      "fields": "senderName, fromEmail, replyToEmail, footer, whatsappEnabled, whatsappBusinessId, sendingWindow, language, templateMappings, version*",
+      "response": "Non-secret settings",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "PUT",
+      "path": "/api/v1/settings/channels/{channel}/credentials",
+      "fields": "provider*, credentialValues*",
+      "response": "Credential configured acknowledgement; never echoes secret",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "POST",
+      "path": "/api/v1/settings/channels/{channel}/test",
+      "fields": "recipient*, templateCode, testVariables",
+      "response": "Delivery test job",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "GET",
+      "path": "/api/v1/settings/field-policy",
+      "fields": "\u2014",
+      "response": "Geofence, signal-gap and stop thresholds",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "PUT",
+      "path": "/api/v1/settings/field-policy",
+      "fields": "siteRadiusMetres, unplannedStopMinutes, stopNotificationMinutes, missingSignalMinutes, locationRetentionDays, version*",
+      "response": "Updated field policy",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "GET",
+      "path": "/api/v1/settings/numbering",
+      "fields": "\u2014",
+      "response": "Document numbering rules",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "PUT",
+      "path": "/api/v1/settings/numbering/{documentType}",
+      "fields": "prefix*, padding*, nextSequence, version*",
+      "response": "Updated numbering rule",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "GET",
+      "path": "/api/v1/settings/history",
+      "fields": "Query: page, pageSize, section, fromDate, toDate",
+      "response": "Configuration change history",
+      "access": "Admin; timing reads and office lookup scoped as required"
+    },
+    {
+      "module": "Notification and document templates",
+      "method": "GET",
+      "path": "/api/v1/notification-templates",
+      "fields": "Query: PageQuery + module filters",
+      "response": "Paginated Notification template list",
+      "access": "Admin"
+    },
+    {
+      "module": "Notification and document templates",
+      "method": "POST",
+      "path": "/api/v1/notification-templates",
+      "fields": "Body: code*, name*, channel*, subject, content*, variableDefinitions, providerTemplateId, language, active",
+      "response": "Notification template (201)",
+      "access": "Admin"
+    },
+    {
+      "module": "Notification and document templates",
+      "method": "GET",
+      "path": "/api/v1/notification-templates/{id}",
+      "fields": "Path: id",
+      "response": "Notification template",
+      "access": "Admin"
+    },
+    {
+      "module": "Notification and document templates",
+      "method": "PATCH",
+      "path": "/api/v1/notification-templates/{id}",
+      "fields": "Path: id; Body: editable code*, name*, channel*, subject, content*, variableDefinitions, providerTemplateId, language, active fields + version*",
+      "response": "Notification template",
+      "access": "Admin"
+    },
+    {
+      "module": "Notification and document templates",
+      "method": "GET",
+      "path": "/api/v1/document-templates",
+      "fields": "Query: PageQuery + module filters",
+      "response": "Paginated Document template list",
+      "access": "Admin"
+    },
+    {
+      "module": "Notification and document templates",
+      "method": "POST",
+      "path": "/api/v1/document-templates",
+      "fields": "Body: code*, name*, documentType*, sections[]*, branding, header, footer, active",
+      "response": "Document template (201)",
+      "access": "Admin"
+    },
+    {
+      "module": "Notification and document templates",
+      "method": "GET",
+      "path": "/api/v1/document-templates/{id}",
+      "fields": "Path: id",
+      "response": "Document template",
+      "access": "Admin"
+    },
+    {
+      "module": "Notification and document templates",
+      "method": "PATCH",
+      "path": "/api/v1/document-templates/{id}",
+      "fields": "Path: id; Body: editable code*, name*, documentType*, sections[]*, branding, header, footer, active fields + version*",
+      "response": "Document template",
+      "access": "Admin"
+    },
+    {
+      "module": "Audit and Trash",
+      "method": "GET",
+      "path": "/api/v1/activity",
+      "fields": "Query: PageQuery, actorId, moduleCode, actionCode, entityType, entityId, fromDate, toDate",
+      "response": "Audit events",
+      "access": "Admin or explicitly authorised audit/trash scope"
+    },
+    {
+      "module": "Audit and Trash",
+      "method": "GET",
+      "path": "/api/v1/activity/{id}",
+      "fields": "Path: id",
+      "response": "Audit event and redacted changes",
+      "access": "Admin or explicitly authorised audit/trash scope"
+    },
+    {
+      "module": "Audit and Trash",
+      "method": "GET",
+      "path": "/api/v1/activity/person/{employeeId}",
+      "fields": "Query: fromDate*, toDate*",
+      "response": "Person activity history",
+      "access": "Admin or explicitly authorised audit/trash scope"
+    },
+    {
+      "module": "Audit and Trash",
+      "method": "POST",
+      "path": "/api/v1/activity/export",
+      "fields": "Export",
+      "response": "Export job",
+      "access": "Admin or explicitly authorised audit/trash scope"
+    },
+    {
+      "module": "Audit and Trash",
+      "method": "GET",
+      "path": "/api/v1/trash",
+      "fields": "Query: PageQuery, entityType, deletedBy, deletedFrom, deletedTo",
+      "response": "Trash entries and remaining retention",
+      "access": "Admin or explicitly authorised audit/trash scope"
+    },
+    {
+      "module": "Audit and Trash",
+      "method": "GET",
+      "path": "/api/v1/trash/{id}",
+      "fields": "Path: id",
+      "response": "Deletion metadata and restorable related records",
+      "access": "Admin or explicitly authorised audit/trash scope"
+    },
+    {
+      "module": "Audit and Trash",
+      "method": "POST",
+      "path": "/api/v1/trash/{id}/restore",
+      "fields": "version*",
+      "response": "Restored record and related-record results",
+      "access": "Admin or explicitly authorised audit/trash scope"
+    },
+    {
+      "module": "Audit and Trash",
+      "method": "DELETE",
+      "path": "/api/v1/trash/{id}/permanent",
+      "fields": "Query: version*",
+      "response": "Permanent deletion job or confirmation",
+      "access": "Admin or explicitly authorised audit/trash scope"
+    },
+    {
+      "module": "Service health",
+      "method": "GET",
+      "path": "/api/v1/health/live",
+      "fields": "\u2014",
+      "response": "Liveness status",
+      "access": "No sensitive details"
+    },
+    {
+      "module": "Service health",
+      "method": "GET",
+      "path": "/api/v1/health/ready",
+      "fields": "\u2014",
+      "response": "Readiness status",
+      "access": "Restricted operational access"
+    },
+    {
+      "module": "Reports, Today, Dashboard and search",
+      "method": "POST",
+      "path": "/api/v1/jobs/{jobId}/retry",
+      "fields": "version*, reason",
+      "response": "Job requeued",
+      "access": "Admin"
+    }
+  ]
+}

@@ -1,0 +1,243 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {Graph,today,plusDays} from '../src/common/graph';
+import {Actor,Data} from '../src/common/types';
+import {saveLead,syncFollowUp} from '../src/modules/leads/leads.service';
+import {stock,createMovement,inventoryAction} from '../src/modules/inventory/inventory.service';
+import {execute} from '../src/modules/workflows/engine';
+import {validateBody} from '../src/common/input';
+import {calculate,effectivePrice} from '../src/modules/leads/calculations';
+import {createLeave,leaveAction,distance} from '../src/modules/workflows/workflow.service';
+import {canSee,redact} from '../src/modules/workflows/access';
+import {passwordHash,passwordMatches} from '../src/modules/auth/auth.service';
+import {csvEscape} from '../src/modules/workflows/files';
+import catalogue from '../docs/Grid-Backend-API-Catalog.json';
+const actor:Actor={id:'admin-user',organizationId:'org',employeeId:'employee-admin',roleCode:'Admin',fullName:'Admin'};
+function fixture(){
+ const g=new Graph([],actor);
+ g.create('employees',{id:'ignored',fullName:'Employee',ownerId:actor.employeeId});
+ const type=g.create('master:lead-types',{code:'ind',name:'Industrial'});
+ const retail=g.create('master:lead-types',{code:'retail',name:'Retail'});
+ const source=g.create('master:lead-sources',{code:'inbound',name:'Inbound'});
+ const stage=g.create('master:lead-stages',{code:'New',closesLead:false,followUpDays:2,points:2});
+ const won=g.create('master:lead-stages',{code:'Won',closesLead:true,points:20});
+ const warehouse=g.create('warehouses',{name:'Main'});
+ const warehouse2=g.create('warehouses',{name:'Other'});
+ const vendor=g.create('vendors',{name:'Supplier'});
+ const item=g.create('items',{name:'Item',serialTracked:false});
+ const cylinder=g.create('master:cylinder-types',{name:'19 kg'});
+ const fuel=g.create('master:fuels',{code:'FO',name:'FO',lpgConversionFactor:'.6',co2Factor:'3.1',scorePoints:13});
+ g.create('price-bases',{effectiveFrom:'2020-01-01',lpgPricePerKg:'129.70',internalNetOffPerKg:'12',liquidTransportPerUnit:'2.40',maintenancePercent:1,fuelPrices:[{fuelId:fuel.id,benchmarkPrice:'74.80',adderPerUnit:'2'}],cylinderPrices:[{cylinderTypeId:cylinder.id,sellingPrice:'1690',marginPerCylinder:'165'}]});
+ return {g,type,retail,source,stage,won,warehouse,warehouse2,vendor,item,cylinder,fuel};
+}
+test('password hashing verifies and rejects wrong password',()=>{
+ const h=passwordHash('a-valid-test-password');assert.notEqual(h,'a-valid-test-password');assert.equal(passwordMatches('a-valid-test-password',h),true);assert.equal(passwordMatches('wrong',h),false);
+});
+test('case-insensitive duplicate lead rejected; automatic task is created',()=>{
+ const {g,type,source}=fixture();
+ const l=saveLead(g,{companyName:'Coffee Company',leadTypeId:type.id,sourceId:source.id,email:'test@example.com'});
+ const tasks=g.list('tasks').filter(x=>x.followUpOf===l.id);assert.equal(tasks.length,1);assert.equal(tasks[0].dueDate,l.followUpDate);
+ assert.throws(()=>saveLead(g,{companyName:'coffee company',leadTypeId:type.id,sourceId:source.id,email:'test@example.com'}),/already exists/);
+});
+test('stage closes and owner changes synchronise tasks',()=>{
+ const {g,type,source,won}=fixture();const l=saveLead(g,{companyName:'A',leadTypeId:type.id,sourceId:source.id,phone:'9000000000'});
+ g.update(l,{ownerId:'new-owner'},false);syncFollowUp(g,l);assert.equal(g.list('tasks')[0].assigneeIds[0],'new-owner');
+ g.update(l,{stageId:won.id},false);syncFollowUp(g,l,true);assert.equal(l.followUpDate,null);assert.equal(g.list('tasks')[0].status,'done');
+});
+test('task completion creates exactly one next follow-up and rejects replay',()=>{
+ const {g,type,source}=fixture();const l=saveLead(g,{companyName:'A',leadTypeId:type.id,sourceId:source.id,phone:'9000000000'});
+ const t=g.list('tasks')[0];const op=catalogue.endpoints.find(x=>x.path==='/api/v1/tasks/{id}/complete')!;
+ execute(g,op,{id:t.id},{version:t.version},{});assert.equal(g.list('tasks').filter(t=>t.followUpOf===l.id&&t.status!=='done').length,1);
+ assert.throws(()=>execute(g,op,{id:t.id},{version:t.version},{}),/already completed/);
+});
+test('inventory reservations and transfers preserve availability',()=>{
+ const {g,warehouse,warehouse2,vendor,item,type,source}=fixture();
+ createMovement(g,'grn',{warehouseId:warehouse.id,vendorId:vendor.id,lines:[{itemId:item.id,quantity:'10',unitCost:'50'}]});
+ assert.equal(stock(g,item.id,warehouse.id).available,'10');
+ const lead=saveLead(g,{companyName:'A',leadTypeId:type.id,sourceId:source.id,phone:'9000000000'});
+ const issue=createMovement(g,'issue',{warehouseId:warehouse.id,leadId:lead.id,lines:[{itemId:item.id,quantity:'7'}]});
+ assert.equal(stock(g,item.id,warehouse.id).available,'3');
+ assert.throws(()=>createMovement(g,'xfer',{sourceWarehouseId:warehouse.id,destinationWarehouseId:warehouse2.id,lines:[{itemId:item.id,quantity:'4'}]}),/Insufficient/);
+ inventoryAction(g,issue.id,'dispatch',{version:issue.version,vehicleNumber:'TEST01',driverName:'Driver'});
+ assert.equal(stock(g,item.id,warehouse.id).onHand,'3');assert.equal(stock(g,item.id,warehouse.id).inTransit,'7');
+});
+test('tracked serial numbers cannot be duplicated across lines',()=>{
+ const {g,warehouse,vendor}=fixture();const item=g.create('items',{name:'Serial item',serialTracked:true});
+ assert.throws(()=>createMovement(g,'grn',{warehouseId:warehouse.id,vendorId:vendor.id,lines:[{itemId:item.id,quantity:1,unitCost:10,serialNumbers:['ABC']},{itemId:item.id,quantity:1,unitCost:10,serialNumbers:['ABC']}]}),/Duplicate/);
+});
+test('delivery requires evidence, cannot be replayed and returns are capped',()=>{
+ const {g,warehouse,vendor,item,type,source}=fixture();
+ createMovement(g,'grn',{warehouseId:warehouse.id,vendorId:vendor.id,lines:[{itemId:item.id,quantity:5,unitCost:10}]});
+ const l=saveLead(g,{companyName:'A',leadTypeId:type.id,sourceId:source.id,phone:'9000000000'});
+ const issue=createMovement(g,'issue',{warehouseId:warehouse.id,leadId:l.id,lines:[{itemId:item.id,quantity:3}]});
+ inventoryAction(g,issue.id,'dispatch',{version:issue.version,vehicleNumber:'T',driverName:'D'});
+ assert.throws(()=>inventoryAction(g,issue.id,'deliver',{version:issue.version,receiverName:'R'}),/Photo or signature/);
+ inventoryAction(g,issue.id,'deliver',{version:issue.version,receiverName:'R',photoFileId:'file'});
+ createMovement(g,'ret',{warehouseId:warehouse.id,issueId:issue.id,lines:[{itemId:item.id,quantity:2}]});
+ assert.throws(()=>createMovement(g,'ret',{warehouseId:warehouse.id,issueId:issue.id,lines:[{itemId:item.id,quantity:2}]}),/exceeds/);
+});
+test('retail calculation matches source formula and protects margins',()=>{
+ const {g,retail,cylinder}=fixture();const l={leadTypeId:retail.id,cylinderLines:[{cylinderTypeId:cylinder.id,quantityPerMonth:'100',ourDiscount:'10'}]};
+ const c=calculate(g,l);assert.equal(c.monthlyRevenue,'169000.00');assert.equal(c.monthlyMargin,'15500.00');assert.equal(c.score,1);
+ g.actor={...actor,roleCode:'Member'};assert.equal(redact(g,calculate(g,l)).monthlyMargin,undefined);
+});
+test('effective prices prefer covering record, use earlier record for gap',()=>{
+ const rows=[{id:'a',effectiveFrom:'2026-01-01',effectiveUntil:'2026-02-01',createdAt:'1'},{id:'b',effectiveFrom:'2026-01-15',effectiveUntil:'2026-01-20',createdAt:'2'}];
+ assert.equal(effectivePrice(rows,'2026-01-18')?.id,'b');assert.equal(effectivePrice(rows,'2026-01-30')?.id,'a');assert.equal(effectivePrice(rows,'2025-01-01'),undefined);
+});
+test('leave rejection needs reason, appeal is once within seven days',()=>{
+ const {g}=fixture();const employee=g.create('employees',{fullName:'Person'});const type=g.create('master:leave-types',{code:'Casual',balanceTracked:false});
+ g.actor={...actor,employeeId:employee.id};const d=plusDays(today(g.timezone),3);
+ const leave=createLeave(g,{leaveTypeId:type.id,fromDate:d,toDate:d,reason:'Personal'});
+ assert.throws(()=>leaveAction(g,leave.id,'reject',{version:leave.version}),/required/);
+ leaveAction(g,leave.id,'reject',{version:leave.version,reason:'Reason'});
+ leaveAction(g,leave.id,'appeal',{version:leave.version,reason:'Reconsider'});
+ leaveAction(g,leave.id,'keep-rejection',{version:leave.version,reason:'Kept'});
+ assert.throws(()=>leaveAction(g,leave.id,'appeal',{version:leave.version,reason:'Again'}),/unavailable/);
+});
+test('record permissions block unrelated members and redact secrets',()=>{
+ const {g}=fixture();const row=g.create('leads',{companyName:'Private',ownerId:'other'});
+ g.actor={id:'member',employeeId:'employee-member',organizationId:'org',roleCode:'Member',fullName:'Member'};
+ assert.equal(canSee(g,row),false);
+ assert.deepEqual(redact(g,{name:'A',passwordHash:'secret',internalNetOffPerKg:12,bankDetails:{accountNumber:'123'},encryptedCredentials:{ciphertext:'x'}}),{name:'A'});
+});
+test('request validation rejects unknown fields and invalid scalar types',()=>{
+ const op=catalogue.endpoints.find(o=>o.path==='/api/v1/tasks'&&o.method==='POST')!;
+ assert.throws(()=>validateBody(op,{title:[],assigneeIds:['x'],priorityId:'p',dueDate:'2026-12-20'}));
+ assert.throws(()=>validateBody(op,{title:'Valid',assigneeIds:['x'],priorityId:'p',dueDate:'2026-12-20',createdBy:'fake'}));
+});
+test('CSV export neutralises formula injection',()=>{assert.equal(csvEscape('=SUM(A1)'),'"\'=SUM(A1)"');assert.equal(csvEscape('safe'),'"safe"');});
+test('coordinates reject invalid values and measure approximate distances',()=>{assert.throws(()=>distance(100,0,0,0));assert.equal(distance(0,0,0,0),0);assert.ok(distance(0,0,0,.001)>100);});
+test('PATCH lead DTO accepts editable fields and requires optimistic version',()=>{
+ const op=catalogue.endpoints.find(o=>o.path==='/api/v1/leads/{id}'&&o.method==='PATCH')!;
+ assert.deepEqual(validateBody(op,{companyName:'New name',version:2}),{companyName:'New name',version:2});
+ assert.throws(()=>validateBody(op,{companyName:'New name'}));
+});
+test('master type schemas reject undefined types and protect unknown fields',()=>{
+ const op=catalogue.endpoints.find(o=>o.path==='/api/v1/masters/{masterType}'&&o.method==='POST')!;
+ assert.deepEqual(validateBody(op,{code:'FO',name:'Fuel'},'lead-sources'),{code:'FO',name:'Fuel'});
+ assert.throws(()=>validateBody(op,{code:'x',name:'x'},'arbitrary-sql-table'));
+});
+test('proposal calculations reuse the original HTML engine with database price records',()=>{
+ const {g,fuel}=fixture();
+ const result=require('../src/modules/leads/calculations').calculateProposal(g,{companyName:'Example',fuelId:fuel.id,dailyConsumption:2000,monthlyConsumption:52000,operatingHoursPerDay:10,workingDaysPerMonth:26});
+ assert.equal(result.engine,'Original HTML proposal engine');assert.equal(result.monthlyLpgKg,31200);assert.equal(result.pricingStatus,'incomplete');assert.equal(result.boq,null);assert.ok(result.sizing.cylinders>0);
+});
+test('score thresholds and configured numeric bands come from master rules',()=>{
+ const {g,type,fuel}=fixture();
+ g.create('priority-rules',{leadTypeId:type.id,effectiveFrom:'2020-01-01',highThreshold:90,mediumThreshold:40,rules:[{factorCode:'volume',maximumPoints:30,conditionType:'fixed',parameters:{points:1}}]});
+ const c=calculate(g,{leadTypeId:type.id,fuelId:fuel.id,dailyConsumption:2000,operatingHoursPerDay:10,workingDaysPerMonth:26});
+ assert.equal(c.parts.volume,1);
+});
+test('serial uniqueness spans different item types',()=>{
+ const {g,warehouse,vendor}=fixture();
+ const a=g.create('items',{name:'A',serialTracked:true}),b=g.create('items',{name:'B',serialTracked:true});
+ createMovement(g,'grn',{warehouseId:warehouse.id,vendorId:vendor.id,lines:[{itemId:a.id,quantity:1,unitCost:10,serialNumbers:['SERIAL1']}]});
+ assert.throws(()=>createMovement(g,'grn',{warehouseId:warehouse.id,vendorId:vendor.id,lines:[{itemId:b.id,quantity:1,unitCost:10,serialNumbers:['SERIAL1']}]}),/already exists/);
+});
+test('leave appeals respect the configured master policy window and count',()=>{
+ const {g}=fixture();const e=g.create('employees',{fullName:'Person'}),type=g.create('master:leave-types',{code:'Casual',balanceTracked:false});
+ g.actor={...actor,employeeId:e.id};
+ const d=plusDays(today(g.timezone),2);const leave=createLeave(g,{leaveTypeId:type.id,fromDate:d,toDate:d,reason:'Personal'});
+ g.create('leave-policies',{leaveTypeId:type.id,effectiveFrom:'2020-01-01',appealDays:14,maxAppeals:2,annualEntitlement:6});
+ leaveAction(g,leave.id,'reject',{version:leave.version,reason:'No'});
+ leaveAction(g,leave.id,'appeal',{version:leave.version,reason:'First'});
+ leaveAction(g,leave.id,'keep-rejection',{version:leave.version});
+ leaveAction(g,leave.id,'appeal',{version:leave.version,reason:'Second'});
+ assert.equal(leave.appealCount,2);
+});
+test('customer and member outputs do not expose proposal net-off fields',()=>{
+ const {g}=fixture();g.actor={...actor,roleCode:'Member'};
+ assert.deepEqual(redact(g,{rows:[{lpg:129.7,discount:12,lpgNet:117.7,saveMonth:1000}],internalNetOffPerKg:12}),{rows:[{lpg:129.7,saveMonth:1000}]});
+});
+
+test('summary KPIs include more than 200 matching records and respect filters',()=>{
+ const {g,stage}=fixture();
+ for(let i=0;i<251;i++){
+  const lead=g.create('leads',{companyName:'Lead '+i,stageId:stage.id,ownerId:'selected',followUpDate:'2020-01-01'});
+  g.update(lead,{priorityBand:'High'},false);
+  g.create('tasks',{title:'Task '+i,status:'todo',leadId:'selected-lead',assigneeIds:['selected'],dueDate:'2020-01-01'});
+ }
+ g.create('leads',{companyName:'Excluded',stageId:stage.id,priorityBand:'Low',ownerId:'other'});
+ const leads=execute(g,catalogue.endpoints.find(x=>x.path==='/api/v1/leads/summary')!,{},{},{ownerId:'selected',priorityBand:'High'});
+ assert.equal(leads.total,251);assert.equal(leads.highPriority,251);assert.equal(leads.followUpsDue,251);
+ const tasks=execute(g,catalogue.endpoints.find(x=>x.path==='/api/v1/tasks/summary')!,{},{},{leadId:'selected-lead'});
+ assert.equal(tasks.total,251);assert.equal(tasks.open,251);
+ assert.equal(execute(g,catalogue.endpoints.find(x=>x.path==='/api/v1/tasks/summary')!,{},{},{leadId:'other'}).total,0);
+});
+
+test('attendance summary returns office-filtered status counts',()=>{
+ const {g}=fixture();
+ const e=g.list('employees')[0];g.update(e,{officeId:'office-a'},false);
+ g.create('employees',{fullName:'Another office',officeId:'office-b'});
+ g.create('reporting-timings',{employeeId:e.id,effectiveFrom:'2020-01-01',workingDays:[0,1,2,3,4,5,6]});
+ const summary=execute(g,catalogue.endpoints.find(x=>x.path==='/api/v1/attendance/summary')!,{},{},{date:'2026-01-05',officeId:'office-a'});
+ assert.equal(summary.total,1);assert.equal(summary.absent,1);assert.equal(summary.present,0);
+});
+
+test('regularisation validates timestamps, prevents duplicate requests and updates attendance after approval',()=>{
+ const {g}=fixture();const employee=g.list('employees')[0];
+ const create=catalogue.endpoints.find(x=>x.path==='/api/v1/attendance/regularisations')!;
+ const approve=catalogue.endpoints.find(x=>x.path==='/api/v1/attendance/regularisations/{id}/approve')!;
+ const body={employeeId:employee.id,date:'2026-01-05',checkInAt:'2026-01-05T04:00:00Z',checkOutAt:'2026-01-05T13:00:00Z',reason:'Missed clock entry'};
+ assert.throws(()=>execute(g,create,{}, {...body,checkOutAt:'2026-01-05T03:00:00Z'},{}),/must follow/);
+ assert.throws(()=>execute(g,create,{}, {...body,date:'2026-02-30'},{}),/valid date/);
+ const record=execute(g,create,{},body,{});
+ assert.throws(()=>execute(g,create,{},body,{}),/pending request/);
+ assert.throws(()=>execute(g,approve,{id:record.id},{version:2},{}),/Record changed/);
+ execute(g,approve,{id:record.id},{version:1},{});
+ const rows=execute(g,catalogue.endpoints.find(x=>x.path==='/api/v1/attendance'&&x.method==='GET')!,{},{},{date:body.date});
+ assert.equal(rows.find((r:Data)=>r.employeeId===employee.id).status,'present');
+ assert.throws(()=>execute(g,approve,{id:record.id},{version:record.version},{}),/Already decided/);
+});
+
+test('members cannot regularise another employee',()=>{
+ const {g}=fixture();const employee=g.list('employees')[0];
+ employee.ownerId='unrelated';employee.createdBy='unrelated';
+ g.actor={...actor,id:'outsider',employeeId:'outsider',roleCode:'Member'};
+ const create=catalogue.endpoints.find(x=>x.path==='/api/v1/attendance/regularisations')!;
+ assert.throws(()=>execute(g,create,{}, {employeeId:employee.id,date:'2026-01-05',checkInAt:'2026-01-05T04:00:00Z',reason:'Correction'},{}),/access denied/);
+});
+
+test('purchase-order rating DTO accepts numeric ratings and rejects out-of-range ratings',()=>{
+ const op=catalogue.endpoints.find(x=>x.path==='/api/v1/purchase-orders/{id}/ratings')!;
+ assert.equal(validateBody(op,{rating:4}).rating,4);
+ assert.throws(()=>validateBody(op,{rating:6}));
+});
+
+test('quote comparison export produces a downloadable CSV with the selected quotes',async()=>{
+ const {DispatcherService}=await import('../src/common/dispatcher.service');
+ const fs=await import('node:fs/promises');const os=await import('node:os');const path=await import('node:path');
+ const {g,item,vendor}=fixture();
+ g.create('quotes',{itemId:item.id,vendorId:vendor.id,unitPrice:'125',validUntil:'2030-01-01'});
+ const previous=process.env.UPLOAD_DIRECTORY;const directory=await fs.mkdtemp(path.join(os.tmpdir(),'grid-export-'));process.env.UPLOAD_DIRECTORY=directory;
+ try{
+  const dispatcher=new DispatcherService({authenticate:async()=>{}} as any,{run:async(_actor:any,_write:any,fn:any)=>fn(g)} as any,{} as any);
+  const op=catalogue.endpoints.find(x=>x.path==='/api/v1/quote-comparisons/export')!;
+  let status=200;
+  const response=await dispatcher.handle(op,{body:{itemIds:[item.id],format:'csv'},params:{},query:{},actor},{status:(code:number)=>{status=code;}});
+  assert.equal(status,202);assert.equal(response.data.status,'completed');
+  const file=g.get('files',response.data.resultFileId);
+  const csv=await fs.readFile(path.join(directory,file.storageName),'utf8');
+  assert.ok(csv.includes(item.id));assert.ok(csv.includes(vendor.id));assert.ok(csv.includes('125'));
+ }finally{if(previous===undefined)delete process.env.UPLOAD_DIRECTORY;else process.env.UPLOAD_DIRECTORY=previous;await fs.rm(directory,{recursive:true,force:true});}
+});
+
+test('action PATCH requires its declared fields, while record PATCH stays partial',()=>{
+ const stage=catalogue.endpoints.find(x=>x.path==='/api/v1/leads/{id}/stage')!;
+ assert.throws(()=>validateBody(stage,{version:1}));
+ const pin=catalogue.endpoints.find(x=>x.path==='/api/v1/comments/{id}/pin')!;
+ assert.throws(()=>validateBody(pin,{version:1,pinned:'yes'}));
+ assert.equal(validateBody(pin,{version:1,pinned:true}).pinned,true);
+});
+test('nested inventory lines reject forged fields and invalid calendar dates',()=>{
+ const op=catalogue.endpoints.find(x=>x.path==='/api/v1/inventory/opening-balances')!;
+ assert.throws(()=>validateBody(op,{warehouseId:'warehouse',effectiveDate:'2026-02-30',reason:'Correction',lines:[{itemId:'item',quantity:1}]}));
+ assert.throws(()=>validateBody(op,{warehouseId:'warehouse',effectiveDate:'2026-12-01',reason:'Correction',lines:[{itemId:'item',quantity:1,organizationId:'forged'}]}));
+});
+test('audit Date values remain usable in filtering, sorting and redaction',async()=>{
+ const {filterRows,listResult}=await import('../src/common/input');const {g}=fixture();
+ const rows=[{id:'a',createdAt:new Date('2026-12-01T10:00:00Z')},{id:'b',createdAt:new Date('2026-12-02T10:00:00Z')}];
+ assert.equal(filterRows(rows,{fromDate:'2026-12-02'}).length,1);
+ assert.equal(listResult(rows,{}).data[0].id,'b');assert.equal(redact(g,rows)[0].createdAt,'2026-12-01T10:00:00.000Z');
+});
