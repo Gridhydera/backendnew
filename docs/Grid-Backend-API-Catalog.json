@@ -1187,7 +1187,7 @@
       "module": "People and attendance",
       "method": "POST",
       "path": "/api/v1/employees",
-      "fields": "Body: Employee",
+      "fields": "Body: Employee, employeeCode, canSignIn, password",
       "response": "Employee (201)",
       "access": "People permission"
     },
@@ -2077,6 +2077,14 @@
       "path": "/api/v1/roles",
       "fields": "Query: PageQuery + module filters",
       "response": "Paginated Role list",
+      "access": "Admin"
+    },
+    {
+      "module": "Roles, offices, timing and organisation settings",
+      "method": "GET",
+      "path": "/api/v1/users",
+      "fields": "Query: PageQuery + module filters",
+      "response": "Paginated employee account access list with linked user, role and status",
       "access": "Admin"
     },
     {

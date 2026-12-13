@@ -8,7 +8,7 @@ import {execute} from '../src/modules/workflows/engine';
 import {validateBody} from '../src/common/input';
 import {calculate,effectivePrice} from '../src/modules/leads/calculations';
 import {createLeave,leaveAction,distance} from '../src/modules/workflows/workflow.service';
-import {canSee,redact} from '../src/modules/workflows/access';
+import {canSee,checkOperation,redact} from '../src/modules/workflows/access';
 import {passwordHash,passwordMatches} from '../src/modules/auth/auth.service';
 import {csvEscape} from '../src/modules/workflows/files';
 import catalogue from '../docs/Grid-Backend-API-Catalog.json';
@@ -100,6 +100,21 @@ test('record permissions block unrelated members and redact secrets',()=>{
  g.actor={id:'member',employeeId:'employee-member',organizationId:'org',roleCode:'Member',fullName:'Member'};
  assert.equal(canSee(g,row),false);
  assert.deepEqual(redact(g,{name:'A',passwordHash:'secret',internalNetOffPerKg:12,bankDetails:{accountNumber:'123'},encryptedCredentials:{ciphertext:'x'}}),{name:'A'});
+});
+test('custom role action grants and scopes are enforced and take effect when changed',()=>{
+ const {g}=fixture();const role=g.create('roles',{name:'Auditor',code:'Auditor',permissions:[{moduleCode:'leads',actions:['read'],scope:'own'}]});
+ g.actor={id:'auditor',employeeId:'employee-auditor',organizationId:'org',roleCode:'Auditor',fullName:'Auditor'};
+ const own=g.create('leads',{companyName:'Own',ownerId:g.actor.employeeId});
+ const other=g.create('leads',{companyName:'Other',ownerId:'someone-else'});
+ other.createdBy='someone-else';
+ const op=(path:string,method:string)=>({path:'/api/v1'+path,method,fields:'',response:'',access:'',module:''});
+ assert.doesNotThrow(()=>checkOperation(g,op('/leads','GET')));
+ assert.throws(()=>checkOperation(g,op('/leads','POST')),/Forbidden/);
+ assert.equal(canSee(g,own),true);assert.equal(canSee(g,other),false);
+ role.permissions=[{moduleCode:'leads',actions:['read','export','approve'],scope:'all'}];
+ assert.doesNotThrow(()=>checkOperation(g,op('/leads/export','POST')));
+ assert.doesNotThrow(()=>g.approval('leads'));
+ assert.equal(canSee(g,other),true);
 });
 test('request validation rejects unknown fields and invalid scalar types',()=>{
  const op=catalogue.endpoints.find(o=>o.path==='/api/v1/tasks'&&o.method==='POST')!;

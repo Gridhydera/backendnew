@@ -26,5 +26,11 @@ export class Graph {
  purge(r:RecordRow){this.removed.add(r.id);this.rows=this.rows.filter(x=>x.id!==r.id);this.event('purge',r);}
  setting(section:string):Data{return this.list('settings').find(x=>x.code===section)||{};}
  admin(){if(this.actor.roleCode!=='Admin')throw new ForbiddenException('Admin access required');}
- approval(){if(!['Admin','Manager'].includes(this.actor.roleCode))throw new ForbiddenException('Approval permission required');}
+ approval(moduleCode?:string){
+  if(this.actor.roleCode==='Admin')return;
+  const role=this.list('roles').find(r=>r.code===this.actor.roleCode||r.name===this.actor.roleCode);
+  const grant=role?.permissions?.find((permission:any)=>permission.moduleCode===moduleCode);
+  if(grant){if(grant.actions?.includes('approve'))return;throw new ForbiddenException('Approval permission required');}
+  throw new ForbiddenException('Approval permission required');
+ }
 }

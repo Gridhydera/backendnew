@@ -49,7 +49,7 @@ export function leaveAction(g:Graph,id:string,action:string,b:Data){
   if(policy?.appealEnabled===false||r.status!=='Rejected'||Number(r.appealCount||0)>=Number(policy?.maxAppeals??1)||today(g.timezone)>plusDays(r.rejectedDate,Number(policy?.appealDays??7)))throw new ConflictException('Appeal unavailable');
   return g.update(r,{status:'Appealed',appealUsed:true,appealCount:Number(r.appealCount||0)+1,appealReason:b.reason,attachmentIds:b.attachmentIds||r.attachmentIds},false);
  }
- g.approval();
+ g.approval('leave');
  const expected=['approve','reject'].includes(action)?'Pending':'Appealed';
  if(r.status!==expected)throw new ConflictException('Invalid leave transition');
  if(action==='reject')required(b,'reason');
@@ -112,7 +112,7 @@ export function visitAction(g:Graph,id:string|undefined,action:string,b:Data){
   return g.create('visits',{...b,ownerId:g.actor.employeeId||g.actor.id,employeeId:g.actor.employeeId,checkInAt:new Date().toISOString(),distanceMetres:metres,insideRadius:metres<=radius,status:'active'});
  }
  const v=g.get('visits',id!);changedVersion(v,b);if(v.status==='completed')throw new ConflictException('Visit already completed');
- if(v.employeeId!==g.actor.employeeId)g.approval();
+ if(v.employeeId!==g.actor.employeeId)g.approval('field');
  if(action==='outcome'){required(b,'outcomeId','objectiveResult');g.get('master:visit-outcomes',b.outcomeId);return g.update(v,b,false);}
  required(v,'outcomeId','objectiveResult');
  if(!v.nextStepTypeId&&!v.nextStepText)throw new BadRequestException('Record next step before checkout');

@@ -54,7 +54,35 @@ export class DispatcherService{
    }
    for(const fid of b.attachmentIds||[])assertAccess(g,g.get('files',fid));
    let result:any;
-   if(route==='/files'&&op.method==='POST'){
+   if(route==='/employees'&&op.method==='POST'){
+    g.admin();
+    const {employeeCode,canSignIn,password,...employeeFields}=b;
+    const email=String(employeeFields.workEmail||'').trim().toLowerCase();
+    if(g.list('employees').some((employee:any)=>String(employee.workEmail||'').toLowerCase()===email))throw new BadRequestException('An employee with this work email already exists');
+    const code=typeof employeeCode==='string'?employeeCode.trim():'';
+    if(code&&g.list('employees',undefined,true).some((employee:any)=>employee.code===code))throw new BadRequestException('Employee code is already in use');
+    if(canSignIn&&!password)throw new BadRequestException('Enter a password to enable sign-in');
+    if(password&&!canSignIn)throw new BadRequestException('Enable sign-in before setting a password');
+    const existingAccount=await g.transaction.user.findUnique({where:{email}});
+    if(existingAccount)throw new BadRequestException('This email already has a Grid account');
+    const employee=g.create('employees',{...employeeFields,code:code||null});
+    if(canSignIn){
+     const role=g.get('roles',employee.roleId);
+     await g.transaction.user.create({data:{email,fullName:employee.fullName,organizationId:g.actor.organizationId,employeeId:employee.id,passwordHash:passwordHash(password),roleCode:role.code||role.name,active:true}});
+    }
+    result=employee;
+   }else if(route==='/users'&&op.method==='GET'){
+    g.admin();
+    const accounts=await g.transaction.user.findMany({where:{organizationId:g.actor.organizationId},select:{id:true,email:true,fullName:true,roleCode:true,employeeId:true,active:true,createdAt:true},orderBy:{fullName:'asc'}});
+    const byEmployee=new Map(accounts.filter((u:any)=>u.employeeId).map((u:any)=>[u.employeeId,u]));
+    const employees=g.list('employees');
+    const rows:any[]=employees.map(employee=>{
+     const user:any=byEmployee.get(employee.id);
+     return {id:user?.id||employee.id,userId:user?.id||null,employeeId:employee.id,employeeCode:employee.code||'',fullName:user?.fullName||employee.fullName,email:user?.email||employee.workEmail||'',roleCode:user?.roleCode||null,roleId:employee.roleId||null,reportingManagerId:employee.reportingManagerId||null,officeId:employee.officeId||null,active:user?user.active:false,employeeActive:employee.active!==false,accountStatus:user?(user.active?'active':'inactive'):'not_invited',employeeVersion:employee.version};
+    });
+    accounts.filter((u:any)=>!u.employeeId||!employees.some(e=>e.id===u.employeeId)).forEach((user:any)=>rows.push({id:user.id,userId:user.id,employeeId:null,fullName:user.fullName,email:user.email,roleCode:user.roleCode,roleId:null,reportingManagerId:null,officeId:null,active:user.active,employeeActive:true,accountStatus:user.active?'active':'inactive',employeeVersion:null}));
+    result=listResult(rows,q);
+   }else if(route==='/files'&&op.method==='POST'){
     if(!req.file)throw new BadRequestException('file is required');required(b,'purpose');
     if(b.entityType&&b.entityId)assertAccess(g,g.get(b.entityType,b.entityId));
     const allowed=['application/pdf','text/csv','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','application/vnd.openxmlformats-officedocument.wordprocessingml.document','image/png','image/jpeg','image/webp','audio/mpeg','audio/webm','audio/wav'];
@@ -81,7 +109,7 @@ export class DispatcherService{
     if(p.id&&route.startsWith('/leads/')){assertAccess(g,g.get('leads',p.id));where.entityId=p.id;}
     if(p.id&&route.startsWith('/masters/')){g.admin();where.entityId=p.id;}
     if(route==='/settings/history'){g.admin();where.moduleCode='settings';}
-    if(route.startsWith('/activity'))g.approval();
+    if(route.startsWith('/activity'))g.approval('activity');
     if(q.actorId||p.employeeId)where.actorId=q.actorId||p.employeeId;
     if(q.moduleCode)where.moduleCode=q.moduleCode;if(q.actionCode)where.actionCode=q.actionCode;
     if(q.entityId)where.entityId=q.entityId;if(p.id&&route==='/activity/{id}')where.id=p.id;
@@ -94,7 +122,7 @@ export class DispatcherService{
     else{
      let auditRows:Data[]|undefined;
      if(p.reportId==='12'){
-      g.approval();
+      g.approval('reports');
       const events=await g.transaction.auditEvent.findMany({where:{organizationId:g.actor.organizationId},take:10000,orderBy:{createdAt:'desc'}});
       auditRows=events.map((e:any,i:number)=>({sno:i+1,ts:e.createdAt.toISOString(),d:e.createdAt.toISOString().slice(0,10),u:e.actorId,mod:e.moduleCode,a:e.actionCode,rec:e.entityId,desc:JSON.stringify(e.changes),dev:'API'}));
      }
@@ -135,16 +163,18 @@ export class DispatcherService{
     }
     result=g.update(employee,b,false);
    }else if(route==='/employees/{id}/invite'){
-    g.admin();const employee=g.get('employees',p.id);required(employee,'workEmail');
+    g.admin();const employee=g.get('employees',p.id);required(employee,'workEmail');if(employee.active===false)throw new BadRequestException('Cannot invite an inactive employee');
     let user=await g.transaction.user.findUnique({where:{email:employee.workEmail.toLowerCase()}});
     if(user&&user.organizationId!==g.actor.organizationId)throw new BadRequestException('Email already belongs to another organisation');
-    if(!user)user=await g.transaction.user.create({data:{email:employee.workEmail.toLowerCase(),fullName:employee.fullName,organizationId:g.actor.organizationId,employeeId:employee.id,passwordHash:passwordHash(randomBytes(32).toString('hex')),roleCode:'Member'}});
+    if(!user){const assignedRole=employee.roleId?g.get('roles',employee.roleId):null;user=await g.transaction.user.create({data:{email:employee.workEmail.toLowerCase(),fullName:employee.fullName,organizationId:g.actor.organizationId,employeeId:employee.id,passwordHash:passwordHash(randomBytes(32).toString('hex')),roleCode:assignedRole?.code||assignedRole?.name||'Member'}});}
     const token=randomBytes(32).toString('hex');
     await g.transaction.passwordResetToken.create({data:{tokenHash:hashToken(token),userId:user.id,expiresAt:new Date(Date.now()+24*3600000)}});
     result=g.create('jobs',{type:'account-email',status:'queued',ownerId:g.actor.employeeId||g.actor.id,payload:{recipient:employee.workEmail,title:'Set up your Grid account',encryptedMessage:encrypt('Set your password using the one-time token: '+token)}});
+    g.event('invite',employee,{signInInvitation:'queued'});
    }else if(route==='/employees/{id}/revoke-sessions'){
     g.admin();g.get('employees',p.id);const user=await g.transaction.user.findFirst({where:{organizationId:g.actor.organizationId,employeeId:p.id}});
     result={revoked:user?(await g.transaction.session.deleteMany({where:{userId:user.id}})).count:0};
+    g.event('revoke-sessions',g.get('employees',p.id),{sessionsRevoked:result.revoked});
    }else if(route==='/employees/{id}/access'){
     g.admin();const employee=g.get('employees',p.id);const user=await g.transaction.user.findFirst({where:{organizationId:g.actor.organizationId,employeeId:p.id}});
     if(!user)throw new BadRequestException('Employee does not have an account');

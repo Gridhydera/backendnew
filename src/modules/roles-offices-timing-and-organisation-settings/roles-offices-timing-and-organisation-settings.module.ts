@@ -6,6 +6,14 @@ import {DispatcherService} from '../../common/dispatcher.service';
 @Controller('api/v1')
 export class RolesOfficesTimingAndOrganisationSettingsController {
  constructor(@Inject(DispatcherService) private dispatcher:DispatcherService){}
+ @ApiOperation({summary:'/api/v1/users',description:'Paginated employee account access list | Admin'})
+ @ApiResponse({status:200,description:'Employees with linked account, assigned role, status and manager/office references'})
+ @ApiQuery({name:'page',required:false,type:'number'})
+ @ApiQuery({name:'pageSize',required:false,type:'number'})
+ @ApiQuery({name:'search',required:false,type:'string'})
+ @ApiQuery({name:'active',required:false,type:'boolean'})
+ @Get('users')
+ async operationUsers(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({module:'Roles, offices, timing and organisation settings',method:'GET',path:'/api/v1/users',fields:'Query: PageQuery + module filters',response:'Paginated employee account access list',access:'Admin'},req,res);}
  @ApiOperation({"summary":"/api/v1/settings/notifications","description":"— | Admin; timing reads and office lookup scoped as required"})
  @ApiResponse({"status":200,"description":"Notification events, channels and quiet-hour settings"})
  @ApiQuery({"name":"page","required":false,"type":"number"})

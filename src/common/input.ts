@@ -20,6 +20,7 @@ export function bodyDefinition(op:Operation,masterType?:string){
   return [...fields(definition).map(f=>({...f,required:op.method==='POST'&&f.required})),...(op.method==='PATCH'?[{name:'version',required:true,array:false}]:[])];
  }
  let text=op.fields;
+ if(op.path==='/api/v1/employees'&&op.method==='POST'&&!/\bemployeeCode\b/.test(text))text+=', employeeCode, canSignIn, password';
  if(op.path.endsWith('/contacts/{contactId}')&&op.method==='PATCH')text='name, designation, phone, email, primary, version*';
  if(op.path==='/api/v1/proposal-templates/{id}'&&op.method==='PATCH')text='name, leadTypeId, sections[], terms, branding, version*';
  if(op.path==='/api/v1/reporting-timings/{employeeId}')text=groups.Timing.replace('employeeId*,','')+', version';
@@ -29,6 +30,11 @@ export function bodyDefinition(op:Operation,masterType?:string){
 }
 export function validateBody(op:Operation,body:Data,masterType?:string):Data{
  if(['GET','DELETE'].includes(op.method)||op.path.startsWith('/api/v1/auth/')||op.path.includes('/webhooks/')||op.path==='/api/v1/files')return body;
+ if(op.path==='/api/v1/roles/{id}/permissions'&&op.method==='PUT'){
+  const result=z.object({permissions:z.array(z.object({moduleCode:z.string().min(1).max(191),actions:z.array(z.enum(['read','write','approve','export','delete','restore','purge'])),scope:z.enum(['own','team','all']),fieldPermissions:z.record(z.string(),z.unknown()).optional()}).strict()),version:z.number().int().positive()}).strict().safeParse(body);
+  if(!result.success)throw new BadRequestException({code:'VALIDATION_ERROR',message:'Invalid request fields',fields:result.error.flatten()});
+  return result.data;
+ }
  if(op.path==='/api/v1/field/location-batches'){
   const point=z.object({timestamp:z.iso.datetime(),latitude:z.coerce.number().min(-90).max(90),longitude:z.coerce.number().min(-180).max(180),accuracyMetres:z.coerce.number().nonnegative().optional(),speedMetresPerSecond:z.coerce.number().nonnegative().optional(),visitId:z.string().optional()}).strict();
   const result=z.object({points:z.array(point).min(1).max(1000),deviceId:z.string().max(191).optional()}).strict().safeParse(body);
@@ -46,10 +52,11 @@ export function validateBody(op:Operation,body:Data,masterType?:string):Data{
   else if(['scheduledAt','checkInAt','checkOutAt','contactedAt'].includes(name)) v=z.iso.datetime({offset:true});
   else if(name==='rating') v=z.coerce.number().min(1).max(5);
   else if(name==='version') v=z.number().int().positive();
-  else if(['active','serialTracked','freightIncluded','pinned','halfDay','allowOutsideCheckIn','requiresExpiry','mandatory','closesLead','completesTask','paid','balanceTracked','quietHoursEnabled','urgentBypass','digestEnabled','whatsappEnabled','primary','internal','optional','otherAllowed','objectiveResultRequired','allowHalfDay','appealEnabled'].includes(name)) v=z.boolean();
+  else if(['active','canSignIn','serialTracked','freightIncluded','pinned','halfDay','allowOutsideCheckIn','requiresExpiry','mandatory','closesLead','completesTask','paid','balanceTracked','quietHoursEnabled','urgentBypass','digestEnabled','whatsappEnabled','primary','internal','optional','otherAllowed','objectiveResultRequired','allowHalfDay','appealEnabled'].includes(name)) v=z.boolean();
   else if(name==='footer'&&op.path==='/api/v1/settings/channels') v=z.string().max(64000);
   else if(['filters','columnMappings','bankDetails','credentialValues','serialSelections','edits','fieldPermissions','branding','header','footer','criteria','criterion','quantities','parameters','specifications','testVariables','templateMappings','specificationFields','variableDefinitions','proposedQuote'].includes(name)) v=z.record(z.string(),z.unknown());
   else if(/quantity|price|cost|tariff|margin|percent|latitude|longitude|radius|graceMinutes|intervalDays|creditDays|padding|nextSequence|annualEntitlement|carryForwardLimit|noticeDays|maxConsecutiveDays|appealDays|maxAppeals|durationSeconds|accuracyMetres|Hours|DaysPerMonth|tenureYears|capacityKg|density|efficiency|Calorific|Conversion|co2Factor|minimumQuantity|factor|rank|sortOrder/i.test(name)) v=z.union([z.number(),z.string().min(1)]).refine(x=>Number.isFinite(Number(x)),'Finite number required');
+  else if(name==='password') v=z.string().min(8,'Password needs at least 8 characters').max(2000);
   else v=z.string().max(['text','content','notes','description','message','reason'].includes(name)?64000:2000);
   if(!f.required)v=v.nullable();
   if(f.required)v=v.refine(x=>x!==null&&x!==''&&(typeof x!=='string'||x.trim().length>0)&&(!Array.isArray(x)||x.length>0),'Required');

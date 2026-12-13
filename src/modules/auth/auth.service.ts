@@ -9,6 +9,15 @@ export function passwordMatches(password:string,stored:string){try{const [salt,h
 @Injectable()
 export class AuthService{
  constructor(@Inject(PrismaService) private readonly db:PrismaService){}
+ private async identity(userId:string){
+  const user=await this.db.user.findUnique({where:{id:userId},select:{id:true,email:true,fullName:true,roleCode:true,employeeId:true,organizationId:true}});
+  if(!user)return null;
+  const roleRows=await this.db.resource.findMany({where:{organizationId:user.organizationId,kind:'roles',deletedAt:null},select:{code:true,data:true}});
+  const role=roleRows.find((row:any)=>row.code===user.roleCode||(row.data as any)?.name===user.roleCode);
+  const permissions=Array.isArray((role?.data as any)?.permissions)?(role?.data as any).permissions.map((grant:any)=>({moduleCode:grant.moduleCode,actions:Array.isArray(grant.actions)?grant.actions:[],scope:grant.scope})):[];
+  const {organizationId,...publicUser}=user;
+  return {...publicUser,modulePermissions:permissions};
+ }
  async handle(path:string,method:string,req:any,res:any){
   const body=req.body||{};
   if(path==='/auth/login'){
@@ -23,7 +32,7 @@ export class AuthService{
    const token=randomBytes(32).toString('hex'),csrf=randomBytes(32).toString('hex');
    await this.db.session.create({data:{userId:u.id,tokenHash:hashToken(token),csrfHash:hashToken(csrf),expiresAt:new Date(Date.now()+8*3600000)}});
    res.cookie('grid_session',token,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'lax',path:'/',maxAge:8*3600000});
-   return {user:{id:u.id,email:u.email,fullName:u.fullName,roleCode:u.roleCode},csrfToken:csrf};
+   return {user:await this.identity(u.id),csrfToken:csrf};
   }
   if(path==='/auth/password/forgot'){
    // Check encryption configuration before user lookup so configuration errors cannot reveal account existence.
@@ -51,7 +60,7 @@ export class AuthService{
    });return {reset:true};
   }
   const actor=req.actor as Actor;
-  if(path==='/auth/me')return this.db.user.findUnique({where:{id:actor.id},select:{id:true,email:true,fullName:true,roleCode:true,employeeId:true}});
+  if(path==='/auth/me')return this.identity(actor.id);
   if(path==='/auth/logout'){await this.db.session.deleteMany({where:{tokenHash:hashToken(req.cookies.grid_session)}});res.clearCookie('grid_session',{path:'/'});return {loggedOut:true};}
   if(path==='/auth/sessions')return this.db.session.findMany({where:{userId:actor.id},select:{id:true,createdAt:true,expiresAt:true}});
   if(path==='/auth/sessions/{id}'){await this.db.session.deleteMany({where:{id:req.params.id,userId:actor.id}});return {revoked:true};}

@@ -38,7 +38,7 @@ The current CRM layout is preserved. Existing form values map to API fields behi
 - **Quote** — itemId*, unitPrice*, currencyId, gstRateId, quantity, unitId, minimumOrderQuantity, leadTimeDays, validFrom, validUntil, paymentTermId, freightAmount, freightIncluded, warrantyTerms, referenceNumber, attachmentIds[], notes.
 - **Item** — name*, categoryId*, subcategoryId, description, specifications, unitId*, hsnCode, gstRateId, purchaseCost, sellingPrice, packQuantity, serialTracked, attachmentIds[].
 - **InventoryLine** — itemId*, quantity*, unitCost, serialNumbers[].
-- **Employee** — fullName*, workEmail*, phone, roleId*, reportingManagerId, departmentId, designationId, officeId*, joiningDate, employmentTypeId, baseLocation, avatarFileId.
+- **Employee** — fullName*, workEmail*, phone, roleId*, reportingManagerId, departmentId, designationId, officeId*, joiningDate, employmentTypeId, baseLocation, avatarFileId. Creating an employee also accepts employeeCode, canSignIn and password (minimum 8 characters) for optional direct account setup.
 - **LeaveRequest** — leaveTypeId*, fromDate*, toDate*, halfDay, halfDaySession, reason*, attachmentIds[].
 - **Announcement** — title*, content*, audienceType*, audienceUserIds[], audienceOfficeIds[], audienceRoleIds[], channels[]*, scheduledAt, attachmentIds[], remindUnreadAfterHours.
 - **Comment** — entityType*, entityId*, text, parentCommentId, mentionedUserIds[], attachmentIds[], voiceFileId, internal.
@@ -430,6 +430,7 @@ Every master uses the nine shared master endpoints. masterType is an allowlisted
 | Method | Endpoint | Request fields | Response | Access |
 |---|---|---|---|---|
 | GET | /api/v1/roles | Query: PageQuery + module filters | Paginated Role list | Admin |
+| GET | /api/v1/users | Query: PageQuery + module filters | Paginated employee account access list with linked user, role and status | Admin |
 | POST | /api/v1/roles | Body: name*, description, baseRoleId | Role (201) | Admin |
 | GET | /api/v1/roles/{id} | Path: id | Role | Admin |
 | PATCH | /api/v1/roles/{id} | Path: id; Body: editable name*, description, baseRoleId fields + version* | Role | Admin |

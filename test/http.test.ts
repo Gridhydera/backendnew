@@ -22,7 +22,7 @@ function matches(row:any,where:any):boolean{
  });
 }
 function fakePrisma(){
- const tables:Record<string,any[]>={organization:[{id:'org',name:'Test',timezone:'Asia/Kolkata'}],user:[{id:'admin',email:'admin@example.test',fullName:'Admin',organizationId:'org',employeeId:'employee-admin',passwordHash:passwordHash('test-password-123'),roleCode:'Admin',active:true,failedAttempts:0}],session:[],passwordResetToken:[],resource:[],auditEvent:[]};
+ const tables:Record<string,any[]>={organization:[{id:'org',name:'Test',timezone:'Asia/Kolkata'}],user:[{id:'admin',email:'admin@example.test',fullName:'Admin',organizationId:'org',employeeId:'employee-admin',passwordHash:passwordHash('test-password-123'),roleCode:'Admin',active:true,failedAttempts:0},{id:'member',email:'member@example.test',fullName:'Member',organizationId:'org',employeeId:'employee-member',passwordHash:passwordHash('member-password-123'),roleCode:'Member',active:true,failedAttempts:0}],session:[],passwordResetToken:[],resource:[{id:'role-admin',organizationId:'org',kind:'roles',name:'Admin',code:'Admin',parentId:null,ownerId:null,version:1,active:true,deletedAt:null,data:{name:'Admin',code:'Admin',permissions:[]}},{id:'role-member',organizationId:'org',kind:'roles',name:'Member',code:'Member',parentId:null,ownerId:null,version:1,active:true,deletedAt:null,data:{name:'Member',code:'Member',permissions:[]}},{id:'employee-admin',organizationId:'org',kind:'employees',parentId:null,ownerId:'employee-admin',version:1,active:true,deletedAt:null,data:{fullName:'Admin',workEmail:'admin@example.test',roleId:'role-admin'}},{id:'employee-member',organizationId:'org',kind:'employees',parentId:null,ownerId:'employee-member',version:1,active:true,deletedAt:null,data:{fullName:'Member',workEmail:'member@example.test',roleId:'role-member'}},{id:'employee-invite',organizationId:'org',kind:'employees',parentId:null,ownerId:'employee-invite',version:1,active:true,deletedAt:null,data:{fullName:'Invitee',workEmail:'invitee@example.test',roleId:'role-member'}}],auditEvent:[]};
  const db:any={};
  for(const [name,rows] of Object.entries(tables)){
   const find=(arg:any)=>rows.find(row=>matches(row,arg?.where));
@@ -45,6 +45,7 @@ function fakePrisma(){
 }
 test('Nest HTTP integration with an in-memory Prisma test double',async t=>{
  process.env.RUN_WORKER='false';
+ process.env.SETTINGS_ENCRYPTION_KEY='0'.repeat(64);
  const mock=fakePrisma();
  const module=await Test.createTestingModule({imports:[AppModule]}).overrideProvider(PrismaService).useValue(mock).compile();
  const app=module.createNestApplication();app.use(cookieParser());await app.init();
@@ -77,6 +78,30 @@ test('Nest HTTP integration with an in-memory Prisma test double',async t=>{
    await agent.patch('/api/v1/masters/lead-sources/'+created.body.data.id).set('x-csrf-token',csrf).send({name:'Website',version:1}).expect(200);
    const got=await agent.get('/api/v1/masters/lead-sources/'+created.body.data.id).expect(200);assert.equal(got.body.data.name,'Website');
   });
+  await t.test('user listing and role grants persist after a fresh request',async()=>{
+   const listed=await agent.get('/api/v1/users?page=1&pageSize=20').expect(200);
+   assert.equal(listed.body.data.length,3);
+   const grant={moduleCode:'leads',actions:['read'],scope:'own'};
+   const saved=await agent.put('/api/v1/roles/role-member/permissions').set('x-csrf-token',csrf).send({permissions:[grant],version:1});assert.equal(saved.status,200,JSON.stringify(saved.body));
+   const reloaded=await agent.get('/api/v1/roles/role-member/permissions').expect(200);
+   assert.deepEqual(reloaded.body.data,[grant]);
+   assert.deepEqual((await agent.get('/api/v1/users?page=1&pageSize=20').expect(200)).body.data.map((row:any)=>row.userId).filter(Boolean).sort(),['admin','member']);
+  });
+  await t.test('non-admin sessions cannot list user accounts or edit role grants',async()=>{
+   const memberAgent=request.agent(app.getHttpServer());
+   await memberAgent.post('/api/v1/auth/login').send({email:'member@example.test',password:'member-password-123'}).expect(200);
+   await memberAgent.get('/api/v1/users').expect(403);
+   await memberAgent.get('/api/v1/roles').expect(403);
+   await agent.patch('/api/v1/employees/employee-admin/access').set('x-csrf-token',csrf).send({roleId:'role-member',active:false,version:1}).expect(400);
+   await agent.patch('/api/v1/employees/employee-member/access').set('x-csrf-token',csrf).send({roleId:'role-admin',version:1}).expect(200);
+   assert.equal((await memberAgent.get('/api/v1/auth/me').expect(200)).body.data.roleCode,'Admin');
+   await memberAgent.get('/api/v1/users').expect(200);
+   await agent.post('/api/v1/employees/employee-invite/invite').set('x-csrf-token',csrf).send({}).expect(202);
+   const invitee=(await agent.get('/api/v1/users?page=1&pageSize=20').expect(200)).body.data.find((row:any)=>row.employeeId==='employee-invite');
+   assert.equal(invitee.roleCode,'Member');assert.equal(invitee.accountStatus,'active');
+   const revoked=await agent.post('/api/v1/employees/employee-member/revoke-sessions').set('x-csrf-token',csrf).send({reason:'test'}).expect(200);
+   assert.equal(revoked.body.data.revoked,1);await memberAgent.get('/api/v1/auth/me').expect(401);
+  });
   await t.test('static lead URLs are not swallowed by the dynamic ID route',async()=>{
    await agent.get('/api/v1/leads/summary').expect(200);
    const res=await agent.get('/api/v1/leads/check-duplicate?companyName=Coffee').expect(200);assert.equal(res.body.data.duplicate,false);
@@ -87,7 +112,7 @@ test('Nest HTTP integration with an in-memory Prisma test double',async t=>{
   await t.test('Swagger includes all catalogue routes and required field descriptions',async()=>{
    const doc=SwaggerModule.createDocument(app,new DocumentBuilder().setTitle('Test').setVersion('1').build());
    const count=Object.values(doc.paths).reduce((sum:any,p:any)=>sum+Object.keys(p).filter(k=>['get','post','patch','put','delete'].includes(k)).length,0);
-   assert.equal(count,300);assert.ok(doc.paths['/api/v1/leads']?.post?.requestBody);
+   assert.equal(count,catalogue.endpoints.length);assert.ok(doc.paths['/api/v1/leads']?.post?.requestBody);
   });
  }finally{await app.close();}
 });

@@ -10,13 +10,13 @@ import {calculate,calculateProposal,effectivePrice,proposalSizing} from '../lead
 import {stock,createMovement,inventoryAction} from '../inventory/inventory.service';
 import {createLeave,leaveAction,balance,recordAttendance,attendance,visitAction,queue,reminder,publish} from './workflow.service';
 const unsupported=(message:string):never=>{throw new NotImplementedException({code:'NOT_IMPLEMENTED',message});};
-const publicKinds=['leads','tasks','vendors','items','employees','offices','warehouses','roles','announcements','comments','proposals','proposal-templates','document-templates','notification-templates','price-bases','priority-rules','follow-up-rules','holidays','notes','item-requests','purchase-orders','reporting-timings','comp-off-claims','visits','reminders','notifications','jobs','quotes'];
+const publicKinds=['leads','tasks','vendors','items','employees','offices','warehouses','roles','announcements','comments','proposals','proposal-templates','document-templates','notification-templates','price-bases','priority-rules','follow-up-rules','holidays','notes','item-requests','purchase-orders','reporting-timings','comp-off-claims','visits','reminders','notifications','jobs','quotes','field','leave','attendance','inventory','comp-off','today','dashboard','reports','masters','trash','activity','settings','search','files'];
 function get(g:Graph,kind:string,id:string,deleted=false){const r=g.get(kind,id,deleted);assertAccess(g,r);return r;}
 function permitted(g:Graph,kind:string,parent?:string){return g.list(kind,parent).filter(x=>canSee(g,x));}
 function completeTask(g:Graph,t:Data,b:Data){
  changedVersion(t as any,b);
  if(t.status==='done')throw new ConflictException('Task already completed');
- if(!t.assigneeIds?.includes(g.actor.employeeId)&&!t.assigneeIds?.includes(g.actor.id))g.approval();
+ if(!t.assigneeIds?.includes(g.actor.employeeId)&&!t.assigneeIds?.includes(g.actor.id))g.approval('tasks');
  g.update(t as any,{status:'done',completedAt:new Date().toISOString(),completedBy:g.actor.id},false);
  if(t.followUpOf){const l=g.get('leads',t.followUpOf);const stage=stageOf(g,l.stageId);if(!stage.closesLead){g.update(l,{followUpDate:plusDays(today(g.timezone),cadence(g,stage))},false);syncFollowUp(g,l);}}
  return t;
@@ -104,7 +104,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  if(root==='inventory'&&movementTypes[action]&&method==='POST')return createMovement(g,movementTypes[action],b);
  if(path==='/inventory/reorder-levels'){
   if(read)return list('reorder-levels');
-  g.approval();const existing=g.list('reorder-levels').find(x=>x.warehouseId===b.warehouseId&&x.itemId===b.itemId);return existing?g.update(existing,b):g.create('reorder-levels',b);
+  g.approval('inventory');const existing=g.list('reorder-levels').find(x=>x.warehouseId===b.warehouseId&&x.itemId===b.itemId);return existing?g.update(existing,b):g.create('reorder-levels',b);
  }
  if(path==='/inventory/customer-stock/{leadId}'){get(g,'leads',p.leadId);const rows=g.list('inventory-movements').filter(m=>m.leadId===p.leadId&&m.status==='delivered');return rows.flatMap(m=>m.lines.map((l:Data)=>({...l,movementId:m.id})));}
  if(root==='attendance'&&['check-in','check-out'].includes(action))return recordAttendance(g,action,b);
@@ -131,7 +131,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   return g.create('attendance-regularisations',{...b,status:'Pending',ownerId:employee.id});
  }
  if(path.startsWith('/attendance/regularisations/')&&method==='POST'){
-  g.approval();const r=get(g,'attendance-regularisations',p.id);changedVersion(r,b);
+  g.approval('attendance');const r=get(g,'attendance-regularisations',p.id);changedVersion(r,b);
   if(r.status!=='Pending')throw new ConflictException('Already decided');
   if(action==='reject')required(b,'reason');
   return g.update(r,{...b,status:action==='approve'?'Approved':'Rejected',decidedBy:g.actor.id,decidedAt:new Date().toISOString()},false);
@@ -149,7 +149,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   if(g.list('comp-off-claims').some(c=>c.employeeId===employeeId&&c.workedDate===b.workedDate&&c.status!=='Rejected'))throw new ConflictException('Worked day already claimed');
   return g.create('comp-off-claims',{...b,status:'Pending',employeeId,ownerId:employeeId});
  }
- if(root==='comp-off'&&p.id){g.approval();const r=g.get('comp-off-claims',p.id);if(r.status!=='Pending')throw new ConflictException('Already decided');if(action==='approve')positive(b.creditDays);else required(b,'reason');return g.update(r,{...b,status:action==='approve'?'Approved':'Rejected'});}
+ if(root==='comp-off'&&p.id){g.approval('comp-off');const r=g.get('comp-off-claims',p.id);if(r.status!=='Pending')throw new ConflictException('Already decided');if(action==='approve')positive(b.creditDays);else required(b,'reason');return g.update(r,{...b,status:action==='approve'?'Approved':'Rejected'});}
  if(root==='employees'&&p.id){
   const e=get(g,'employees',p.id);
   if(action==='profile')return e;
@@ -213,7 +213,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  }
  if(root==='comments'&&p.id){
   const c=get(g,'comments',p.id);
-  if(action==='pin'){g.approval();return g.update(c,b);}
+  if(action==='pin'){g.approval('comments');return g.update(c,b);}
   if(path.includes('/reactions')){
    const code=p.reactionCode||b.reactionCode;const existing=g.list('reactions',c.id).find(r=>r.code===code&&r.createdBy===g.actor.id);
    if(method==='DELETE'){if(existing)g.remove(existing);return {removed:true};}
@@ -241,7 +241,11 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   if(read)return r;
   return r.id?g.update(r as any,b):g.create('settings',{...b,code:section});
  }
- if(path==='/roles/{id}/permissions'){g.admin();const r=g.get('roles',p.id);return read?r.permissions||[]:g.update(r,b);}
+ if(path==='/roles/{id}/permissions'){
+  g.admin();const r=g.get('roles',p.id);if(read)return r.permissions||[];
+  const modules=new Set<string>();for(const grant of b.permissions||[]){if(!publicKinds.includes(grant.moduleCode))throw new BadRequestException('Unknown permission module: '+grant.moduleCode);if(modules.has(grant.moduleCode))throw new BadRequestException('Duplicate permission module: '+grant.moduleCode);modules.add(grant.moduleCode);}
+  return g.update(r,b);
+ }
  if(path==='/reporting-timings/{employeeId}'){g.admin();g.get('employees',p.employeeId);const existing=g.list('reporting-timings').find(x=>x.employeeId===p.employeeId&&x.effectiveFrom===b.effectiveFrom);return existing?g.update(existing,b):g.create('reporting-timings',{...b,employeeId:p.employeeId});}
  if(path==='/price-bases/effective'){const row=effectivePrice(g.list('price-bases'),q.asOfDate);if(!row)throw new BadRequestException('No effective price record');return row;}
  if(root==='follow-up-rules'&&p.stageId&&method==='PUT'){g.admin();const r=g.list(root).find(r=>r.stageId===p.stageId);return r?g.update(r,b):g.create(root,{...b,stageId:p.stageId});}

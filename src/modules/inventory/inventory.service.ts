@@ -70,8 +70,8 @@ export function createMovement(g:Graph,type:string,b:Data){
 }
 export function inventoryAction(g:Graph,id:string,action:string,b:Data){
  const m=g.get('inventory-movements',id);changedVersion(m,b);
- if(action==='cancel'){if(m.createdBy!==g.actor.id)g.approval();if(!['requested','pending','approved'].includes(m.status))throw new ConflictException('Cannot cancel this state');return g.update(m,{status:'cancelled',reason:b.reason},false);}
- g.approval();
+ if(action==='cancel'){if(m.createdBy!==g.actor.id)g.approval('inventory');if(!['requested','pending','approved'].includes(m.status))throw new ConflictException('Cannot cancel this state');return g.update(m,{status:'cancelled',reason:b.reason},false);}
+ g.approval('inventory');
  if(action==='approve'){if(!['requested','pending'].includes(m.status))throw new ConflictException('Already decided');checkLines(g,m);return g.update(m,{status:m.type==='issue'?'approved':'posted',approvedBy:g.actor.id,approvedAt:new Date().toISOString()},false);}
  if(action==='reject'){required(b,'reason');if(!['requested','pending'].includes(m.status))throw new ConflictException('Cannot reject this state');return g.update(m,{status:'rejected',rejectionReason:b.reason,approvedBy:g.actor.id},false);}
  if(action==='dispatch'){

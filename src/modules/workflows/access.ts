@@ -2,29 +2,35 @@ import {ForbiddenException} from '@nestjs/common';
 import {Graph} from '../../common/graph';
 import {RecordRow,Operation} from '../../common/types';
 const settingsRoots=['masters','roles','settings','price-bases','priority-rules','follow-up-rules','offices','warehouses','reporting-timings','holidays','notification-templates','document-templates'];
+const moduleForKind=(kind:string)=>kind.startsWith('master:')?'masters':kind==='visits'?'field':kind==='leave-requests'?'leave':kind==='inventory-movements'?'inventory':kind==='comp-off-claims'?'comp-off':kind;
 export function checkOperation(g:Graph,op:Operation){
- const root=op.path.split('/')[3],write=op.method!=='GET';
+ const path=op.path.toLowerCase();
+ const routeRoot=op.path.split('/')[3];
+ const root=routeRoot==='visits'?'field':routeRoot==='leave-requests'?'leave':routeRoot==='inventory-movements'?'inventory':routeRoot==='comp-off-claims'?'comp-off':routeRoot;
+ const action=path.endsWith('/export')?'export':/\/(approve|reject)(\/|$)/.test(path)?'approve':path.endsWith('/purge')?'purge':path.endsWith('/restore')?'restore':op.method==='DELETE'?'delete':op.method==='GET'||op.method==='HEAD'||['/leads/estimate-preview','/proposals/calculation-preview','/proposals/sizing-preview'].includes(path.slice(7))?'read':'write';
+ const write=action!=='read';
  if(g.actor.roleCode==='Admin')return;
+ if(root==='roles'||root==='permissions')throw new ForbiddenException('Admin access required');
  if(write&&settingsRoots.includes(root))throw new ForbiddenException('Configuration write requires Admin');
  if(root==='employees'&&write&&g.actor.roleCode==='Member')throw new ForbiddenException('People writes require Manager or Admin');
  if(root==='trash'&&write)throw new ForbiddenException('Trash operations require Admin');
  if(op.path.includes('bank-details'))throw new ForbiddenException('Bank-data permission required');
  const role=g.list('roles').find(r=>r.code===g.actor.roleCode||r.name===g.actor.roleCode);
- const permission=role?.permissions?.find((p:any)=>p.moduleCode===root);
- if(permission&&(!permission.actions?.includes(write?'write':'read')||permission.scope==='none'))throw new ForbiddenException();
- if(!['Admin','Manager','Member'].includes(g.actor.roleCode)&&!permission)throw new ForbiddenException('No module permission assigned');
+ const permission=role?.permissions?.find((p:any)=>p.moduleCode===root)||role?.permissions?.find((p:any)=>p.moduleCode===routeRoot);
+ if(!permission)throw new ForbiddenException('No module permission assigned');
+ if(!permission.actions?.includes(action)||permission.scope==='none')throw new ForbiddenException();
 }
 export function canSee(g:Graph,r:RecordRow,seen=new Set<string>()):boolean{
  if(g.actor.roleCode==='Admin')return true;
+ const role=g.list('roles').find(x=>x.code===g.actor.roleCode||x.name===g.actor.roleCode);
+ const permission=role?.permissions?.find((x:any)=>x.moduleCode===moduleForKind(r.kind))||role?.permissions?.find((x:any)=>x.moduleCode===r.kind);
+ if(!permission||!permission.actions?.includes('read')||!['own','team','all'].includes(permission.scope))return false;
  if(seen.has(r.id))return false;seen.add(r.id);
- if(r.kind.startsWith('master:')||['items','offices','warehouses','proposal-templates','document-templates','notification-templates','price-bases','priority-rules','follow-up-rules'].includes(r.kind))return true;
  if(r.kind==='announcements')return r.status==='published'&&(r.audienceType==='all'||r.audienceUserIds?.includes(g.actor.id)||r.audienceUserIds?.includes(g.actor.employeeId)||r.audienceRoleIds?.includes(g.list('roles').find(x=>x.code===g.actor.roleCode||x.name===g.actor.roleCode)?.id)||r.audienceOfficeIds?.includes(g.list('employees').find(e=>e.id===g.actor.employeeId)?.officeId));
  if(['settings','roles'].includes(r.kind))return false;
- const role=g.list('roles').find(x=>x.code===g.actor.roleCode||x.name===g.actor.roleCode);
- const permission=role?.permissions?.find((x:any)=>x.moduleCode===r.kind);
- if(permission?.scope==='all'&&permission.actions?.includes('read'))return true;
+ if(permission.scope==='all')return true;
  const mine=new Set([g.actor.id,g.actor.employeeId].filter(Boolean));
- if(g.actor.roleCode==='Manager'||permission?.scope==='team'){
+ if(permission.scope==='team'){
   let changed=true;
   while(changed){changed=false;for(const e of g.list('employees'))if(mine.has(e.reportingManagerId)&&!mine.has(e.id)){mine.add(e.id);changed=true;}}
  }
