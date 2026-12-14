@@ -86,7 +86,7 @@ export class DispatcherService{
    }else if(route==='/files'&&op.method==='POST'){
     if(!req.file)throw new BadRequestException('file is required');required(b,'purpose');
     if(b.entityType&&b.entityId)assertAccess(g,g.get(b.entityType,b.entityId));
-    const allowed=['application/pdf','text/csv','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','application/vnd.openxmlformats-officedocument.wordprocessingml.document','image/png','image/jpeg','image/webp','audio/mpeg','audio/webm','audio/wav'];
+    const allowed=['application/pdf','text/csv','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','application/vnd.openxmlformats-officedocument.wordprocessingml.document','image/png','image/jpeg','image/webp','audio/mpeg','audio/webm','audio/wav','video/mp4','video/webm','video/quicktime'];
     if(!allowed.includes(req.file.mimetype))throw new BadRequestException('Unsupported file type');
     result=await storedFile(g,path.basename(req.file.originalname),req.file.mimetype,req.file.buffer);
     g.update(result,{purpose:b.purpose,entityType:b.entityType,entityId:b.entityId},false);
@@ -98,6 +98,14 @@ export class DispatcherService{
      const bytes=await fs.readFile(filename);
      res.setHeader('Content-Type',f.mimeType);
      res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(f.originalName));
+     res.setHeader('Cache-Control','private, no-store');res.send(bytes);return undefined;
+    }else if(route.endsWith('/preview')){
+     if(!/^(image|audio|video)\//.test(String(f.mimeType||'')))throw new BadRequestException('This file type cannot be previewed');
+     const filename=path.join(uploadDirectory(),f.storageName);
+     const bytes=await fs.readFile(filename);
+     res.setHeader('Content-Type',f.mimeType);
+     res.setHeader('Content-Disposition','inline; filename="'+path.basename(f.originalName).replace(/["\\\r\n]/g,'_')+'"');
+     res.setHeader('X-Content-Type-Options','nosniff');
      res.setHeader('Cache-Control','private, no-store');res.send(bytes);return undefined;
     }else result=f;
    }else if(route.includes('/import/preview'))result=await importPreview(g,route.split('/')[1],b);

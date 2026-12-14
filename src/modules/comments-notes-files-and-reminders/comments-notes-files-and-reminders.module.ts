@@ -177,6 +177,11 @@ export class CommentsNotesFilesAndRemindersController {
  async operation22(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Comments, notes, files and reminders","method":"DELETE","path":"/api/v1/notes/{id}","fields":"Query: version*","response":"Note trash entry","access":"Parent-record access; private notes limited; webhooks verify provider signature"},req,res);}
  @ApiOperation({"summary":"/api/v1/files/{id}","description":"Path: id | Parent-record access; private notes limited; webhooks verify provider signature"})
  @ApiParam({"name":"id","required":true})
+ @ApiResponse({"status":200,"description":"Inline image or video preview"})
+ @Get("files/:id/preview")
+ async operationPreview(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Comments, notes, files and reminders","method":"GET","path":"/api/v1/files/{id}/preview","fields":"Path: id","response":"Inline image or video preview","access":"Parent-record access; private notes limited; webhooks verify provider signature"},req,res);}
+ @ApiOperation({"summary":"/api/v1/files/{id}","description":"Path: id | Parent-record access; private notes limited; webhooks verify provider signature"})
+ @ApiParam({"name":"id","required":true})
  @ApiResponse({"status":200,"description":"FileMetadata"})
  @ApiQuery({"name":"page","required":false,"type":"number"})
  @ApiQuery({"name":"pageSize","required":false,"type":"number"})

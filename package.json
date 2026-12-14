@@ -15,6 +15,7 @@
     "db:migrate": "prisma migrate deploy",
     "db:seed": "node --import tsx prisma/seed.ts",
     "db:seed:masters": "node --import tsx prisma/seed-masters.ts",
+    "db:seed:visit-workflow-masters": "node --import tsx prisma/seed-visit-workflow-masters.ts",
     "db:seed:demo-fuel-prices": "node --import tsx prisma/seed-demo-rdf-price.ts",
     "db:seed:demo-rdf-price": "node --import tsx prisma/seed-demo-rdf-price.ts",
     "test": "node --import tsx --test test/*.test.ts",

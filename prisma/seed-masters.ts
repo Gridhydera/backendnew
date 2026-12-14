@@ -76,9 +76,26 @@ async function main(){
    for(const [rank,name] of ['Urgent','High','Medium','Low'].entries())simple.push(toMaster('task-priorities',name,{name,rank:rank+1,active:true,sortOrder:rank}));
    simple.push(toMaster('equipment-types','boiler',{name:'Boiler',active:true,sortOrder:0,specificationFields:{}}));
    simple.push(toMaster('equipment-types','tfh',{name:'Thermic fluid heater',active:true,sortOrder:1,specificationFields:{}}));
+   for(const [sortOrder,[code,name]] of [
+    ['positive-commercial-pending','Positive — technical agreement, commercial pending'],
+    ['positive-ready-proposal','Positive — ready for proposal'],
+    ['neutral-more-information','Neutral — more information needed'],
+    ['customer-not-available','Customer not available'],
+    ['negative-not-interested','Negative — not interested'],
+   ].entries())simple.push(toMaster('visit-outcomes',code,{name,active:true,sortOrder:sortOrder+1}));
+   for(const [sortOrder,[code,name]] of [
+    ['send-revised-teaas-commercial','Send revised commercial with 7-year TEaaS'],
+    ['send-quotation','Send quotation'],
+    ['schedule-technical-meeting','Schedule technical meeting'],
+    ['arrange-site-survey','Arrange detailed site survey'],
+    ['follow-up-purchase-order','Follow up on purchase order'],
+    ['customer-to-revert','Customer to revert'],
+    ['close-lead-not-interested','Close lead — not interested'],
+    ['other','Other (write below)'],
+    ['follow-up','Follow up'],
+   ].entries())simple.push(toMaster('next-step-types',code,{name,active:true,sortOrder:sortOrder+1}));
    for(const [key,code,name] of [
-    ['visit-outcomes','positive','Positive'],['next-step-types','follow-up','Follow up'],['vendor-types','OEM','OEM'],
-    ['vendor-categories','general','General'],['item-categories','equipment','Equipment'],
+    ['vendor-types','OEM','OEM'],['vendor-categories','general','General'],['item-categories','equipment','Equipment'],
    ] as const)simple.push(toMaster(key,code,{name,active:true,sortOrder:0}));
    const leaveDefaults:Record<string,{annualEntitlement:number;accrualMethod:string;balanceTracked:boolean}>={
     Casual:{annualEntitlement:6,accrualMethod:'yearly',balanceTracked:true},Sick:{annualEntitlement:6,accrualMethod:'yearly',balanceTracked:true},

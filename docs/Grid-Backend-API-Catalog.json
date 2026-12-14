@@ -1689,6 +1689,14 @@
     },
     {
       "module": "Comments, notes, files and reminders",
+      "method": "GET",
+      "path": "/api/v1/files/{id}/preview",
+      "fields": "Path: id",
+      "response": "Authorised inline image, audio or video preview",
+      "access": "Parent-record access; private notes limited; webhooks verify provider signature"
+    },
+    {
+      "module": "Comments, notes, files and reminders",
       "method": "DELETE",
       "path": "/api/v1/files/{id}",
       "fields": "Path: id",

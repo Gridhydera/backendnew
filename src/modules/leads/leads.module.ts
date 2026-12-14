@@ -81,13 +81,13 @@ export class LeadsController {
  @Post("leads")
  @HttpCode(200)
  async operation9(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Leads","method":"POST","path":"/api/v1/leads","fields":"Body: Lead","response":"Lead (201)","access":"Module permission"},req,res);}
- @ApiOperation({"summary":"/api/v1/leads/{id}/contact-logs","description":"channel*, outcome, notes, contactedAt, durationSeconds | Module permission"})
+ @ApiOperation({"summary":"/api/v1/leads/{id}/contact-logs","description":"channel*, outcome, notes, contactedAt, durationSeconds, attachmentIds[] | Module permission"})
  @ApiParam({"name":"id","required":true})
  @ApiResponse({"status":200,"description":"Contact log"})
- @ApiBody({"schema":{"type":"object","description":"channel*, outcome, notes, contactedAt, durationSeconds","properties":{"channel":{"type":"string"},"outcome":{"type":"string"},"notes":{"type":"string"},"contactedAt":{"type":"string"},"durationSeconds":{"type":"string"}},"required":["channel"],"additionalProperties":false}})
+ @ApiBody({"schema":{"type":"object","description":"channel*, outcome, notes, contactedAt, durationSeconds, attachmentIds[]","properties":{"channel":{"type":"string"},"outcome":{"type":"string"},"notes":{"type":"string"},"contactedAt":{"type":"string"},"durationSeconds":{"type":"string"},"attachmentIds":{"type":"array","items":{"type":"string"}}},"required":["channel"],"additionalProperties":false}})
  @Post("leads/:id/contact-logs")
  @HttpCode(200)
- async operation10(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Leads","method":"POST","path":"/api/v1/leads/{id}/contact-logs","fields":"channel*, outcome, notes, contactedAt, durationSeconds","response":"Contact log","access":"Module permission"},req,res);}
+ async operation10(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Leads","method":"POST","path":"/api/v1/leads/{id}/contact-logs","fields":"channel*, outcome, notes, contactedAt, durationSeconds, attachmentIds[]","response":"Contact log","access":"Module permission"},req,res);}
  @ApiOperation({"summary":"/api/v1/leads/{id}/contact-logs","description":"Query: page, pageSize, channel | Module permission"})
  @ApiParam({"name":"id","required":true})
  @ApiResponse({"status":200,"description":"Contact history"})

@@ -60,7 +60,7 @@ async function main(){
   await resource('settings','field-policy',{siteRadiusMetres:200,unplannedStopMinutes:10,stopNotificationMinutes:20,missingSignalMinutes:30,locationIntervalMinutes:2});
   await resource('warehouses','MAIN',{name:'Main warehouse',officeId:office,active:true});
   console.log('Seeded organisation, Admin and initial configuration. No customer transactions were created.');
-  },{timeout:30000});
+},{maxWait:30000,timeout:300000});
  }finally{await client.$disconnect();}
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1;});
