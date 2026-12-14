@@ -6,15 +6,18 @@ import {DispatcherService} from '../../common/dispatcher.service';
 @Controller('api/v1')
 export class ReportsTodayDashboardAndSearchController {
  constructor(@Inject(DispatcherService) private dispatcher:DispatcherService){}
- @ApiOperation({"summary":"/api/v1/dashboard","description":"Query: fromDate, toDate, officeId, ownerId, stateId, leadTypeId | Module permission"})
+ @ApiOperation({"summary":"/api/v1/dashboard","description":"Query: range, fromDate, toDate, officeId, ownerId, stateId, leadTypeId | Module permission"})
  @ApiResponse({"status":200,"description":"Permitted dashboard KPIs and chart series"})
  @ApiQuery({"name":"page","required":false,"type":"number"})
  @ApiQuery({"name":"pageSize","required":false,"type":"number"})
  @ApiQuery({"name":"search","required":false,"type":"string"})
  @ApiQuery({"name":"sortBy","required":false,"type":"string"})
  @ApiQuery({"name":"sortOrder","required":false,"type":"string"})
+ @ApiQuery({"name":"range","required":false,"type":"string"})
+ @ApiQuery({"name":"fromDate","required":false,"type":"string"})
+ @ApiQuery({"name":"toDate","required":false,"type":"string"})
  @Get("dashboard")
- async operation0(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Reports, Today, Dashboard and search","method":"GET","path":"/api/v1/dashboard","fields":"Query: fromDate, toDate, officeId, ownerId, stateId, leadTypeId","response":"Permitted dashboard KPIs and chart series","access":"Module permission"},req,res);}
+ async operation0(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Reports, Today, Dashboard and search","method":"GET","path":"/api/v1/dashboard","fields":"Query: range, fromDate, toDate, officeId, ownerId, stateId, leadTypeId","response":"Permitted dashboard KPIs and chart series","access":"Module permission"},req,res);}
  @ApiOperation({"summary":"/api/v1/reports","description":"Query: moduleCode, search | Module permission"})
  @ApiResponse({"status":200,"description":"Report definitions"})
  @ApiQuery({"name":"page","required":false,"type":"number"})

@@ -11,6 +11,7 @@ import {stock,createMovement,inventoryAction} from '../inventory/inventory.servi
 import {createLeave,leaveAction,balance,recordAttendance,attendance,visitAction,queue,reminder,publish} from './workflow.service';
 import {changeReportingTimings,resolveSchedule,timingResult,validTimingDate} from './reporting-timings';
 import {zonedTime} from '../../common/clock';
+import {dashboardData} from './dashboard';
 const unsupported=(message:string):never=>{throw new NotImplementedException({code:'NOT_IMPLEMENTED',message});};
 const publicKinds=['leads','tasks','vendors','items','employees','offices','warehouses','roles','announcements','comments','proposals','proposal-templates','document-templates','notification-templates','price-bases','priority-rules','follow-up-rules','holidays','notes','item-requests','purchase-orders','reporting-timings','comp-off-claims','visits','reminders','notifications','jobs','quotes','field','leave','attendance','inventory','comp-off','today','dashboard','reports','masters','trash','activity','settings','search','files'];
 function get(g:Graph,kind:string,id:string,deleted=false){const r=g.get(kind,id,deleted);assertAccess(g,r);return r;}
@@ -303,7 +304,8 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   if(p.versionId){const v=g.get('proposal-versions',p.versionId);if(v.parentId!==proposal.id)throw new BadRequestException('Version mismatch');return v;}
   if(action==='recalculate'){changedVersion(proposal,b);return g.update(proposal,{calculation:calculateProposal(g,{...proposal,...b})},false);}
  }
- if(root==='today'||root==='dashboard'){
+ if(root==='dashboard')return dashboardData(g,q);
+ if(root==='today'){
   const leads=permitted(g,'leads'),tasks=permitted(g,'tasks'),due=tasks.filter(x=>x.status!=='done'&&x.dueDate<=today(g.timezone));
   return {date:today(g.timezone),leads:{total:leads.length,open:leads.filter(l=>!stageOf(g,l.stageId).closesLead).length},tasks:{total:tasks.length,due:due.length},dueTasks:due,announcements:permitted(g,'announcements'),pendingItemRequests:permitted(g,'item-requests').filter(r=>r.status==='pending'),inventoryApprovals:permitted(g,'inventory-movements').filter(r=>['pending','requested'].includes(r.status))};
  }
