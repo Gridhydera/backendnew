@@ -81,9 +81,43 @@ test('retail calculation matches source formula and protects margins',()=>{
  const c=calculate(g,l);assert.equal(c.monthlyRevenue,'169000.00');assert.equal(c.monthlyMargin,'15500.00');assert.equal(c.score,1);
  g.actor={...actor,roleCode:'Member'};assert.equal(redact(g,calculate(g,l)).monthlyMargin,undefined);
 });
-test('effective prices prefer covering record, use earlier record for gap',()=>{
+test('effective prices choose only records covering the requested date',()=>{
  const rows=[{id:'a',effectiveFrom:'2026-01-01',effectiveUntil:'2026-02-01',createdAt:'1'},{id:'b',effectiveFrom:'2026-01-15',effectiveUntil:'2026-01-20',createdAt:'2'}];
- assert.equal(effectivePrice(rows,'2026-01-18')?.id,'b');assert.equal(effectivePrice(rows,'2026-01-30')?.id,'a');assert.equal(effectivePrice(rows,'2025-01-01'),undefined);
+ assert.equal(effectivePrice(rows,'2026-01-18')?.id,'b');assert.equal(effectivePrice(rows,'2026-01-30')?.id,'a');assert.equal(effectivePrice(rows,'2026-02-02'),undefined);assert.equal(effectivePrice(rows,'2025-01-01'),undefined);
+});
+test('industrial estimate matches independently calculated FO costs',()=>{
+ const {g,type,fuel}=fixture();const unit=g.create('master:units',{code:'L',dimension:'volume',conversionMultiplier:1});fuel.unitId=unit.id;
+ const result=calculate(g,{leadTypeId:type.id,fuelId:fuel.id,dailyConsumption:1000,dailyConsumptionMax:1000,dailyUnitId:unit.id,monthlyConsumption:26000,monthlyUnitId:unit.id,workingDaysPerMonth:26,operatingHoursPerDay:10});
+ // Independent: ((74.80+2.40)*1.01+2)=79.972; (129.70-12)*.6=70.62.
+ assert.equal(result.fuelAllInCostPerUnit,79.97200000000001);assert.equal(result.lpgEquivalentCostPerUnit,70.61999999999999);
+ assert.equal(result.monthlySavings,'243152.00');assert.equal(result.annualSavings,'2917824.00');assert.equal(result.lpgKgPerMonth,15600);
+});
+test('industrial range, KL and density conversion use the fuel base unit',()=>{
+ const {g,type,fuel}=fixture();const litre=g.create('master:units',{code:'L',dimension:'volume',conversionMultiplier:1}),kl=g.create('master:units',{code:'KL',dimension:'volume',conversionMultiplier:1000,baseUnitCode:'L'}),kg=g.create('master:units',{code:'kg',dimension:'mass',conversionMultiplier:1});fuel.unitId=litre.id;fuel.density=.8;
+ const range=calculate(g,{leadTypeId:type.id,fuelId:fuel.id,dailyConsumption:1.8,dailyConsumptionMax:2.2,dailyUnitId:kl.id,workingDaysPerMonth:26});
+ assert.equal(range.dailyConsumptionBase,2000);assert.equal(range.monthlyConsumptionBase,52000);
+ const mass=calculate(g,{leadTypeId:type.id,fuelId:fuel.id,dailyConsumption:1000,dailyConsumptionMax:1000,dailyUnitId:kg.id,monthlyConsumption:26000,monthlyUnitId:kg.id,workingDaysPerMonth:26});
+ assert.equal(mass.dailyConsumptionBase,1250);assert.equal(mass.monthlyConsumptionBase,32500);assert.equal(mass.lpgKgPerMonth,19500);
+});
+test('industrial estimates reject zero, negative and non-finite supplied values',()=>{
+ const {g,type,fuel}=fixture(),input={leadTypeId:type.id,fuelId:fuel.id,dailyConsumption:100,dailyConsumptionMax:100};
+ assert.throws(()=>calculate(g,{...input,monthlyConsumption:0}),/greater than zero/);
+ assert.throws(()=>calculate(g,{...input,dailyConsumption:-1}),/at least 0/);
+ assert.throws(()=>calculate(g,{...input,operatingHoursPerDay:Infinity}),/finite number/);
+ assert.throws(()=>calculate(g,{...input,workingDaysPerMonth:0}),/at least 1/);
+});
+test('retail zero is a numeric result and invalid overrides are rejected',()=>{
+ const {g,retail,cylinder}=fixture();
+ const zero=calculate(g,{leadTypeId:retail.id,cylinderLines:[{cylinderTypeId:cylinder.id,quantityPerMonth:0,ourPrice:0}]});
+ assert.equal(zero.monthlyRevenue,'0.00');assert.equal(zero.monthlyMargin,'0.00');
+ assert.throws(()=>calculate(g,{leadTypeId:retail.id,cylinderLines:[{cylinderTypeId:cylinder.id,quantityPerMonth:-1}]}),/at least 0/);
+ assert.throws(()=>calculate(g,{leadTypeId:retail.id,cylinderLines:[{cylinderTypeId:cylinder.id,quantityPerMonth:1,ourPrice:Infinity}]}),/finite number/);
+});
+test('TEaaS explicit zero cost and bill produce zero savings',()=>{
+ const {g}=fixture(),teaas=g.create('master:lead-types',{code:'teaas',name:'TEaaS'}),boiler=g.create('master:equipment-types',{code:'boiler',name:'Boiler'});
+ const result=calculate(g,{leadTypeId:teaas.id,thermalEquipment:[{equipmentTypeId:boiler.id,steamKgPerHour:0,hoursPerDay:0,workingDaysPerMonth:0}],currentFuelQuantity:0,currentFuelPrice:0});
+ assert.equal(result.monthlyBill,'0.00');assert.equal(result.monthlySavings,'0.00');
+ assert.throws(()=>calculate(g,{leadTypeId:teaas.id,thermalEquipment:[{equipmentTypeId:boiler.id,steamKgPerHour:1,hoursPerDay:25,workingDaysPerMonth:1}]}),/no more than 24/);
 });
 test('leave rejection needs reason, appeal is once within seven days',()=>{
  const {g}=fixture();const employee=g.create('employees',{fullName:'Person'});const type=g.create('master:leave-types',{code:'Casual',balanceTracked:false});
@@ -136,7 +170,22 @@ test('master type schemas reject undefined types and protect unknown fields',()=
 test('proposal calculations reuse the original HTML engine with database price records',()=>{
  const {g,fuel}=fixture();
  const result=require('../src/modules/leads/calculations').calculateProposal(g,{companyName:'Example',fuelId:fuel.id,dailyConsumption:2000,monthlyConsumption:52000,operatingHoursPerDay:10,workingDaysPerMonth:26});
- assert.equal(result.engine,'Original HTML proposal engine');assert.equal(result.monthlyLpgKg,31200);assert.equal(result.pricingStatus,'incomplete');assert.equal(result.boq,null);assert.ok(result.sizing.cylinders>0);
+ assert.equal(result.engine,'Original HTML proposal engine');assert.equal(result.monthlyLpgKg,31200);assert.equal(result.pricingStatus,'incomplete');assert.equal(result.boq,null);assert.equal(result.paybackMonths,null);assert.ok(result.sizing.cylinders>0);assert.equal(result.historicalPeriodsAvailable,1);
+});
+test('proposal preserves manual price precedence, quote date/unit/tax and EPC payback',()=>{
+ const {g,fuel,item}=fixture();const unit=g.create('master:units',{code:'L',dimension:'volume',conversionMultiplier:1});item.unitId=unit.id;item.purchaseCost='40';
+ const tax=g.create('master:tax-rates',{code:'GST5',name:'GST 5%',percent:5});g.create('settings',{code:'organisation',currency:'INR'});
+ const quote=g.create('quotes',{itemId:item.id,unitId:unit.id,unitPrice:'50',currencyId:'INR',validFrom:today(g.timezone),validUntil:today(g.timezone),gstRateId:tax.id,freightAmount:100,freightIncluded:false});
+ const calc=require('../src/modules/leads/calculations').calculateProposal;
+ const input={companyName:'Example',fuelId:fuel.id,dailyConsumption:1000,monthlyConsumption:26000,consumptionUnitId:unit.id,operatingHoursPerDay:10,workingDaysPerMonth:26,model:'epc',boqLines:[{itemId:item.id,unitId:unit.id,quantity:2,vendorQuoteId:quote.id}]};
+ const result=calc(g,input);assert.equal(result.boq.total,105);assert.equal(result.boq.rows[0].gst,5);assert.ok(result.warnings.some((message:string)=>message.includes('excludes quote freight')));
+ assert.ok(Math.abs(result.paybackMonths-(105/243152))<1e-12);assert.equal(result.historicalPeriodsAvailable,1);
+ const manual=calc(g,{...input,boqLines:[{itemId:item.id,unitId:unit.id,quantity:2,unitPrice:0,vendorQuoteId:'missing-quote'}]});assert.equal(manual.boq.total,0);assert.equal(manual.paybackMonths,0);
+ assert.throws(()=>calc(g,{...input,boqLines:[{itemId:item.id,unitId:unit.id,quantity:2,vendorQuoteId:quote.id}],cylinderCountOverride:-2}),/at least 0/);
+ assert.throws(()=>calc(g,{...input,boqLines:[{itemId:item.id,unitId:unit.id,quantity:2,vendorQuoteId:quote.id}],cylinderCountOverride:3}),/even number/);
+ const expired=g.create('quotes',{itemId:item.id,unitId:unit.id,unitPrice:'5',currencyId:'INR',validFrom:'2020-01-01',validUntil:'2020-01-02'});
+ assert.throws(()=>calc(g,{...input,boqLines:[{itemId:item.id,unitId:unit.id,quantity:1,vendorQuoteId:expired.id}]}),/not valid/);
+ assert.throws(()=>calc(g,{...input,boqLines:[{itemId:item.id,unitId:unit.id,quantity:1,vendorQuoteId:quote.id}],model:'epc',cylinderCountOverride:2.5}),/whole number/);
 });
 test('score thresholds and configured numeric bands come from master rules',()=>{
  const {g,type,fuel}=fixture();
@@ -211,7 +260,7 @@ test('members cannot regularise another employee',()=>{
  employee.ownerId='unrelated';employee.createdBy='unrelated';
  g.actor={...actor,id:'outsider',employeeId:'outsider',roleCode:'Member'};
  const create=catalogue.endpoints.find(x=>x.path==='/api/v1/attendance/regularisations')!;
- assert.throws(()=>execute(g,create,{}, {employeeId:employee.id,date:'2026-01-05',checkInAt:'2026-01-05T04:00:00Z',reason:'Correction'},{}),/access denied/);
+ assert.throws(()=>execute(g,create,{}, {employeeId:employee.id,date:'2026-01-05',checkInAt:'2026-01-05T04:00:00Z',reason:'Correction'},{}),/No module permission assigned/);
 });
 
 test('purchase-order rating DTO accepts numeric ratings and rejects out-of-range ratings',()=>{
@@ -249,6 +298,12 @@ test('nested inventory lines reject forged fields and invalid calendar dates',()
  const op=catalogue.endpoints.find(x=>x.path==='/api/v1/inventory/opening-balances')!;
  assert.throws(()=>validateBody(op,{warehouseId:'warehouse',effectiveDate:'2026-02-30',reason:'Correction',lines:[{itemId:'item',quantity:1}]}));
  assert.throws(()=>validateBody(op,{warehouseId:'warehouse',effectiveDate:'2026-12-01',reason:'Correction',lines:[{itemId:'item',quantity:1,organizationId:'forged'}]}));
+});
+test('lead equipment accepts a named Other item and rejects an unnamed unmapped line',()=>{
+ const op=catalogue.endpoints.find(x=>x.path==='/api/v1/leads'&&x.method==='POST')!;
+ const valid=validateBody(op,{companyName:'Lead company',leadTypeId:'industrial',sourceId:'inbound',equipment:[{otherName:'Custom dryer',capacity:'2'}]});
+ assert.equal(valid.equipment[0].equipmentTypeId,undefined);assert.equal(valid.equipment[0].otherName,'Custom dryer');
+ assert.throws(()=>validateBody(op,{companyName:'Lead company',leadTypeId:'industrial',sourceId:'inbound',equipment:[{capacity:'2'}]}),/mapped equipment type or an Other name/);
 });
 test('audit Date values remain usable in filtering, sorting and redaction',async()=>{
  const {filterRows,listResult}=await import('../src/common/input');const {g}=fixture();

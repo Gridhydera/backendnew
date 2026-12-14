@@ -5,7 +5,7 @@
   "masterTypeCount": 36,
   "fieldGroups": {
     "Lead": "companyName*, leadTypeId*, sourceId*, gstin, pan, cin, udyam, industryId, plantTypeId, otherPlantType, city, stateId, address, contactName, designation, phone, email, ownerId, siteLatitude, siteLongitude, siteAddress, equipment[], fuelId, otherFuel, dailyConsumption, dailyConsumptionMax, dailyUnitId, monthlyConsumption, monthlyUnitId, customerFuelPrice, operatingHoursPerDay, workingDaysPerMonth, plantMobilityId, consumptionNotes, notes, retailBusinessTypeId, cylinderLines[], thermalEquipment[], currentFuelQuantity, currentFuelUnitId, currentFuelPrice, steamTariff, heatTariff, proposedFuelIds[], biomassTypeId, tenureYears",
-    "EquipmentLine": "equipmentTypeId*, otherName, capacity, capacityUnitId, make, specifications",
+    "EquipmentLine": "equipmentTypeId, otherName, capacity, capacityUnitId, make, specifications",
     "CylinderLine": "brandId*, otherBrandName, cylinderTypeId*, quantityPerMonth*, customerPrice, customerDiscount, ourPrice, ourDiscount",
     "ThermalEquipmentLine": "equipmentTypeId*, otherName, steamKgPerHour, heatKcalPerHour, hoursPerDay*, workingDaysPerMonth*, specifications",
     "Task": "taskTypeId, title*, assigneeIds[]*, priorityId*, dueDate*, leadId, description, attachmentIds[]",
@@ -18,7 +18,7 @@
     "Announcement": "title*, content*, audienceType*, audienceUserIds[], audienceOfficeIds[], audienceRoleIds[], channels[]*, scheduledAt, attachmentIds[], remindUnreadAfterHours",
     "Comment": "entityType*, entityId*, text, parentCommentId, mentionedUserIds[], attachmentIds[], voiceFileId, internal",
     "Reminder": "entityType*, entityId*, recipientIds[]*, channels[]*, message*, scheduleType*, scheduledAt, repeatTime, repeatUntil",
-    "Proposal": "leadId, templateId*, companyName*, shortName, address, attention, plantTypeId, equipment[], fuelId, dailyConsumption, monthlyConsumption, consumptionUnitId, operatingHoursPerDay, workingDaysPerMonth, customerFuelPrice, priceBasisId, cylinderCountOverride, vaporiserCountOverride, installationDays, area, boqLines[], discount, paymentTermId, warrantyTermId, contractTermId, notes, logoFileId",
+    "Proposal": "leadId, templateId*, companyName*, shortName, address, attention, plantTypeId, equipment[], fuelId, dailyConsumption, monthlyConsumption, consumptionUnitId, operatingHoursPerDay, workingDaysPerMonth, customerFuelPrice, priceBasisId, cylinderCountOverride, vaporiserCountOverride, installationDays, area, boqLines[], discount, paymentTermId, warrantyTermId, contractTermId, model, notes, logoFileId",
     "BoqLine": "itemId*, vendorQuoteId, quantity*, unitId*, unitPrice, taxRateId, description",
     "PriceBasis": "effectiveFrom*, effectiveUntil, priceMonth*, lpgPricePerKg*, internalNetOffPerKg*, liquidTransportPerUnit, maintenancePercent, standardBoqFunded, fuelPrices[], cylinderPrices[], reason*",
     "FuelPrice": "fuelId*, benchmarkPrice*, adderPerUnit, conversionFactorOverride",

@@ -1,0 +1,2 @@
+﻿"date","type","employeeId","id","kind","version","active","deletedAt","parentId","ownerId","code","createdAt","updatedAt","createdBy","updatedBy"
+"2026-12-14","check-in","d7f5834f-477a-4c45-b7ba-cbc06402cf80","112fc0af-0f13-4b28-87ef-9961f2013cd2","attendance","1","true","null","null","d7f5834f-477a-4c45-b7ba-cbc06402cf80","null","2026-12-14T06:36:13.768Z","2026-12-14T06:36:13.768Z","19e07432-424c-4f0e-a0e1-832acf43a6b8","19e07432-424c-4f0e-a0e1-832acf43a6b8"

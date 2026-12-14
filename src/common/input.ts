@@ -61,9 +61,10 @@ export function validateBody(op:Operation,body:Data,masterType?:string):Data{
   else if(name==='version') v=z.number().int().positive();
   else if(['active','canSignIn','serialTracked','freightIncluded','pinned','halfDay','allowOutsideCheckIn','requiresExpiry','mandatory','closesLead','completesTask','paid','balanceTracked','quietHoursEnabled','urgentBypass','digestEnabled','whatsappEnabled','primary','internal','optional','otherAllowed','objectiveResultRequired','allowHalfDay','appealEnabled'].includes(name)) v=z.boolean();
   else if(name==='footer'&&op.path==='/api/v1/settings/channels') v=z.string().max(64000);
+  else if(name==='consumptionNotes') v=z.string().max(64000);
   else if(['filters','columnMappings','bankDetails','credentialValues','serialSelections','edits','fieldPermissions','branding','header','footer','criteria','criterion','quantities','parameters','specifications','testVariables','templateMappings','specificationFields','variableDefinitions','proposedQuote'].includes(name)) v=z.record(z.string(),z.unknown());
   else if(name==='locationIntervalMinutes') v=z.number().int().refine(x=>[1,2,5].includes(x),'Choose a supported location interval');
-  else if(/quantity|price|cost|tariff|margin|percent|latitude|longitude|radius|graceMinutes|intervalDays|creditDays|padding|nextSequence|annualEntitlement|carryForwardLimit|noticeDays|maxConsecutiveDays|appealDays|maxAppeals|durationSeconds|accuracyMetres|Hours|DaysPerMonth|tenureYears|capacityKg|density|efficiency|Calorific|Conversion|co2Factor|minimumQuantity|factor|rank|sortOrder/i.test(name)) v=z.union([z.number(),z.string().min(1)]).refine(x=>Number.isFinite(Number(x)),'Finite number required');
+  else if(/consumption|quantity|price|cost|tariff|margin|percent|latitude|longitude|radius|graceMinutes|intervalDays|creditDays|padding|nextSequence|annualEntitlement|carryForwardLimit|noticeDays|maxConsecutiveDays|appealDays|maxAppeals|durationSeconds|accuracyMetres|Hours|DaysPerMonth|tenureYears|capacityKg|density|efficiency|Calorific|Conversion|co2Factor|minimumQuantity|factor|rank|sortOrder/i.test(name)) v=z.union([z.number(),z.string().min(1)]).refine(x=>Number.isFinite(Number(x)),'Finite number required');
   else if(name==='password') v=z.string().min(8,'Password needs at least 8 characters').max(2000);
   else v=z.string().max(['text','content','notes','description','message','reason'].includes(name)?64000:2000);
   if(!f.required)v=v.nullable();
@@ -76,7 +77,11 @@ export function validateBody(op:Operation,body:Data,masterType?:string):Data{
  const parsed=result.data;
  const nested:Record<string,string>={equipment:'EquipmentLine',cylinderLines:'CylinderLine',thermalEquipment:'ThermalEquipmentLine',fuelPrices:'FuelPrice',cylinderPrices:'CylinderPrice',boqLines:'BoqLine',permissions:'Permission'};
  if(op.path.includes('/inventory/'))nested.lines='InventoryLine';
- for(const [key,group] of Object.entries(nested))if(Array.isArray(parsed[key]))parsed[key]=parsed[key].map((entry:Data)=>validateBody({...op,path:'/nested/'+key,method:'POST',fields:groups[group]},entry));
+ for(const [key,group] of Object.entries(nested))if(Array.isArray(parsed[key]))parsed[key]=parsed[key].map((entry:Data)=>{
+  const nestedRow=validateBody({...op,path:'/nested/'+key,method:'POST',fields:groups[group]},entry);
+  if(key==='equipment'&&!nestedRow.equipmentTypeId&&!String(nestedRow.otherName||'').trim())throw new BadRequestException('Equipment needs a mapped equipment type or an Other name');
+  return nestedRow;
+ });
  return parsed;
 }
 export function filterRows(rows:Data[],q:Data){

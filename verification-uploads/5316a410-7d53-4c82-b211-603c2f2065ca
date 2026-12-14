@@ -1,0 +1,2 @@
+﻿"name","workEmail","categoryIds","vendorTypeId","id","kind","version","active","deletedAt","parentId","ownerId","code","createdAt","updatedAt","createdBy","updatedBy"
+"Verification vendor","vendor@grid.local","[""cbab7784-35e5-c98e-a8ca-1138a4aca1e8""]","45a3fe39-5056-b924-a79f-3b8e758f7466","3e73669c-44a7-4a16-874f-30a8305580cc","vendors","1","true","null","null","d7f5834f-477a-4c45-b7ba-cbc06402cf80","null","2026-12-14T06:35:53.151Z","2026-12-14T06:35:53.151Z","19e07432-424c-4f0e-a0e1-832acf43a6b8","19e07432-424c-4f0e-a0e1-832acf43a6b8"

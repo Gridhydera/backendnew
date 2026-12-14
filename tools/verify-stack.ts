@@ -141,6 +141,21 @@ async function main(){
   await reset({path:''});
   await fs.writeFile(path.join(out,'api-matrix.json'),JSON.stringify(results.api,null,2));
   console.log('API matrix:',results.api.filter((r:any)=>r.status==='passed').length,'/',results.api.length);
+  await scenario('Authenticated calculation uses effective price, unit IDs and rejects expired dates',async()=>{
+   await signin();
+   const basis=await request('GET','/api/v1/price-bases/effective?asOfDate='+now);assert.equal(basis.status,200);
+   const klUnitId=original.find(r=>r.kind==='master:units'&&r.code==='KL')!.id,fuelId=master('fuels'),leadTypeId=master('lead-types'),sourceId=master('lead-sources');
+   const preview=await request('POST','/api/v1/leads/estimate-preview',{companyName:'Calculation verification',leadTypeId,sourceId,fuelId,dailyConsumption:'1.8',dailyConsumptionMax:'2.2',dailyUnitId:klUnitId,workingDaysPerMonth:'26'});
+   assert.equal(preview.status,200,JSON.stringify(preview.data));
+   const calculation=preview.data.data||preview.data;
+   assert.equal(calculation.dailyConsumptionBase,2000);
+   assert.equal(calculation.monthlyConsumptionBase,52000);
+   assert.equal(calculation.monthlySavings,'486304.00');
+   const expired=await request('POST','/api/v1/leads/estimate-preview',{companyName:'Expired calculation verification',leadTypeId,sourceId,fuelId,dailyConsumption:'1000',asOfDate:'2025-12-31'});
+   assert.equal(expired.status,400);assert.match(expired.data.error?.message||expired.data.message,/No price basis covers/);
+   const noCsrf=await fetch(base+'/api/v1/leads/estimate-preview',{method:'POST',headers:{Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify({companyName:'CSRF verification',leadTypeId,sourceId,fuelId,dailyConsumption:1000})});
+   assert.ok([401,403].includes(noCsrf.status),`CSRF was not enforced: ${noCsrf.status}`);
+  });
   async function scenario(name:string,fn:()=>Promise<void>){try{await fn();results.workflows.push({scenario:name,status:'passed'});}catch(e:any){results.workflows.push({scenario:name,status:'failed',error:e.message});console.log('WORKFLOW FAIL',name,e.message)}}
   await scenario('Lead CRUD, optimistic concurrency, duplicate prevention, soft delete and restore',async()=>{
    const r=await request('POST','/api/v1/leads',{companyName:'Workflow customer',leadTypeId:master('lead-types'),sourceId:master('lead-sources'),phone:'9000000003'});assert.equal(r.status,201);const id=r.data.data.id;

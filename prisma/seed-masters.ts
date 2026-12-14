@@ -3,6 +3,7 @@ import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {PrismaService} from '../src/database/prisma.service';
 import masterData from './master-seed-data.json';
+import {seedDemoFuelPrices} from './seed-demo-rdf-price';
 
 config({path:resolve(__dirname,'../.env')});
 
@@ -60,6 +61,14 @@ async function main(){
    for(const [code,name] of [['ind','Industrial'],['retail','Retail Business'],['teaas','SAAS / TEaaS']] as const)
     simple.push(toMaster('lead-types',code,{name,active:true,sortOrder:simple.length}));
    simple.push(toMaster('lead-sources','inbound',{name:'Website / inbound',active:true,sortOrder:0}));
+   for(const [sortOrder,[code,name]] of [
+    ['tender','Tender / award list'],['referral','Referral'],['cold-outreach','Cold outreach'],['other','Other'],
+   ].entries())simple.push(toMaster('lead-sources',code,{name,active:true,sortOrder:sortOrder+1}));
+   simple.push(toMaster('states','TS',{name:'Telangana',active:true,sortOrder:0}));
+   for(const [sortOrder,name] of ['Hotel','Restaurant','Canteen','Hostel','Hospital'].entries())
+    simple.push(toMaster('retail-business-types',slug(name),{name,active:true,sortOrder}));
+   for(const [sortOrder,name] of ['Biomass briquettes / pellets','Rice husk','Bagasse','Saw dust / wood chips','Groundnut / coconut shell','Agro-waste (mustard husk, cotton stalk)','Charcoal','Cow-dung cake','RDF / MSW pellets','Other'].entries())
+    simple.push(toMaster('biomass-types',slug(name),{name,active:true,sortOrder}));
    const cadence:Record<string,number>={New:2,Contacted:3,Qualified:7,'Site Survey':7,'Proposal Sent':3,Negotiation:2,'On Hold':30,Won:0,Lost:0};
    const points:Record<string,number>={New:2,Contacted:5,Qualified:8,'Site Survey':12,'Proposal Sent':15,Negotiation:18,'On Hold':3,Won:20,Lost:0};
    for(const [code,followUpDays] of Object.entries(cadence))simple.push(toMaster('lead-stages',code,{name:code,closesLead:['Won','Lost'].includes(code),points:points[code],followUpDays,active:true,sortOrder:simple.length}));
@@ -78,6 +87,39 @@ async function main(){
    };
    for(const [code,value] of Object.entries(leaveDefaults))simple.push(toMaster('leave-types',code,{name:code,paid:!['Emergency'].includes(code),balanceTracked:value.balanceTracked,active:true,sortOrder:simple.length}));
    for(const value of simple)await ensure(value.kind,value.code,value.data);
+   // Keep the existing calculation defaults represented as persisted, repeatable score-rule records.
+   // The engine still owns the factor formulas; the rule records supply the band thresholds and retail margin range.
+   const fuelsForScoring=await tx.resource.findMany({where:{organizationId,kind:'master:fuels',deletedAt:null}});
+   const fuelGroups=await tx.resource.findMany({where:{organizationId,kind:'master:fuel-groups',deletedAt:null}});
+   const groupNames=new Map<string,string>(fuelGroups.map((row:any)=>[row.id,String((row.data as any)?.name||'').toLowerCase()] as [string,string]));
+   const fuelFitMapping:Record<string,number>={};
+   for(const fuel of fuelsForScoring){
+    const name=String((fuel.data as any)?.name||'').toLowerCase(),code=String(fuel.code||'').toUpperCase(),group=groupNames.get(String((fuel.data as any)?.fuelGroupId||''))||'';
+    fuelFitMapping[code]=/tyre pyrolysis/.test(name)?15:/furnace oil|lshs/.test(name)?13:/\bldo\b|light diesel oil/.test(name)?12:/hsd|diesel|sko|kerosene/.test(name)?10:group==='solid'||/coal|biomass/.test(name)?5:group==='gaseous'||group==='electric'?0:3;
+   }
+   const bandRule=(factorCode:string,maximumPoints:number,bands:{threshold:number;comparison:string;points:number}[],parameters:Record<string,unknown>={})=>({factorCode,conditionType:'bands',maximumPoints,bands,parameters:{defaultPoints:0,...parameters}});
+   const indRules=[
+    bandRule('volume',30,[{threshold:75000,comparison:'>=',points:30},{threshold:50000,comparison:'>=',points:25},{threshold:25000,comparison:'>=',points:18},{threshold:10000,comparison:'>=',points:10},{threshold:0,comparison:'>',points:4}]),
+    bandRule('savings',20,[{threshold:500000,comparison:'>=',points:20},{threshold:300000,comparison:'>=',points:16},{threshold:150000,comparison:'>=',points:12},{threshold:50000,comparison:'>=',points:7},{threshold:0,comparison:'>',points:3}]),
+    {factorCode:'fuelFit',conditionType:'mapping',maximumPoints:15,parameters:{mapping:fuelFitMapping,defaultPoints:3}},
+   ];
+   const teaRules=[
+    bandRule('heatLoad',30,[{threshold:3000000,comparison:'>=',points:30},{threshold:1500000,comparison:'>=',points:25},{threshold:750000,comparison:'>=',points:18},{threshold:300000,comparison:'>=',points:10},{threshold:0,comparison:'>',points:4}]),
+    bandRule('savings',20,[{threshold:500000,comparison:'>=',points:20},{threshold:300000,comparison:'>=',points:16},{threshold:150000,comparison:'>=',points:12},{threshold:50000,comparison:'>=',points:7},{threshold:0,comparison:'>',points:3}]),
+    {factorCode:'fuelFit',conditionType:'mapping',maximumPoints:15,parameters:{mapping:fuelFitMapping,defaultPoints:3}},
+   ];
+   for(const code of ['ind','retail','teaas']){
+    const leadType=await tx.resource.findFirst({where:{organizationId,kind:'master:lead-types',code,deletedAt:null}});
+    if(!leadType)continue;
+    const ruleCode=`default-${code}`;
+    const ruleId=await ensure('priority-rules',ruleCode,{leadTypeId:leadType.id,effectiveFrom:'2026-01-01',highThreshold:70,mediumThreshold:45,rules:code==='ind'?indRules:code==='teaas'?teaRules:[],...(code==='retail'?{retailMarginZeroPoint:10000,retailMarginFullPoint:500000}:{}),notes:'Seeded defaults from the supplied Priority parameters page; calculations use the existing backend scoring engine.'});
+    const rule=await tx.resource.findUnique({where:{id:ruleId}});
+    if(rule&&String((rule.data as any)?.notes||'').startsWith('Seeded defaults from the supplied Priority parameters page;')){
+     const audit=await tx.auditEvent.findFirst({where:{organizationId,entityId:ruleId}});
+     const data={...(rule.data as Record<string,unknown>),rules:code==='ind'?indRules:code==='teaas'?teaRules:[],highThreshold:70,mediumThreshold:45,...(code==='retail'?{retailMarginZeroPoint:10000,retailMarginFullPoint:500000}:{})};
+     if(!audit&&JSON.stringify(data)!==JSON.stringify(rule.data))await tx.resource.updateMany({where:{id:ruleId,version:rule.version},data:{data:JSON.parse(JSON.stringify(data)),version:{increment:1},updatedBy:admin.id}});
+    }
+   }
 
    const unitCodes=new Set<string>(unitValues.map(([code])=>code));
    const needUnits=[...new Set(masterData.fuels.map(fuel=>fuel.unit))];
@@ -133,6 +175,8 @@ async function main(){
     const item=masterData.equipment[index],code=item.name==='Boiler'?'boiler':item.name==='Thermic fluid heater'?'tfh':slug(item.name);
     await ensure('master:equipment-types',code,{name:item.name,active:true,sortOrder:index,specificationFields:{group:item.group,typicalFuel:item.typicalFuel,gasSideChange:item.gasSideChange}});
    }
+   const demoPriceResult=await seedDemoFuelPrices(tx,organizationId,admin.id);
+   console.log('DEMO-PRICE fuel backfill: '+demoPriceResult.inserted+' added, '+demoPriceResult.skipped+' existing preserved; base '+(demoPriceResult.updatedBase?'aligned to HTML sample':'preserved')+'.');
   },{timeout:60000});
   console.log(`Masters seed complete: ${inserted} inserted, ${existing} existing left unchanged.`);
  }finally{await prisma.$disconnect();}

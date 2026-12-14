@@ -8,6 +8,12 @@ import helmet from 'helmet';
 import {randomUUID} from 'node:crypto';
 import {AppModule} from './app.module';
 import {PrismaService} from './database/prisma.service';
+function startupErrorDetails(error:any){
+ const cause=error?.cause||error;
+ const raw=String(cause?.message||error?.message||'Unknown startup error');
+ const message=raw.replace(/(?:mysql|mariadb):\/\/[^\s'"`]+/gi,'[DATABASE_URL redacted]').replace(/\b(password|user(?:name)?)\s*[:=]\s*[^,\s]+/gi,'$1=[redacted]');
+ return {name:cause?.name||error?.name||'Error',code:cause?.code||error?.code||cause?.errno||'UNKNOWN',message};
+}
 @Catch()
 class Errors implements ExceptionFilter{
  catch(error:any,host:ArgumentsHost){
@@ -40,12 +46,13 @@ export async function bootstrap(){
   SwaggerModule.setup('api/docs',app,document);
  }
  app.enableShutdownHooks();
- const db=app.get(PrismaService);
  try{
+  const db=app.get(PrismaService);
   await db.$queryRaw`SELECT 1`;
   console.info('[startup] Database connected.');
- }catch{
+ }catch(error){
   console.error('[startup] Database connection failed. API is not ready. Check DATABASE_URL and database availability.');
+  console.error('[startup] Database probe error:',JSON.stringify(startupErrorDetails(error)));
   await app.close();
   throw new Error('Database startup check failed');
  }
@@ -59,4 +66,4 @@ export async function bootstrap(){
  }
  return app;
 }
-if(require.main===module)bootstrap().catch(()=>{console.error('[startup] Backend startup failed. API is not ready.');process.exitCode=1;});
+if(require.main===module)bootstrap().catch((error)=>{console.error('[startup] Backend startup failed. API is not ready.',JSON.stringify(startupErrorDetails(error)));process.exitCode=1;});
