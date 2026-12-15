@@ -36,6 +36,7 @@
     "lead-types": "code*, name*, active, sortOrder",
     "lead-sources": "code*, name*, active, sortOrder",
     "lead-stages": "code*, name*, closesLead*, terminalOutcome, allowedNextStageCodes[], active, sortOrder",
+    "states": "code*, name*, active, sortOrder",
     "industries": "code*, name*, active, sortOrder",
     "plant-types": "code*, name*, industryId, otherAllowed, active, sortOrder",
     "equipment-types": "code*, name*, specificationFields, defaultCapacityUnitId, active, sortOrder",

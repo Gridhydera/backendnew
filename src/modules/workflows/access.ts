@@ -20,20 +20,39 @@ export function checkOperation(g:Graph,op:Operation){
  if(!permission)throw new ForbiddenException('No module permission assigned');
  if(!permission.actions?.includes(action)||permission.scope==='none')throw new ForbiddenException();
 }
+type AccessCache={version:string;permsRef:any;role:RecordRow|undefined;permByModule:Map<string,any>;teamIds:Set<string>|null;officeId:string|undefined};
+const accessCache=new WeakMap<Graph,AccessCache>();
+function getAccessCache(g:Graph):AccessCache{
+ const role=g.list('roles').find(x=>x.code===g.actor.roleCode||x.name===g.actor.roleCode);
+ const version=`${g.actor.id}:${g.actor.employeeId||''}:${g.actor.roleCode}:${g.dirty.size}:${g.removed.size}:${g.rows.length}`;
+ let cached=accessCache.get(g);
+ if(cached&&cached.version===version&&cached.permsRef===role?.permissions)return cached;
+ const permByModule=new Map<string,any>();
+ if(Array.isArray(role?.permissions))for(const p of role.permissions)if(p?.moduleCode)permByModule.set(p.moduleCode,p);
+ const emp=g.actor.employeeId?g.list('employees').find(e=>e.id===g.actor.employeeId):undefined;
+ cached={version,permsRef:role?.permissions,role,permByModule,teamIds:null,officeId:emp?.officeId};
+ accessCache.set(g,cached);
+ return cached;
+}
+function getTeamIds(g:Graph,cache:AccessCache):Set<string>{
+ if(cache.teamIds)return cache.teamIds;
+ const mine=new Set([g.actor.id,g.actor.employeeId].filter(Boolean) as string[]);
+ let changed=true;
+ const employees=g.list('employees');
+ while(changed){changed=false;for(const e of employees)if(mine.has(e.reportingManagerId)&&!mine.has(e.id)){mine.add(e.id);changed=true;}}
+ cache.teamIds=mine;
+ return mine;
+}
 export function canSee(g:Graph,r:RecordRow,seen=new Set<string>()):boolean{
  if(g.actor.roleCode==='Admin')return true;
- const role=g.list('roles').find(x=>x.code===g.actor.roleCode||x.name===g.actor.roleCode);
- const permission=role?.permissions?.find((x:any)=>x.moduleCode===moduleForKind(r.kind))||role?.permissions?.find((x:any)=>x.moduleCode===r.kind);
+ const cache=getAccessCache(g);
+ const permission=cache.permByModule.get(moduleForKind(r.kind))||cache.permByModule.get(r.kind);
  if(!permission||!permission.actions?.includes('read')||!['own','team','all'].includes(permission.scope))return false;
  if(seen.has(r.id))return false;seen.add(r.id);
- if(r.kind==='announcements')return r.status==='published'&&(r.audienceType==='all'||r.audienceUserIds?.includes(g.actor.id)||r.audienceUserIds?.includes(g.actor.employeeId)||r.audienceRoleIds?.includes(g.list('roles').find(x=>x.code===g.actor.roleCode||x.name===g.actor.roleCode)?.id)||r.audienceOfficeIds?.includes(g.list('employees').find(e=>e.id===g.actor.employeeId)?.officeId));
+ if(r.kind==='announcements')return r.status==='published'&&(r.audienceType==='all'||r.audienceUserIds?.includes(g.actor.id)||r.audienceUserIds?.includes(g.actor.employeeId)||r.audienceRoleIds?.includes(cache.role?.id)||r.audienceOfficeIds?.includes(cache.officeId));
  if(['settings','roles'].includes(r.kind))return false;
  if(permission.scope==='all')return true;
- const mine=new Set([g.actor.id,g.actor.employeeId].filter(Boolean));
- if(permission.scope==='team'){
-  let changed=true;
-  while(changed){changed=false;for(const e of g.list('employees'))if(mine.has(e.reportingManagerId)&&!mine.has(e.id)){mine.add(e.id);changed=true;}}
- }
+ const mine=permission.scope==='team'?getTeamIds(g,cache):new Set([g.actor.id,g.actor.employeeId].filter(Boolean));
  if(['visits','locations'].includes(r.kind))return mine.has(r.ownerId)||mine.has(r.employeeId);
  if(mine.has(r.ownerId)||mine.has(r.createdBy)||mine.has(r.id)||mine.has(r.employeeId)||r.assigneeIds?.some((id:string)=>mine.has(id))||r.recipientIds?.some((id:string)=>mine.has(id)))return true;
  const parent=g.rows.find(x=>x.id===(r.leadId||r.entityId||r.parentId));
