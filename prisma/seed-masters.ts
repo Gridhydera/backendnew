@@ -22,13 +22,25 @@ async function main(){
   const organizationId=admin.organizationId;
   let inserted=0,existing=0;
   await prisma.$transaction(async tx=>{
+   const resources=await tx.resource.findMany({where:{organizationId}});
+   const key=(kind:string,code:string)=>`${kind}\u0000${code}`;
+   const resourceByCode=new Map<string,any>(resources.map((row:any)=>[key(row.kind,row.code||''),row] as [string,any]));
+   const pending:Record<string,unknown>[]=[];
+   const flush=async()=>{
+    while(pending.length){
+     const batch=pending.splice(0,200);
+     await tx.resource.createMany({data:batch as any[],skipDuplicates:true});
+    }
+   };
    const ensure=async(kind:string,code:string,data:Record<string,unknown>)=>{
-    const found=await tx.resource.findFirst({where:{organizationId,kind,code}});
+    const found=resourceByCode.get(key(kind,code));
     if(found){
      existing++;return found.id;
     }
     const rowId=id(organizationId,kind,code);
-    await tx.resource.create({data:{id:rowId,organizationId,kind,code,active:typeof data.active==='boolean'?data.active:true,data:JSON.parse(JSON.stringify(data)),createdBy:admin.id,updatedBy:admin.id}});
+    const row={id:rowId,organizationId,kind,code,active:typeof data.active==='boolean'?data.active:true,data:JSON.parse(JSON.stringify(data)),createdBy:admin.id,updatedBy:admin.id};
+    resourceByCode.set(key(kind,code),row);
+    pending.push(row);
     inserted++;return rowId;
    };
    const toMaster=(key:string,code:string,data:Record<string,unknown>):MasterRecord=>({kind:`master:${key}`,code,data});
@@ -99,6 +111,7 @@ async function main(){
    for(const value of simple)await ensure(value.kind,value.code,value.data);
    // Keep the existing calculation defaults represented as persisted, repeatable score-rule records.
    // The engine still owns the factor formulas; the rule records supply the band thresholds and retail margin range.
+   await flush();
    const fuelsForScoring=await tx.resource.findMany({where:{organizationId,kind:'master:fuels',deletedAt:null}});
    const fuelGroups=await tx.resource.findMany({where:{organizationId,kind:'master:fuel-groups',deletedAt:null}});
    const groupNames=new Map<string,string>(fuelGroups.map((row:any)=>[row.id,String((row.data as any)?.name||'').toLowerCase()] as [string,string]));
@@ -123,6 +136,7 @@ async function main(){
     if(!leadType)continue;
     const ruleCode=`default-${code}`;
     const ruleId=await ensure('priority-rules',ruleCode,{leadTypeId:leadType.id,effectiveFrom:'2026-01-01',highThreshold:70,mediumThreshold:45,rules:code==='ind'?indRules:code==='teaas'?teaRules:[],...(code==='retail'?{retailMarginZeroPoint:10000,retailMarginFullPoint:500000}:{}),notes:'Seeded defaults from the supplied Priority parameters page; calculations use the existing backend scoring engine.'});
+    await flush();
     const rule=await tx.resource.findUnique({where:{id:ruleId}});
     if(rule&&String((rule.data as any)?.notes||'').startsWith('Seeded defaults from the supplied Priority parameters page;')){
      const audit=await tx.auditEvent.findFirst({where:{organizationId,entityId:ruleId}});
@@ -185,6 +199,7 @@ async function main(){
     const item=masterData.equipment[index],code=item.name==='Boiler'?'boiler':item.name==='Thermic fluid heater'?'tfh':slug(item.name);
     await ensure('master:equipment-types',code,{name:item.name,active:true,sortOrder:index,specificationFields:{group:item.group,typicalFuel:item.typicalFuel,gasSideChange:item.gasSideChange}});
    }
+   await flush();
    const demoPriceResult=await seedDemoFuelPrices(tx,organizationId,admin.id);
    console.log('DEMO-PRICE fuel backfill: '+demoPriceResult.inserted+' added, '+demoPriceResult.skipped+' existing preserved; base '+(demoPriceResult.updatedBase?'aligned to HTML sample':'preserved')+'; Priority sample basis '+(demoPriceResult.priorityBasisInserted?'added':'already present')+'.');
   },{timeout:60000});
