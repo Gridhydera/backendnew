@@ -71,8 +71,11 @@ export class AuthService{
     await tx.session.deleteMany({where:{userId:token.userId}});
    });return {reset:true};
   }
-  const actor=req.actor as Actor & {email?:string};
-  if(path==='/auth/me')return actor.email?this.identityFromUser({id:actor.id,email:actor.email,fullName:actor.fullName,roleCode:actor.roleCode,employeeId:actor.employeeId??null,organizationId:actor.organizationId}):this.identity(actor.id);
+  const actor=req.actor as Actor & {email?:string;prefetchedRoles?:any[]};
+  if(path==='/auth/me'){
+   if(actor.email)return this.identityFromUser({id:actor.id,email:actor.email,fullName:actor.fullName,roleCode:actor.roleCode,employeeId:actor.employeeId??null,organizationId:actor.organizationId},actor.prefetchedRoles);
+   return this.identity(actor.id);
+  }
   if(path==='/auth/logout'){await this.db.session.deleteMany({where:{tokenHash:hashToken(req.cookies.grid_session)}});res.clearCookie('grid_session',{path:'/'});return {loggedOut:true};}
   if(path==='/auth/sessions')return this.db.session.findMany({where:{userId:actor.id},select:{id:true,createdAt:true,expiresAt:true}});
   if(path==='/auth/sessions/{id}'){await this.db.session.deleteMany({where:{id:req.params.id,userId:actor.id}});return {revoked:true};}
@@ -83,9 +86,22 @@ export class AuthService{
    res.clearCookie('grid_session',{path:'/'});return {changed:true};
   }
  }
- async authenticate(req:any){
+ async authenticate(req:any,includeRoles=false){
   const token=req.cookies?.grid_session;if(!token)throw new UnauthorizedException();
-  const s=await this.db.session.findUnique({where:{tokenHash:hashToken(token)},include:{user:true}});
+  const tokenHash=hashToken(token);
+  if(includeRoles&&this.db?.constructor?.name==='PrismaService'&&typeof (this.db as any).$queryRaw==='function'){
+   const rows=await (this.db as any).$queryRaw`SELECT s.expiresAt, s.csrfHash, u.id, u.email, u.fullName, u.roleCode, u.employeeId, u.organizationId, u.active, r.code AS roleRowCode, r.data AS roleData FROM Session s INNER JOIN User u ON u.id = s.userId LEFT JOIN Resource r ON r.organizationId = u.organizationId AND r.kind = 'roles' AND r.deletedAt IS NULL WHERE s.tokenHash = ${tokenHash}`;
+   const first=Array.isArray(rows)?rows[0]:null;
+   if(!first||new Date(first.expiresAt)<new Date()||!first.active)throw new UnauthorizedException();
+   if(!['GET','HEAD','OPTIONS'].includes(req.method)){
+    const csrf=req.headers['x-csrf-token'];
+    if(typeof csrf!=='string'||hashToken(csrf)!==first.csrfHash)throw new UnauthorizedException('CSRF token required');
+   }
+   const prefetchedRoles=rows.filter((row:any)=>row.roleRowCode!=null||row.roleData!=null).map((row:any)=>({code:row.roleRowCode,data:typeof row.roleData==='string'?JSON.parse(row.roleData):row.roleData}));
+   req.actor={id:first.id,email:first.email,organizationId:first.organizationId,employeeId:first.employeeId,roleCode:first.roleCode,fullName:first.fullName,prefetchedRoles} satisfies Actor & {email:string;prefetchedRoles:any[]};
+   return;
+  }
+  const s=await this.db.session.findUnique({where:{tokenHash},include:{user:true}});
   if(!s||s.expiresAt<new Date()||!s.user.active)throw new UnauthorizedException();
   if(!['GET','HEAD','OPTIONS'].includes(req.method)){
    const csrf=req.headers['x-csrf-token'];

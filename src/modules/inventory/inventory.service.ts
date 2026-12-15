@@ -24,7 +24,10 @@ export function stock(g:Graph,itemId:string,warehouseId?:string,excludeId?:strin
  return {itemId,warehouseId:warehouseId||null,onHand:on.toString(),reserved:reserved.toString(),available:on.minus(reserved).toString(),inTransit:transit.toString(),averageCost:receipts.gt(0)?cost.div(receipts).toFixed(2):'0.00',serials:Object.values(serials).filter(x=>!warehouseId||x.location===warehouseId)};
 }
 function checkLines(g:Graph,m:Data,forDispatch=false){
- const seen=new Set<string>();const allSerials=g.list('items').flatMap(item=>stock(g,item.id).serials);const combined:Record<string,Decimal>={};
+ const seen=new Set<string>();
+ const hasSerialTracked=(m.lines||[]).some((l:any)=>g.get('items',l.itemId).serialTracked&&(['grn','open','ret','xfer','adj'].includes(m.type)||forDispatch));
+ const allSerials=hasSerialTracked?g.list('items').flatMap(item=>stock(g,item.id).serials):[];
+ const combined:Record<string,Decimal>={};
  for(const l of m.lines){
   const item=g.get('items',l.itemId);const qty=finite(l.quantity);if(m.type!=='adj'&&qty<=0)throw new BadRequestException('Quantity must be positive');
   combined[l.itemId]=(combined[l.itemId]||D(0)).plus(qty);
