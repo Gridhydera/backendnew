@@ -375,8 +375,39 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  }
  if(root==='dashboard')return dashboardData(g,q);
  if(root==='today'){
-  const leads=permitted(g,'leads'),tasks=permitted(g,'tasks'),due=tasks.filter(x=>x.status!=='done'&&x.dueDate<=today(g.timezone));
-  return {date:today(g.timezone),leads:{total:leads.length,open:leads.filter(l=>!stageOf(g,l.stageId).closesLead).length},tasks:{total:tasks.length,due:due.length},dueTasks:due,announcements:permitted(g,'announcements'),pendingItemRequests:permitted(g,'item-requests').filter(r=>r.status==='pending'),inventoryApprovals:permitted(g,'inventory-movements').filter(r=>['pending','requested'].includes(r.status))};
+  const date=String(q.date||today(g.timezone));
+  const leads=permitted(g,'leads'),tasks=permitted(g,'tasks'),employees=permitted(g,'employees').filter(row=>row.active!==false);
+  const dueTasks=tasks.filter(x=>x.status!=='done'&&x.dueDate&&x.dueDate<=date);
+  const openLeads=leads.filter(lead=>!stageOf(g,lead.stageId).closesLead);
+  const dueFollowups=openLeads.filter(lead=>lead.followUpDate&&lead.followUpDate<=date);
+  const pendingLeaves=permitted(g,'leave-requests').filter(row=>row.status==='Pending');
+  const appeals=permitted(g,'leave-requests').filter(row=>row.status==='Appealed');
+  const attendanceRows=employees.map(employee=>({employee,result:attendance(g,employee,date)}));
+  const lateAttendance=attendanceRows.filter(row=>row.result.status==='late');
+  const absences=attendanceRows.filter(row=>row.result.status==='absent');
+  const pendingItemRequests=permitted(g,'item-requests').filter(row=>row.status==='pending');
+  const inventoryApprovals=permitted(g,'inventory-movements').filter(row=>['pending','requested'].includes(row.status));
+  const announcements=permitted(g,'announcements').filter(row=>!['draft','archived','rejected'].includes(String(row.status||'').toLowerCase()));
+  const nextDate=plusDays(date,14);
+  const upcomingAnnouncements=announcements.filter(row=>{const at=String(row.scheduledAt||row.publishAt||row.createdAt||'').slice(0,10);return at>=date&&at<=nextDate;}).sort((a,b)=>String(a.scheduledAt||a.publishAt||a.createdAt||'').localeCompare(String(b.scheduledAt||b.publishAt||b.createdAt||'')));
+  const upcomingHolidays=permitted(g,'holidays').filter(row=>row.date>=date&&row.date<=nextDate).sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  const activeVisits=permitted(g,'visits').filter(row=>!row.checkOutAt&&row.status==='active');
+  const masterRows=(kind:string)=>g.list('master:'+kind).filter(row=>row.active!==false);
+  const actorIds=new Set([g.actor.id,g.actor.employeeId].filter(Boolean));
+  const myTasks=dueTasks.filter(task=>(task.assigneeIds||[]).some((id:string)=>actorIds.has(id))||actorIds.has(task.ownerId));
+  const myFollowups=dueFollowups.filter(lead=>actorIds.has(lead.ownerId));
+  const dashboard=dashboardData(g,{range:'today'});
+  return {
+   ...dashboard,date,
+   leads:{total:leads.length,open:openLeads.length},
+   tasks:{total:tasks.length,due:dueTasks.length,myDue:myTasks.length},
+   dueTasks,myTasks,dueFollowups,myFollowups,
+   announcements,pendingLeaves,appeals,lateAttendance,absences,
+   attendance:attendanceRows,
+   upcomingAnnouncements,upcomingHolidays,activeVisits,
+   employees,offices:permitted(g,'offices'),leadRows:leads,items:permitted(g,'items'),categories:masterRows('item-categories'),subcategories:masterRows('item-subcategories'),units:masterRows('units'),leaveTypes:masterRows('leave-types'),priorities:masterRows('task-priorities'),
+   pendingItemRequests,inventoryApprovals,
+  };
  }
  if(root==='search'){required(q,'q');return listResult(g.rows.filter(r=>!r.deletedAt&&canSee(g,r)&&!['settings','jobs','files'].includes(r.kind)),{...q,search:q.q});}
  if(action==='export'||action==='documents')return unsupported('Document/export worker is not implemented in this build');
