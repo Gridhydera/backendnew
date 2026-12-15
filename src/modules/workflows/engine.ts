@@ -77,6 +77,17 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  if(root==='tasks'&&['calendar','timeline'].includes(action))return list('tasks');
  if(root==='tasks'&&p.id){
   const t=get(g,'tasks',p.id);
+  if(action==='read'&&method==='POST'){
+   const readAt=new Date().toISOString();
+   const readReceipts=Array.isArray(t.readReceipts)?t.readReceipts.slice():[];
+   const readerId=g.actor.id;
+   const receipt={readerId,userId:g.actor.id,employeeId:g.actor.employeeId,readerName:g.actor.fullName,roleCode:g.actor.roleCode,readAt};
+   const index=readReceipts.findIndex((row:Data)=>row.readerId===readerId);
+   if(index>=0)readReceipts[index]=receipt;else readReceipts.push(receipt);
+   t.readReceipts=readReceipts;
+   g.dirty.add(t.id);
+   return t;
+  }
   if(path==='/tasks/{id}'&&method==='PATCH'){
    if(b.title!=null&&b.title.trim().length<4)throw new BadRequestException('Title needs at least four characters');
    if(b.assigneeIds){required(b,'assigneeIds');for(const id of b.assigneeIds)g.get('employees',id);b.ownerId=b.assigneeIds[0];}
@@ -246,16 +257,28 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   if(action==='deliveries'){g.admin();return list('notification-deliveries',q,a.id);}
   if(action==='remind-unread'){g.admin();return queue(g,'remind-unread',{announcementId:a.id,...b});}
  }
+ if(root==='comments'&&!p.id&&read){
+  const rows=permitted(g,'comments').map(comment=>({...comment,reactions:g.list('reactions',comment.id)}));
+  return listResult(rows,q);
+ }
  if(root==='comments'&&p.id){
   const c=get(g,'comments',p.id);
-  if(action==='pin'){g.approval('comments');return g.update(c,b);}
+  if(action==='pin'){
+   if(typeof b.pinned!=='boolean')throw new BadRequestException('Pinned state is required');
+   return g.update(c,{pinned:b.pinned,version:b.version});
+  }
   if(path.includes('/reactions')){
    const code=p.reactionCode||b.reactionCode;const existing=g.list('reactions',c.id).find(r=>r.code===code&&r.createdBy===g.actor.id);
    if(method==='DELETE'){if(existing)g.remove(existing);return {removed:true};}
    return existing||g.create('reactions',{code},c.id);
   }
  }
- if(root==='comments'&&method==='POST'&&!p.id||root==='notes'&&method==='POST'&&!p.id){get(g,b.entityType,b.entityId);if(!b.text&&!b.attachmentIds?.length&&!b.voiceFileId)throw new BadRequestException('Text or attachment required');return g.create(root,{...b,ownerId:g.actor.employeeId||g.actor.id},b.entityId);}
+ if(root==='comments'&&method==='POST'&&!p.id||root==='notes'&&method==='POST'&&!p.id){
+  get(g,b.entityType,b.entityId);
+  if(!b.text&&!b.attachmentIds?.length&&!b.voiceFileId)throw new BadRequestException('Text or attachment required');
+  if(root==='comments'&&b.parentCommentId){const parent=get(g,'comments',b.parentCommentId);if(parent.entityType!==b.entityType||parent.entityId!==b.entityId)throw new BadRequestException('Reply must belong to the same record as its parent comment');}
+  return g.create(root,{...b,ownerId:g.actor.employeeId||g.actor.id},b.entityId);
+ }
  if(path==='/notifications/{id}/read'){const r=get(g,'notifications',p.id);return g.update(r,{readAt:new Date().toISOString()},false);}
  if(root==='trash'){
   g.admin();if(read)return p.id?g.rows.find(x=>x.id===p.id&&x.deletedAt):listResult(g.rows.filter(x=>x.deletedAt),q);

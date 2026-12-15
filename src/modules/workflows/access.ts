@@ -7,7 +7,7 @@ export function checkOperation(g:Graph,op:Operation){
  const path=op.path.toLowerCase();
  const routeRoot=op.path.split('/')[3];
  const root=routeRoot==='visits'?'field':routeRoot==='leave-requests'?'leave':routeRoot==='inventory-movements'?'inventory':routeRoot==='comp-off-claims'?'comp-off':routeRoot;
- const action=path.endsWith('/export')?'export':/\/(approve|reject)(\/|$)/.test(path)?'approve':path.endsWith('/purge')?'purge':path.endsWith('/restore')?'restore':op.method==='DELETE'?'delete':op.method==='GET'||op.method==='HEAD'||['/leads/estimate-preview','/proposals/calculation-preview','/proposals/sizing-preview'].includes(path.slice(7))?'read':'write';
+ const action=path.endsWith('/export')?'export':/\/(approve|reject)(\/|$)/.test(path)?'approve':path.endsWith('/purge')?'purge':path.endsWith('/restore')?'restore':op.method==='DELETE'?'delete':op.method==='GET'||op.method==='HEAD'||op.path==='/api/v1/tasks/{id}/read'||['/leads/estimate-preview','/proposals/calculation-preview','/proposals/sizing-preview'].includes(path.slice(7))?'read':'write';
  const write=action!=='read';
  if(g.actor.roleCode==='Admin')return;
  if(root==='roles'||root==='permissions')throw new ForbiddenException('Admin access required');

@@ -17,7 +17,7 @@ export class StoreService{
    if(write){
     for(const id of g.removed)await tx.resource.deleteMany({where:{id,organizationId:actor.organizationId}});
     for(const id of g.dirty){if(g.removed.has(id))continue;const r=g.rows.find(x=>x.id===id)!;const data:Data={...r};for(const k of metaKeys)delete data[k];
-     const values={kind:r.kind,parentId:r.parentId,ownerId:r.ownerId,code:r.code,version:r.version,active:r.active,deletedAt:r.deletedAt?new Date(r.deletedAt):null,data:JSON.parse(JSON.stringify(data)),updatedBy:actor.id};
+     const values={kind:r.kind,parentId:r.parentId,ownerId:r.ownerId,code:r.code,version:r.version,active:r.active,deletedAt:r.deletedAt?new Date(r.deletedAt):null,data:JSON.parse(JSON.stringify(data)),updatedBy:actor.id,updatedAt:new Date(r.updatedAt)};
      await tx.resource.upsert({where:{id},create:{...values,id,organizationId:actor.organizationId,createdBy:r.createdBy},update:values});
     }
     for(const e of g.events)await tx.auditEvent.create({data:{organizationId:actor.organizationId,actorId:actor.id,moduleCode:e.moduleCode,actionCode:e.actionCode,entityId:e.entityId,changes:e.changes}});

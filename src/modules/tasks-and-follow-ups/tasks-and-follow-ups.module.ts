@@ -98,6 +98,11 @@ export class TasksAndFollowUpsController {
  @ApiQuery({"name":"sortOrder","required":false,"type":"string"})
  @Get("tasks/:id")
  async operation11(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Tasks and follow-ups","method":"GET","path":"/api/v1/tasks/{id}","fields":"Path: id","response":"Task","access":"Module permission"},req,res);}
+ @ApiOperation({"summary":"/api/v1/tasks/{id}/read","description":"Record the authenticated viewer's read receipt for a permitted task; requires task read permission"})
+ @ApiParam({"name":"id","required":true})
+ @ApiResponse({"status":200,"description":"Updated task read receipts"})
+ @Post("tasks/:id/read")
+ async operation14(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Tasks and follow-ups","method":"POST","path":"/api/v1/tasks/{id}/read","fields":"Path: id; no body","response":"Updated task read receipts","access":"Task read permission"},req,res);}
  @ApiOperation({"summary":"/api/v1/tasks/{id}","description":"Path: id; Body: editable Task fields + version* | Module permission"})
  @ApiParam({"name":"id","required":true})
  @ApiResponse({"status":200,"description":"Task"})
