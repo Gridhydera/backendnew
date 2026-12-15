@@ -17,6 +17,15 @@ export class JobsService implements OnModuleInit,OnModuleDestroy{
   if(this.busy)return;this.busy=true;
   try{
    for(const org of await this.db.organization.findMany()){
+    if(this.db.resource?.findMany){
+     const nowIso=new Date().toISOString();
+     const jobRows=await this.db.resource.findMany({where:{organizationId:org.id,kind:'jobs',deletedAt:null},select:{data:true}});
+     const hasRunnable=jobRows.some((row:any)=>{
+      const j=row.data||{};
+      return (j.status==='queued'&&(!j.payload?.scheduledAt||j.payload.scheduledAt<=nowIso))||(j.status==='running'&&j.leaseUntil<nowIso);
+     });
+     if(!hasRunnable)continue;
+    }
     const actor:Actor={id:'system',organizationId:org.id,employeeId:null,roleCode:'Admin',fullName:'System'};
     const job=await this.store.run(actor,true,g=>{
      const now=new Date().toISOString();
