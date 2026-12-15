@@ -5,12 +5,13 @@ import {Actor,Data} from '../src/common/types';
 import {saveLead,syncFollowUp} from '../src/modules/leads/leads.service';
 import {stock,createMovement,inventoryAction} from '../src/modules/inventory/inventory.service';
 import {execute} from '../src/modules/workflows/engine';
-import {validateBody} from '../src/common/input';
+import {filterRows,validateBody} from '../src/common/input';
 import {calculate,effectivePrice} from '../src/modules/leads/calculations';
-import {createLeave,leaveAction,distance} from '../src/modules/workflows/workflow.service';
+import {createLeave,leaveAction,distance,visitAction} from '../src/modules/workflows/workflow.service';
 import {canSee,checkOperation,redact} from '../src/modules/workflows/access';
 import {passwordHash,passwordMatches} from '../src/modules/auth/auth.service';
 import {csvEscape} from '../src/modules/workflows/files';
+import {fieldSummary} from '../src/modules/workflows/field';
 import catalogue from '../docs/Grid-Backend-API-Catalog.json';
 const actor:Actor={id:'admin-user',organizationId:'org',employeeId:'employee-admin',roleCode:'Admin',fullName:'Admin'};
 function fixture(){
@@ -157,6 +158,78 @@ test('request validation rejects unknown fields and invalid scalar types',()=>{
 });
 test('CSV export neutralises formula injection',()=>{assert.equal(csvEscape('=SUM(A1)'),'"\'=SUM(A1)"');assert.equal(csvEscape('safe'),'"safe"');});
 test('coordinates reject invalid values and measure approximate distances',()=>{assert.throws(()=>distance(100,0,0,0));assert.equal(distance(0,0,0,0),0);assert.ok(distance(0,0,0,.001)>100);});
+test('visit check-in validates employee, coordinates, radius and duplicate active visits',()=>{
+ const {g,type,source}=fixture(),employee=g.create('employees',{fullName:'Field member'});g.actor={...actor,employeeId:employee.id,roleCode:'Member'};
+ const lead=saveLead(g,{companyName:'Site customer',leadTypeId:type.id,sourceId:source.id,phone:'9000000000'});lead.siteLatitude=17.385;lead.siteLongitude=78.4867;
+ g.create('roles',{name:'Member',code:'Member',permissions:[{moduleCode:'field',actions:['read','write'],scope:'own'},{moduleCode:'leads',actions:['read'],scope:'all'}]});
+ g.create('settings',{code:'field-policy',siteRadiusMetres:200});
+ assert.throws(()=>visitAction(g,undefined,'check-in',{leadId:lead.id,latitude:91,longitude:78.4867}),/Invalid coordinates/);
+ assert.throws(()=>visitAction(g,undefined,'check-in',{leadId:lead.id,latitude:17.385,longitude:78.4867,accuracyMetres:-1}),/nonnegative/);
+ assert.throws(()=>visitAction(g,undefined,'check-in',{leadId:lead.id,latitude:17.39,longitude:78.4867,outsideRadiusReason:'   '}),/Reason required/);
+ const visit=visitAction(g,undefined,'check-in',{leadId:lead.id,latitude:17.385,longitude:78.4867,accuracyMetres:8,objective:'Discuss proposal'});
+ assert.equal(visit.employeeId,employee.id);assert.equal(visit.insideRadius,true);assert.equal(visit.accuracyMetres,8);assert.ok(visit.checkInAt);
+ assert.throws(()=>visitAction(g,undefined,'check-in',{leadId:lead.id,latitude:17.385,longitude:78.4867}),/Finish current visit first/);
+});
+test('visit check-out requires outcome and next step, validates GPS, and cannot be replayed',()=>{
+ const {g,type,source}=fixture(),employee=g.create('employees',{fullName:'Field member'});g.actor={...actor,employeeId:employee.id};
+ const lead=saveLead(g,{companyName:'Site customer',leadTypeId:type.id,sourceId:source.id,phone:'9000000000'});lead.siteLatitude=17.385;lead.siteLongitude=78.4867;
+ const outcome=g.create('master:visit-outcomes',{name:'Discussed'});
+ const visit=visitAction(g,undefined,'check-in',{leadId:lead.id,latitude:17.385,longitude:78.4867});
+ const updated=visitAction(g,visit.id,'outcome',{version:visit.version,outcomeId:outcome.id,objectiveResult:'Opportunity discussed'});
+ assert.throws(()=>visitAction(g,visit.id,'check-out',{version:updated.version,latitude:17.385}),/next step/);
+ const prepared=visitAction(g,visit.id,'outcome',{version:updated.version,outcomeId:outcome.id,objectiveResult:'Opportunity discussed',nextStepText:'Send proposal'});
+ assert.throws(()=>visitAction(g,visit.id,'check-out',{version:prepared.version,latitude:17.385}),/both checkout coordinates/);
+ assert.throws(()=>visitAction(g,visit.id,'check-out',{version:prepared.version,latitude:91,longitude:78.4867}),/Invalid coordinates/);
+ const closed=visitAction(g,visit.id,'check-out',{version:prepared.version,locationUnavailableReason:'GPS unavailable'});
+ assert.equal(closed.status,'completed');assert.ok(closed.checkOutAt);assert.equal(closed.checkOutLocation.reason,'GPS unavailable');
+ assert.throws(()=>visitAction(g,visit.id,'check-out',{version:closed.version,locationUnavailableReason:'Replay'}),/already completed/);
+});
+test('visit API routes complete check-in, outcome, checkout and detail retrieval',()=>{
+ const {g,type,source}=fixture();
+ const lead=saveLead(g,{companyName:'API visit site',leadTypeId:type.id,sourceId:source.id,phone:'9000000000'});lead.siteLatitude=17.385;lead.siteLongitude=78.4867;
+ const outcome=g.create('master:visit-outcomes',{name:'Discussed'});
+ const endpoint=(path:string,method:string)=>catalogue.endpoints.find(row=>row.path==='/api/v1'+path&&row.method===method)!;
+ const visit=execute(g,endpoint('/visits/check-in','POST'),{},{leadId:lead.id,latitude:17.385,longitude:78.4867,accuracyMetres:6,objective:'Discuss proposal'},{});
+ const recorded=execute(g,endpoint('/visits/{id}/outcome','PATCH'),{id:visit.id},{version:visit.version,outcomeId:outcome.id,objectiveResult:'Met',nextStepText:'Send proposal',notes:'Pricing discussed'},{});
+ const completed=execute(g,endpoint('/visits/{id}/check-out','POST'),{id:visit.id},{version:recorded.version,latitude:17.385,longitude:78.4867,accuracyMetres:5},{});
+ const detail=execute(g,endpoint('/visits/{id}','GET'),{id:visit.id},{},{});
+ assert.equal(completed.status,'completed');assert.equal(detail.leadId,lead.id);assert.equal(detail.outcomeId,outcome.id);assert.equal(detail.notes,'Pricing discussed');assert.ok(Date.parse(detail.checkOutAt)>=Date.parse(detail.checkInAt));
+});
+test('visit date filters use server check-in date and scopes separate own, team and all records',()=>{
+ const {g}=fixture(),manager=g.create('employees',{fullName:'Manager'}),own=g.create('employees',{fullName:'Own'}),other=g.create('employees',{fullName:'Other'});
+ own.reportingManagerId=manager.id;
+ const row=g.create('visits',{employeeId:own.id,ownerId:own.id,checkInAt:'2026-12-14T18:00:00.000Z'});row.createdBy='another-user';row.createdAt='2026-12-15T02:00:00.000Z';
+ const later=g.create('visits',{employeeId:other.id,ownerId:other.id,checkInAt:'2026-12-15T06:00:00.000Z'});later.createdBy=actor.id;
+ const ownLocation=g.create('locations',{employeeId:own.id,ownerId:own.id,timestamp:'2026-12-14T18:00:00.000Z'});
+ const otherLocation=g.create('locations',{employeeId:other.id,ownerId:other.id,timestamp:'2026-12-14T18:00:00.000Z'});otherLocation.createdBy=actor.id;
+ assert.deepEqual(filterRows([row,later],{fromDate:'2026-12-14',toDate:'2026-12-14'}).map(x=>x.id),[row.id]);
+ const indiaMidnight=g.create('visits',{employeeId:own.id,ownerId:own.id,checkInAt:'2026-12-14T20:00:00.000Z'});indiaMidnight.createdBy='another-user';
+ assert.deepEqual(filterRows([indiaMidnight],{fromDate:'2026-12-15',toDate:'2026-12-15',timezone:'Asia/Kolkata'}).map(x=>x.id),[indiaMidnight.id]);
+ const role=g.create('roles',{name:'Scoped member',code:'Scoped member',permissions:[{moduleCode:'field',actions:['read'],scope:'own'}]});
+ g.actor={...actor,roleCode:String(role.code),employeeId:String(own.id)};assert.equal(canSee(g,row),true);assert.equal(canSee(g,later),false);assert.equal(canSee(g,ownLocation),true);assert.equal(canSee(g,otherLocation),false);
+ role.permissions=[{moduleCode:'field',actions:['read'],scope:'team'}];g.actor={...actor,roleCode:String(role.code),employeeId:String(manager.id)};assert.equal(canSee(g,row),true);assert.equal(canSee(g,later),false);assert.equal(canSee(g,ownLocation),true);assert.equal(canSee(g,otherLocation),false);
+ role.permissions=[{moduleCode:'field',actions:['read'],scope:'all'}];assert.equal(canSee(g,later),true);assert.equal(canSee(g,otherLocation),true);
+});
+test('field summaries use field permissions instead of employee-directory permissions',()=>{
+ const {g}=fixture(),own=g.create('employees',{fullName:'Own'}),other=g.create('employees',{fullName:'Other'});
+ const role=g.create('roles',{name:'Field reader',code:'Field reader',permissions:[{moduleCode:'field',actions:['read'],scope:'own'}]});
+ g.actor={...actor,roleCode:String(role.code),employeeId:String(own.id)};
+ const report=fieldSummary(g,{date:'2026-12-15'});
+ assert.deepEqual(report.map((row)=>row.employeeId),[own.id]);
+ assert.equal(report[0].attendance.employeeId,own.id);
+ assert.ok(other.id);
+});
+test('field manager filters return only permitted direct reports and manager labels',()=>{
+ const {g}=fixture(),manager=g.create('employees',{fullName:'Manager'}),report=g.create('employees',{fullName:'Report'}),other=g.create('employees',{fullName:'Other'});
+ report.reportingManagerId=manager.id;
+ const role=g.create('roles',{name:'Field manager',code:'Field manager',permissions:[{moduleCode:'field',actions:['read'],scope:'team'}]});
+ g.actor={...actor,roleCode:String(role.code),employeeId:String(manager.id)};
+ const rows=fieldSummary(g,{date:'2026-12-15',managerId:manager.id});
+ assert.deepEqual(rows.map(row=>row.employeeId),[report.id]);
+ assert.equal(rows[0].managerId,manager.id);
+ assert.equal(rows[0].managerName,'Manager');
+ assert.ok(!rows.some(row=>row.employeeId===other.id));
+});
 test('PATCH lead DTO accepts editable fields and requires optimistic version',()=>{
  const op=catalogue.endpoints.find(o=>o.path==='/api/v1/leads/{id}'&&o.method==='PATCH')!;
  assert.deepEqual(validateBody(op,{companyName:'New name',version:2}),{companyName:'New name',version:2});

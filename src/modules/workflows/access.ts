@@ -2,7 +2,7 @@ import {ForbiddenException} from '@nestjs/common';
 import {Graph} from '../../common/graph';
 import {RecordRow,Operation} from '../../common/types';
 const settingsRoots=['masters','roles','settings','price-bases','priority-rules','follow-up-rules','offices','warehouses','reporting-timings','holidays','notification-templates','document-templates'];
-const moduleForKind=(kind:string)=>kind.startsWith('master:')?'masters':kind==='visits'?'field':kind==='leave-requests'?'leave':kind==='inventory-movements'?'inventory':kind==='comp-off-claims'?'comp-off':kind;
+const moduleForKind=(kind:string)=>kind.startsWith('master:')?'masters':['visits','locations'].includes(kind)?'field':kind==='leave-requests'?'leave':kind==='inventory-movements'?'inventory':kind==='comp-off-claims'?'comp-off':kind;
 export function checkOperation(g:Graph,op:Operation){
  const path=op.path.toLowerCase();
  const routeRoot=op.path.split('/')[3];
@@ -34,6 +34,7 @@ export function canSee(g:Graph,r:RecordRow,seen=new Set<string>()):boolean{
   let changed=true;
   while(changed){changed=false;for(const e of g.list('employees'))if(mine.has(e.reportingManagerId)&&!mine.has(e.id)){mine.add(e.id);changed=true;}}
  }
+ if(['visits','locations'].includes(r.kind))return mine.has(r.ownerId)||mine.has(r.employeeId);
  if(mine.has(r.ownerId)||mine.has(r.createdBy)||mine.has(r.id)||mine.has(r.employeeId)||r.assigneeIds?.some((id:string)=>mine.has(id))||r.recipientIds?.some((id:string)=>mine.has(id)))return true;
  const parent=g.rows.find(x=>x.id===(r.leadId||r.entityId||r.parentId));
  return !!parent&&canSee(g,parent,seen);

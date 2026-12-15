@@ -587,7 +587,7 @@
       "module": "Visits and Field Activity",
       "method": "GET",
       "path": "/api/v1/field/day-report",
-      "fields": "Query: date*, employeeId, officeId",
+      "fields": "Query: date*, employeeId, officeId, managerId",
       "response": "Daily field summary",
       "access": "Module permission"
     },
@@ -595,7 +595,7 @@
       "module": "Visits and Field Activity",
       "method": "GET",
       "path": "/api/v1/field/performance",
-      "fields": "Query: fromDate*, toDate*, employeeId, officeId",
+      "fields": "Query: fromDate*, toDate*, employeeId, officeId, managerId",
       "response": "Field performance aggregates",
       "access": "Module permission"
     },

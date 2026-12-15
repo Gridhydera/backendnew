@@ -188,8 +188,8 @@ Every master uses the nine shared master endpoints. masterType is an allowlisted
 | POST | /api/v1/field/location-batches | points[]* each timestamp*, latitude*, longitude*, accuracyMetres, speedMetresPerSecond, visitId, deviceId | Accepted/rejected point counts | Module permission |
 | GET | /api/v1/field/live | Query: employeeId, officeId, stateId | Latest permitted staff locations and signal ages | Module permission |
 | GET | /api/v1/field/routes/{employeeId} | Query: fromDate*, toDate* | Location points, visits, travel and stops | Module permission |
-| GET | /api/v1/field/day-report | Query: date*, employeeId, officeId | Daily field summary | Module permission |
-| GET | /api/v1/field/performance | Query: fromDate*, toDate*, employeeId, officeId | Field performance aggregates | Module permission |
+| GET | /api/v1/field/day-report | Query: date*, employeeId, officeId, managerId | Daily field summary | Module permission |
+| GET | /api/v1/field/performance | Query: fromDate*, toDate*, employeeId, officeId, managerId | Field performance aggregates | Module permission |
 | POST | /api/v1/field/export | Export + date or fromDate/toDate | Export job | Module permission |
 
 ## Vendors, quotes and purchase orders

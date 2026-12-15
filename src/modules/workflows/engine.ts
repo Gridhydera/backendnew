@@ -36,7 +36,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  checkOperation(g,op);
  const path=op.path.slice('/api/v1'.length),method=op.method,root=path.split('/')[1],action=path.split('/').at(-1)!;
  const read=method==='GET';
- const list=(kind:string,query=q,parent?:string)=>listResult(permitted(g,kind,parent),query);
+ const list=(kind:string,query=q,parent?:string)=>listResult(permitted(g,kind,parent),kind==='visits'?{...query,timezone:g.timezone}:query);
  if(path==='/settings/field-policy'){
   g.admin();
   let policy=g.setting('field-policy');

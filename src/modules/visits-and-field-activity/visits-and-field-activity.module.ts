@@ -12,7 +12,7 @@ export class VisitsAndFieldActivityController {
  @Post("field/location-batches")
  @HttpCode(200)
  async operation0(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Visits and Field Activity","method":"POST","path":"/api/v1/field/location-batches","fields":"points[]* each timestamp*, latitude*, longitude*, accuracyMetres, speedMetresPerSecond, visitId, deviceId","response":"Accepted/rejected point counts","access":"Module permission"},req,res);}
- @ApiOperation({"summary":"/api/v1/field/performance","description":"Query: fromDate*, toDate*, employeeId, officeId | Module permission"})
+ @ApiOperation({"summary":"/api/v1/field/performance","description":"Query: fromDate*, toDate*, employeeId, officeId, managerId | Module permission"})
  @ApiResponse({"status":200,"description":"Field performance aggregates"})
  @ApiQuery({"name":"page","required":false,"type":"number"})
  @ApiQuery({"name":"pageSize","required":false,"type":"number"})
@@ -20,8 +20,8 @@ export class VisitsAndFieldActivityController {
  @ApiQuery({"name":"sortBy","required":false,"type":"string"})
  @ApiQuery({"name":"sortOrder","required":false,"type":"string"})
  @Get("field/performance")
- async operation1(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Visits and Field Activity","method":"GET","path":"/api/v1/field/performance","fields":"Query: fromDate*, toDate*, employeeId, officeId","response":"Field performance aggregates","access":"Module permission"},req,res);}
- @ApiOperation({"summary":"/api/v1/field/day-report","description":"Query: date*, employeeId, officeId | Module permission"})
+ async operation1(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Visits and Field Activity","method":"GET","path":"/api/v1/field/performance","fields":"Query: fromDate*, toDate*, employeeId, officeId, managerId","response":"Field performance aggregates","access":"Module permission"},req,res);}
+ @ApiOperation({"summary":"/api/v1/field/day-report","description":"Query: date*, employeeId, officeId, managerId | Module permission"})
  @ApiResponse({"status":200,"description":"Daily field summary"})
  @ApiQuery({"name":"page","required":false,"type":"number"})
  @ApiQuery({"name":"pageSize","required":false,"type":"number"})
@@ -29,7 +29,7 @@ export class VisitsAndFieldActivityController {
  @ApiQuery({"name":"sortBy","required":false,"type":"string"})
  @ApiQuery({"name":"sortOrder","required":false,"type":"string"})
  @Get("field/day-report")
- async operation2(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Visits and Field Activity","method":"GET","path":"/api/v1/field/day-report","fields":"Query: date*, employeeId, officeId","response":"Daily field summary","access":"Module permission"},req,res);}
+ async operation2(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Visits and Field Activity","method":"GET","path":"/api/v1/field/day-report","fields":"Query: date*, employeeId, officeId, managerId","response":"Daily field summary","access":"Module permission"},req,res);}
  @ApiOperation({"summary":"/api/v1/visits/check-in","description":"leadId*, latitude*, longitude*, accuracyMetres, outsideRadiusReason, objective | Module permission"})
  @ApiResponse({"status":200,"description":"Visit with server check-in time and measured distance"})
  @ApiBody({"schema":{"type":"object","description":"leadId*, latitude*, longitude*, accuracyMetres, outsideRadiusReason, objective","properties":{"leadId":{"type":"string"},"latitude":{"type":"string"},"longitude":{"type":"string"},"accuracyMetres":{"type":"string"},"outsideRadiusReason":{"type":"string"},"objective":{"type":"string"}},"required":["leadId","latitude","longitude"],"additionalProperties":false}})

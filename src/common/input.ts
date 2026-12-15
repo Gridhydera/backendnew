@@ -94,7 +94,7 @@ export function filterRows(rows:Data[],q:Data){
   }
   if(q.active!=null&&r.active!==(['true',true].includes(q.active)))return false;
   if(q.statusId!=null&&q.statusId!==''&&String(r.statusId??r.status??'')!==String(q.statusId))return false;
-  const date=r.dueDate||r.date||(r.createdAt instanceof Date?r.createdAt.toISOString().slice(0,10):r.createdAt?.slice(0,10));
+  const date=r.kind==='visits'&&r.checkInAt?new Intl.DateTimeFormat('en-CA',{timeZone:q.timezone||'UTC'}).format(new Date(r.checkInAt)):r.dueDate||r.date||(r.createdAt instanceof Date?r.createdAt.toISOString().slice(0,10):r.createdAt?.slice(0,10));
   if((q.fromDate||q.toDate)&&!date)return false;
   if(q.fromDate&&date<q.fromDate||q.toDate&&date>q.toDate)return false;
   const due=r.dueDate||r.followUpDate;
