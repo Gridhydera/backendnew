@@ -25,13 +25,6 @@ async function main(){
    const ensure=async(kind:string,code:string,data:Record<string,unknown>)=>{
     const found=await tx.resource.findFirst({where:{organizationId,kind,code}});
     if(found){
-     // Early backfills stored inactive plant types' source flag only in JSON,
-     // while Resource.active kept its default. Repair that one metadata field
-     // only when no API audit event exists for the row, so Admin edits survive.
-     if(kind==='master:plant-types'&&typeof data.active==='boolean'&&found.active!==data.active){
-      const activity=await tx.auditEvent.findFirst({where:{organizationId,entityId:found.id}});
-      if(!activity)await tx.resource.update({where:{id:found.id},data:{active:data.active}});
-     }
      existing++;return found.id;
     }
     const rowId=id(organizationId,kind,code);
@@ -193,7 +186,7 @@ async function main(){
     await ensure('master:equipment-types',code,{name:item.name,active:true,sortOrder:index,specificationFields:{group:item.group,typicalFuel:item.typicalFuel,gasSideChange:item.gasSideChange}});
    }
    const demoPriceResult=await seedDemoFuelPrices(tx,organizationId,admin.id);
-   console.log('DEMO-PRICE fuel backfill: '+demoPriceResult.inserted+' added, '+demoPriceResult.skipped+' existing preserved; base '+(demoPriceResult.updatedBase?'aligned to HTML sample':'preserved')+'.');
+   console.log('DEMO-PRICE fuel backfill: '+demoPriceResult.inserted+' added, '+demoPriceResult.skipped+' existing preserved; base '+(demoPriceResult.updatedBase?'aligned to HTML sample':'preserved')+'; Priority sample basis '+(demoPriceResult.priorityBasisInserted?'added':'already present')+'.');
   },{timeout:60000});
   console.log(`Masters seed complete: ${inserted} inserted, ${existing} existing left unchanged.`);
  }finally{await prisma.$disconnect();}

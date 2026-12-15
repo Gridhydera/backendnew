@@ -264,6 +264,11 @@
                                      ]
                    },
                    {
+                       "name":  "Other",
+                       "active":  true,
+                       "equipment":  []
+                   },
+                   {
                        "name":  "Bitumen emulsion / modified bitumen",
                        "active":  false,
                        "equipment":  [

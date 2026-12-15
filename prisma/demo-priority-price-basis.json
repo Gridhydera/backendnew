@@ -1,0 +1,22 @@
+{
+  "code": "PB-014",
+  "effectiveFrom": "2026-12-15",
+  "priceMonth": "Sep-2026 · DEMO-PRICE",
+  "lpgPricePerKg": "133.63",
+  "internalNetOffPerKg": "12.00",
+  "liquidTransportPerUnit": "2.36",
+  "maintenancePercent": "1",
+  "standardBoqFunded": "8984534.54",
+  "fuelPrices": [
+    { "fuelName": "Furnace oil (FO)", "benchmarkPrice": "73.50", "adderPerUnit": "2.00" }
+  ],
+  "cylinderPrices": [
+    { "cylinderCode": "17", "sellingPrice": "1480", "marginPerCylinder": "150" },
+    { "cylinderCode": "19", "sellingPrice": "1690", "marginPerCylinder": "165" },
+    { "cylinderCode": "21", "sellingPrice": "1860", "marginPerCylinder": "180" },
+    { "cylinderCode": "33", "sellingPrice": "2920", "marginPerCylinder": "260" },
+    { "cylinderCode": "35", "sellingPrice": "3090", "marginPerCylinder": "275" },
+    { "cylinderCode": "47.5", "sellingPrice": "4190", "marginPerCylinder": "370" }
+  ],
+  "reason": "Admin change · Updated in Priority parameters"
+}
