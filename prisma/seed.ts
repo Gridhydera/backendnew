@@ -25,6 +25,8 @@ async function main(){
   await db.resource.create({data:{id:employeeId,organizationId:org.id,kind:'employees',code:'ADMIN',ownerId:employeeId,data:{fullName:'Administrator',workEmail:process.env.ADMIN_EMAIL,officeId:office,roleCode:'Admin'},createdBy:userId,updatedBy:userId}});
   for(const code of ['Admin','Manager','Member'])await resource('roles',code,{name:code,permissions:[]});
   for(const code of ['ind','retail','teaas'])await resource('master:lead-types',code,{name:{ind:'Industrial',retail:'Retail Business',teaas:'SAAS / TEaaS'}[code as 'ind'],active:true});
+  for(const name of ['Hotel','Restaurant','Dhaba','Tiffin centre','Bakery','Sweet shop','Hostel','Hospital','Industrial canteen','Caterer','Other','Canteen'])await resource('master:retail-business-types',name.toLowerCase().replace(/[^a-z0-9]+/g,'-'),{name,active:true});
+  for(const name of ['Indane','Bharat','Super Gas','Total','Go Gas','Pure','Others'])await resource('master:brands',name.toLowerCase().replace(/[^a-z0-9]+/g,'-'),{name,active:true});
   const source=await resource('master:lead-sources','inbound',{name:'Website / inbound',active:true});
   const cadence:Record<string,number>={New:2,Contacted:3,Qualified:7,'Site Survey':7,'Proposal Sent':3,Negotiation:2,'On Hold':30,Won:0,Lost:0};
   const points:Record<string,number>={New:2,Contacted:5,Qualified:8,'Site Survey':12,'Proposal Sent':15,Negotiation:18,'On Hold':3,Won:20,Lost:0};

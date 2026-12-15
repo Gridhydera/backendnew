@@ -70,8 +70,10 @@ async function main(){
     ['tender','Tender / award list'],['referral','Referral'],['cold-outreach','Cold outreach'],['other','Other'],
    ].entries())simple.push(toMaster('lead-sources',code,{name,active:true,sortOrder:sortOrder+1}));
    simple.push(toMaster('states','TS',{name:'Telangana',active:true,sortOrder:0}));
-   for(const [sortOrder,name] of ['Hotel','Restaurant','Canteen','Hostel','Hospital'].entries())
+   for(const [sortOrder,name] of ['Hotel','Restaurant','Dhaba','Tiffin centre','Bakery','Sweet shop','Hostel','Hospital','Industrial canteen','Caterer','Other','Canteen'].entries())
     simple.push(toMaster('retail-business-types',slug(name),{name,active:true,sortOrder}));
+   for(const [sortOrder,name] of ['Indane','Bharat','Super Gas','Total','Go Gas','Pure','Others'].entries())
+    simple.push(toMaster('brands',slug(name),{name,active:true,sortOrder}));
    for(const [sortOrder,name] of ['Biomass briquettes / pellets','Rice husk','Bagasse','Saw dust / wood chips','Groundnut / coconut shell','Agro-waste (mustard husk, cotton stalk)','Charcoal','Cow-dung cake','RDF / MSW pellets','Other'].entries())
     simple.push(toMaster('biomass-types',slug(name),{name,active:true,sortOrder}));
    const cadence:Record<string,number>={New:2,Contacted:3,Qualified:7,'Site Survey':7,'Proposal Sent':3,Negotiation:2,'On Hold':30,Won:0,Lost:0};

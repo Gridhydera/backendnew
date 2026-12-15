@@ -31,7 +31,7 @@ export class AuthService{
    await this.db.user.update({where:{id:u.id},data:{failedAttempts:0,lockedUntil:null}});
    const token=randomBytes(32).toString('hex'),csrf=randomBytes(32).toString('hex');
    await this.db.session.create({data:{userId:u.id,tokenHash:hashToken(token),csrfHash:hashToken(csrf),expiresAt:new Date(Date.now()+8*3600000)}});
-   res.cookie('grid_session',token,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'lax',path:'/',maxAge:8*3600000});
+   res.cookie('grid_session',token,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:process.env.NODE_ENV==='production'?'none':'lax',path:'/',maxAge:8*3600000});
    return {user:await this.identity(u.id),csrfToken:csrf};
   }
   if(path==='/auth/password/forgot'){
