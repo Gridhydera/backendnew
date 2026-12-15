@@ -11,7 +11,7 @@
     "Task": "taskTypeId, title*, assigneeIds[]*, priorityId*, dueDate*, leadId, description, attachmentIds[]",
     "Vendor": "name*, vendorTypeId*, categoryIds[]*, gstin, pan, udyam, address, city, stateId, contactName, designation, phone, alternatePhone, email, website, establishedYear, brands[], authorisedBrandIds[], deliveryAreas[], paymentTermId, leadTimeDays, creditLimit, minimumOrderQuantity, warrantyTerms, afterSalesTerms, returnTerms, approvalNotes, bankDetails, attachmentIds[]",
     "Quote": "itemId*, unitPrice*, currencyId, gstRateId, quantity, unitId, minimumOrderQuantity, leadTimeDays, validFrom, validUntil, paymentTermId, freightAmount, freightIncluded, warrantyTerms, referenceNumber, attachmentIds[], notes",
-    "Item": "name*, categoryId*, subcategoryId, description, specifications, unitId*, hsnCode, gstRateId, purchaseCost, sellingPrice, packQuantity, serialTracked, attachmentIds[]",
+    "Item": "name*, categoryId*, subcategoryId*, description, specifications, unitId*, hsnCode, gstRateId, purchaseCost*, sellingPrice, packQuantity, serialTracked, sku, make, attachmentIds[]",
     "InventoryLine": "itemId*, quantity*, unitCost, serialNumbers[]",
     "Employee": "fullName*, workEmail*, phone, roleId*, reportingManagerId, departmentId, designationId, officeId*, joiningDate, employmentTypeId, baseLocation, avatarFileId",
     "LeaveRequest": "leaveTypeId*, fromDate*, toDate*, halfDay, halfDaySession, reason*, attachmentIds[]",
@@ -923,7 +923,7 @@
       "module": "Items and item approvals",
       "method": "POST",
       "path": "/api/v1/item-requests",
-      "fields": "Item + proposedQuote",
+      "fields": "Item + proposedQuote, origin",
       "response": "Item request; approved immediately only when authorised as in source",
       "access": "Approval decisions Admin; otherwise module permission"
     },

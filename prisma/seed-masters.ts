@@ -109,6 +109,36 @@ async function main(){
    };
    for(const [code,value] of Object.entries(leaveDefaults))simple.push(toMaster('leave-types',code,{name:code,paid:!['Emergency'].includes(code),balanceTracked:value.balanceTracked,active:true,sortOrder:simple.length}));
    for(const value of simple)await ensure(value.kind,value.code,value.data);
+   // Reference approval examples are development fixtures. ensure() keys them by stable code and never overwrites existing records.
+   const itemCategories=new Map<string,string>();
+   const itemSubcategories=new Map<string,string>();
+   for(const [categoryName,subcategoryName] of [
+    ['Cylinders & LPG','Hoses, adaptors & pipes'],
+    ['Filters & strainers','Gas filters & filter elements'],
+    ['Gauges & instruments','Pressure gauges'],
+   ] as const){
+    const categoryCode=slug(categoryName);
+    const categoryId=await ensure('master:item-categories',categoryCode,{name:categoryName,active:true});
+    itemCategories.set(categoryName,categoryId);
+    const subcategoryId=await ensure('master:item-subcategories',`${categoryCode}--${slug(subcategoryName)}`,{name:subcategoryName,categoryId,active:true});
+    itemSubcategories.set(subcategoryName,subcategoryId);
+   }
+   const itemUnitId=await ensure('master:units','No.',{name:'Number',dimension:'count',conversionMultiplier:1,active:true});
+   const gst18Id=await ensure('master:tax-rates','GST18',{name:'GST 18%',percent:18,active:true});
+   const itemRequestSeed:Array<Record<string,any>>=[
+    {code:'NI-0007',name:'LPG rubber hose 8 mm ID, 1.5 m with clamps (IS 9573)',category:'Cylinders & LPG',subcategory:'Hoses, adaptors & pipes',purchaseCost:'410',sellingPrice:'520',hsnCode:'40093100',packQuantity:'10',description:'Replacement hose for 19 kg commercial cylinders at hotel kitchens; ISI marked.',specifications:{notes:'ID 8 mm · length 1.5 m · IS 9573 Type IV · two SS clamps'},sku:'',make:'',status:'pending',origin:'items',submittedByName:'Ravi Kumar',submittedAt:'2026-12-02T16:40:00.000Z'},
+    {code:'NI-0008',name:'Gas filter Madas FM25 (DN25, 6 bar, 50 µ)',category:'Filters & strainers',subcategory:'Gas filters & filter elements',purchaseCost:'4150',sellingPrice:'4980',hsnCode:'84213990',packQuantity:'1',description:'DN25 version of the Madas filter already in the master (DN20); needed for the K2 Infragen gas train.',specifications:{notes:'DN25 flanged · 6 bar · 50 µ element · aluminium body'},sku:'',make:'Madas',status:'pending',origin:'quote',submittedByName:'Sneha Verma',submittedAt:'2026-12-03T11:15:00.000Z',proposedQuote:{vendorName:'Gas-train dealer – Madas (Mumbai)',unitPrice:'4150',createdByName:'Sneha Verma',createdAt:'2026-12-03T11:18:00.000Z'}},
+    {code:'NI-0006',name:'Pressure gauge 0–4 bar, 100 mm dial, glycerine filled',category:'Gauges & instruments',subcategory:'Pressure gauges',purchaseCost:'690',sellingPrice:'850',hsnCode:'90262000',packQuantity:'1',description:'For first-stage regulator outlets.',specifications:{notes:'0–4 bar · 100 mm · bottom entry ½ inch BSP · SS case'},sku:'',make:'',status:'approved',origin:'items',submittedByName:'Akshay',submittedAt:'2026-11-28T12:05:00.000Z',decisionAt:'2026-11-29T10:20:00.000Z',changedFields:['Selling price ₹820.00 → ₹850.00']},
+    {code:'NI-0005',name:'Gas filter 1 inch (local make)',category:'Filters & strainers',subcategory:'Gas filters & filter elements',purchaseCost:'1200',sellingPrice:'1500',hsnCode:'',packQuantity:'1',description:'',specifications:{notes:''},sku:'',make:'',status:'rejected',origin:'quote',submittedByName:'Ravi Kumar',submittedAt:'2026-11-25T15:30:00.000Z',decisionAt:'2026-11-26T09:40:00.000Z',reason:'Duplicate of “FM060000-D20 Madas Make, Gas Filter” — use the master item; no make or pressure rating given.',proposedQuote:{vendorName:'Pipeline & fittings dealer (Hyderabad)',unitPrice:'1200',createdByName:'Ravi Kumar',createdAt:'2026-11-25T15:31:00.000Z'}},
+   ];
+   const approvedRequestId=id(organizationId,'item-requests','NI-0006');
+   const employeeByName=new Map<string,string>(resources.filter((row:any)=>row.kind==='employees').map((row:any)=>[String((row.data as any)?.fullName||''),row.id] as [string,string]));
+   const approvedOwnerId=employeeByName.get(itemRequestSeed[2].submittedByName)||admin.employeeId;
+   const approvedItemId=await ensure('items','DEMO-NI-0006',{name:itemRequestSeed[2].name,categoryId:itemCategories.get(itemRequestSeed[2].category),subcategoryId:itemSubcategories.get(itemRequestSeed[2].subcategory),unitId:itemUnitId,gstRateId:gst18Id,hsnCode:itemRequestSeed[2].hsnCode,purchaseCost:itemRequestSeed[2].purchaseCost,sellingPrice:itemRequestSeed[2].sellingPrice,packQuantity:itemRequestSeed[2].packQuantity,description:itemRequestSeed[2].description,specifications:itemRequestSeed[2].specifications,status:'active',requestId:approvedRequestId,ownerId:approvedOwnerId,active:true});
+   for(const sample of itemRequestSeed){
+    const requestData:Record<string,unknown>={name:sample.name,categoryId:itemCategories.get(sample.category),subcategoryId:itemSubcategories.get(sample.subcategory),unitId:itemUnitId,gstRateId:gst18Id,purchaseCost:sample.purchaseCost,sellingPrice:sample.sellingPrice,packQuantity:sample.packQuantity,description:sample.description,specifications:sample.specifications,hsnCode:sample.hsnCode,sku:sample.sku,make:sample.make,status:sample.status,origin:sample.origin,submittedByName:sample.submittedByName,submittedAt:sample.submittedAt,ownerId:employeeByName.get(sample.submittedByName)||admin.employeeId,developmentSample:true,...(sample.proposedQuote?{proposedQuote:sample.proposedQuote}:{}),...(sample.code==='NI-0006'?{itemId:approvedItemId,decisionBy:admin.id,decisionAt:sample.decisionAt,changedFields:sample.changedFields}:{}),...(sample.code==='NI-0005'?{decisionBy:admin.id,decisionAt:sample.decisionAt,reason:sample.reason}:{})};
+    await ensure('item-requests',sample.code,requestData);
+   }
    // Keep the existing calculation defaults represented as persisted, repeatable score-rule records.
    // The engine still owns the factor formulas; the rule records supply the band thresholds and retail margin range.
    await flush();

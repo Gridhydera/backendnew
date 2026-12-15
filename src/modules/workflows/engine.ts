@@ -32,6 +32,35 @@ function taskCreate(g:Graph,b:Data){
  if(b.leadId)get(g,'leads',b.leadId);
  return g.create('tasks',{...b,ownerId:b.assigneeIds[0],status:'todo',code:'TSK-'+String(g.list('tasks',undefined,true).length+1).padStart(5,'0')});
 }
+const itemRequestCode=(g:Graph)=>{
+ const next=g.list('item-requests',undefined,true).reduce((max,row)=>{
+  const match=/^NI-(\d+)$/.exec(String(row.code||''));
+  return match?Math.max(max,Number(match[1])):max;
+ },0)+1;
+ return `NI-${String(next).padStart(4,'0')}`;
+};
+function validateItem(g:Graph,b:Data,{request=false,excludeRequestId='',excludeItemId=''}:{request?:boolean;excludeRequestId?:string;excludeItemId?:string}={}){
+ required(b,'name','categoryId','subcategoryId','unitId','purchaseCost');
+ const name=String(b.name).trim();
+ if(name.length<2)throw new BadRequestException('Item name must contain at least two characters');
+ const category=g.get('master:item-categories',b.categoryId);
+ const subcategory=g.get('master:item-subcategories',b.subcategoryId);
+ if(subcategory.categoryId!==category.id)throw new BadRequestException('Choose a sub-category under the selected category');
+ g.get('master:units',b.unitId);
+ if(b.gstRateId)g.get('master:tax-rates',b.gstRateId);
+ if(b.purchaseCost!=null&&b.purchaseCost!=='')positive(b.purchaseCost,'Purchase cost');
+ if(b.sellingPrice!=null&&b.sellingPrice!=='')positive(b.sellingPrice,'Selling price');
+ if(b.packQuantity!=null&&b.packQuantity!=='')positive(b.packQuantity,'Pack quantity');
+ if(b.hsnCode&&!/^\d{4}(?:\d{2}|\d{4})?$/.test(String(b.hsnCode).trim()))throw new BadRequestException('HSN must contain 4, 6 or 8 digits');
+ const duplicateItem=g.list('items').some(row=>row.id!==excludeItemId&&String(row.name||'').trim().toLowerCase()===name.toLowerCase());
+ if(duplicateItem)throw new ConflictException('An item with this name already exists in the item master');
+ if(request&&g.list('item-requests').some(row=>row.id!==excludeRequestId&&row.status!=='rejected'&&String(row.name||'').trim().toLowerCase()===name.toLowerCase()))throw new ConflictException('A non-rejected item request with this name already exists');
+ return {...b,name};
+}
+function itemFields(row:Data){
+ const fields=['name','categoryId','subcategoryId','description','specifications','unitId','hsnCode','gstRateId','purchaseCost','sellingPrice','packQuantity','serialTracked','attachmentIds','sku','make','brand'];
+ return Object.fromEntries(fields.filter(key=>row[key]!==undefined).map(key=>[key,row[key]]));
+}
 export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  checkOperation(g,op);
  const path=op.path.slice('/api/v1'.length),method=op.method,root=path.split('/')[1],action=path.split('/').at(-1)!;
@@ -204,15 +233,32 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  }
  if(path==='/organisation/chart')return permitted(g,'employees').map(e=>({id:e.id,name:e.fullName,reportingManagerId:e.reportingManagerId,officeId:e.officeId}));
  if(path==='/item-requests'&&method==='POST'){
-  const request=g.create('item-requests',{...b,status:g.actor.roleCode==='Admin'?'approved':'pending',ownerId:g.actor.employeeId||g.actor.id});
-  if(request.status==='approved')g.create('items',{...b,requestId:request.id});
+  const item=validateItem(g,b,{request:true});
+  const request=g.create('item-requests',{...item,code:itemRequestCode(g),status:g.actor.roleCode==='Admin'?'approved':'pending',ownerId:g.actor.employeeId||g.actor.id,...(g.actor.roleCode==='Admin'?{decisionBy:g.actor.id,decisionAt:new Date().toISOString()}:{})});
+  if(request.status==='approved'){
+   const created=g.create('items',{...itemFields(item),status:'active',requestId:request.id,ownerId:request.ownerId});
+   g.update(request,{itemId:created.id},false);
+  }
   return request;
  }
  if(root==='item-requests'&&p.id&&method==='POST'){
   g.admin();const r=g.get('item-requests',p.id);if(r.status!=='pending')throw new ConflictException('Request already decided');
-  if(action==='reject')required(b,'reason');
-  const out=g.update(r,{status:action==='approve'?'approved':'rejected',decisionBy:g.actor.id,decisionAt:new Date().toISOString(),reason:b.reason,...(b.edits||{}),version:b.version});
-  if(action==='approve')g.create('items',{...out,id:undefined,status:'active',requestId:out.id});return out;
+  if(action==='reject'&&!String(b.reason||'').trim())throw new BadRequestException('A rejection reason is required');
+  if(!['approve','reject'].includes(action))throw new BadRequestException('Choose approve or reject');
+  const edits=action==='approve'?validateItem(g,{...r,...(b.edits||{})},{excludeRequestId:r.id,excludeItemId:r.itemId||''}):{};
+  const decision={...edits,status:action==='approve'?'approved':'rejected',decisionBy:g.actor.id,decisionAt:new Date().toISOString(),version:b.version,...(action==='reject'?{reason:String(b.reason).trim()}:{reason:null})};
+  const out=g.update(r,decision);
+  if(action==='approve'){
+   const created=g.create('items',{...itemFields(out),status:'active',requestId:out.id,ownerId:out.ownerId});
+   g.update(out,{itemId:created.id},false);
+   for(const quote of g.list('quotes').filter(row=>row.itemRequestId===out.id||row.itemId===`request:${out.id}`))g.update(quote,{itemId:created.id,itemRequestId:out.id},false);
+  }
+  return out;
+ }
+ if(path==='/items'&&method==='POST'){
+  g.admin();
+  const item=validateItem(g,b);
+  return g.create('items',{...itemFields(item),status:'active',ownerId:g.actor.employeeId||g.actor.id});
  }
  if(root==='items'&&p.id){
   const item=get(g,'items',p.id);
