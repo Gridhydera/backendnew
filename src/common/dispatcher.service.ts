@@ -17,6 +17,33 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import catalogue from '../../docs/Grid-Backend-API-Catalog.json';
 import definitions from '../../assets/report-definitions.json';
+const TODAY_KINDS=['roles','employees','leads','tasks','leave-requests','reporting-timings','attendance','holidays','attendance-regularisations','item-requests','inventory-movements','announcements','visits','offices','items','proposals','comp-off-claims','master:lead-stages','master:item-categories','master:item-subcategories','master:units','master:leave-types','master:task-priorities','master:states'];
+const DASHBOARD_KINDS=['roles','employees','leads','tasks','proposals','visits','leave-requests','reporting-timings','attendance','holidays','attendance-regularisations','comp-off-claims','item-requests','inventory-movements','master:lead-stages','master:states','master:leave-types'];
+const FORM_OPTION_KINDS=['roles','master:lead-types','master:lead-sources','master:lead-stages','master:plant-types','master:equipment-types','master:plant-equipment-mappings','master:fuels','master:units','master:brands','master:cylinder-types','master:retail-business-types','master:biomass-types'];
+const FIELD_SUMMARY_KINDS=['roles','settings','employees','visits','locations','leads','reporting-timings','attendance','holidays','leave-requests','attendance-regularisations'];
+
+function kindsForOperation(route:string,method:string,masterType?:string):string[]|null{
+ if(route==='/today'&&method==='GET')return TODAY_KINDS;
+ if(route==='/dashboard'&&method==='GET')return DASHBOARD_KINDS;
+ if(route==='/leads/form-options'&&method==='GET')return FORM_OPTION_KINDS;
+ if(route==='/leads/summary'&&method==='GET')return ['roles','employees','leads','master:lead-stages'];
+ if(route==='/leads'&&method==='GET')return ['roles','employees','leads'];
+ if(route==='/leads/check-duplicate'&&method==='GET')return ['roles','leads'];
+ if(route==='/leads/estimate-preview'&&method==='POST')return ['roles','price-bases','master:lead-types','master:units','master:fuels','master:equipment-types','master:cylinder-types','master:biomass-types'];
+ if(route==='/follow-ups'&&method==='GET')return ['roles','employees','tasks','leads'];
+ if((route==='/tasks'||route==='/tasks/calendar'||route==='/tasks/timeline')&&method==='GET')return ['roles','employees','tasks','leads','master:task-statuses','master:task-priorities'];
+ if(route==='/tasks/summary'&&method==='GET')return ['roles','employees','tasks','leads','master:task-statuses'];
+ if((route==='/tasks/{id}'&&method==='GET')||(route==='/tasks/{id}/read'&&method==='POST'))return ['roles','employees','tasks','leads'];
+ if((route==='/comments'||route==='/reminders')&&method==='GET')return ['roles','employees','comments','reminders','tasks','leads','vendors','proposals'];
+ if(['/employees','/offices','/roles','/users','/permissions/catalog'].includes(route)&&method==='GET')return ['roles','employees','offices'];
+ if(route==='/masters/types'&&method==='GET')return ['roles'];
+ if(route==='/masters/{masterType}'&&method==='GET'&&masterType)return ['roles','master:'+masterType];
+ if(route==='/settings/field-policy'&&method==='GET')return ['roles','settings'];
+ if((route==='/field/day-report'||route==='/field/performance')&&method==='GET')return FIELD_SUMMARY_KINDS;
+ if(route==='/field/live'&&method==='GET')return ['roles','employees','locations'];
+ return null;
+}
+
 @Injectable()
 export class DispatcherService{
  constructor(@Inject(AuthService) private auth:AuthService,@Inject(StoreService) private store:StoreService,@Inject(PrismaService) private db:PrismaService){}
@@ -47,7 +74,8 @@ export class DispatcherService{
   if(route.startsWith('/auth/'))return {data:await this.auth.handle(route,op.method,req,res)};
   const b=validateBody(op,req.body||{},req.params.masterType),p=req.params||{},q=req.query||{};
   const readOnly=op.method==='GET'||['/leads/estimate-preview','/proposals/calculation-preview','/proposals/sizing-preview'].includes(route);
-  return this.store.run(req.actor,!readOnly,async g=>{
+  const kinds=kindsForOperation(route,op.method,p.masterType);
+  return (this.store.run as any)(req.actor,!readOnly,async (g:Graph)=>{
    checkOperation(g,op);
    for(const key of ['fileId','photoFileId','signatureFileId','voiceFileId','avatarFileId','logoFileId']){
     if(b[key]&&route!=='/files')assertAccess(g,g.get('files',b[key]));
@@ -225,6 +253,6 @@ export class DispatcherService{
    }
    const output=redact(g,result);
    return output?.meta&&Array.isArray(output.data)?output:{data:output};
-  });
+  },kinds);
  }
 }

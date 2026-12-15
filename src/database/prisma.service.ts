@@ -13,6 +13,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit,OnModule
    host:url.hostname,port:Number(url.port||3306),
    user:decodeURIComponent(url.username),password:decodeURIComponent(url.password),
    database:decodeURIComponent(url.pathname.slice(1)),connectionLimit:10,
+   connectTimeout:Number(url.searchParams.get('connectTimeout')||10000),
    // MySQL 8 can require RSA key retrieval for caching_sha2_password. Keep it
    // opt-in for remote DBs; loopback development DBs can retrieve the key safely.
    allowPublicKeyRetrieval:loopback||url.searchParams.get('allowPublicKeyRetrieval')==='true'
