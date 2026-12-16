@@ -6,7 +6,7 @@ import {DispatcherService} from './common/dispatcher.service';
 import {JobsService} from './modules/workflows/jobs.service';
 import {featureModules} from './generated-modules';
 @Global()
-@Module({providers:[PrismaService,StoreService,AuthService,DispatcherService,JobsService],exports:[DispatcherService]})
+@Module({providers:[PrismaService,StoreService,AuthService,DispatcherService,JobsService],exports:[DispatcherService,AuthService]})
 class InfrastructureModule{}
 @Module({imports:[InfrastructureModule,...featureModules]})
 export class AppModule{}

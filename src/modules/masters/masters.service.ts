@@ -50,6 +50,7 @@ export function masterRequest(g:Graph,method:string,p:Data,b:Data,q:Data,path:st
   if(b.code&&b.code!==row.code&&g.rows.some(x=>x.id!==row.id&&JSON.stringify(x).includes(row.id)))throw new ConflictException('Referenced master code cannot change');
   const values={...row,...b};
   if(p.masterType==='plant-equipment-mappings')validateMapping(g,values,row.id);
+  if(p.masterType==='designations'&&values.departmentId)masterRef(g,'master:departments',values.departmentId,'Department');
   if(p.masterType==='fuels')validateFuel(g,values);
   if(p.masterType==='units')validateUnit(values);
   return g.update(row,b);
@@ -65,6 +66,7 @@ export function masterRequest(g:Graph,method:string,p:Data,b:Data,q:Data,path:st
   }
  }
  if(p.masterType==='fuels')validateFuel(g,b);
+ if(p.masterType==='designations'&&b.departmentId)masterRef(g,'master:departments',b.departmentId,'Department');
  if(p.masterType==='units')validateUnit(b);
  if(p.masterType==='item-subcategories')g.get('master:item-categories',b.categoryId);
  if(p.masterType==='tax-rates'&&(Number(b.percent)<0||Number(b.percent)>100))throw new BadRequestException('Tax rate must be 0–100');
