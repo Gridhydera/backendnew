@@ -34,7 +34,11 @@ export function dashboardData(g:Graph,q:Data={}){
  const rows=(kind:string)=>g.list(kind).filter(row=>canSee(g,row));
  const leads=rows('leads'),tasks=rows('tasks'),proposals=rows('proposals'),employees=rows('employees').filter(e=>e.active!==false),visits=rows('visits');
  const stages=g.list('master:lead-stages'),states=g.list('master:states'),leaveTypes=g.list('master:leave-types');
- const stageFor=(lead:Data)=>stages.find(stage=>stage.id===lead.stageId);
+ const stageById=new Map(stages.map(s=>[s.id,s]));
+ const stateById=new Map(states.map(s=>[s.id,s]));
+ const leaveTypeById=new Map(leaveTypes.map(t=>[t.id,t]));
+ const empById=new Map(employees.map(e=>[e.id,e]));
+ const stageFor=(lead:Data)=>stageById.get(lead.stageId);
  const isWon=(lead:Data)=>String(stageFor(lead)?.terminalOutcome||stageFor(lead)?.code||stageFor(lead)?.name||'').toLowerCase()==='won';
  const inRange=(value:any,from=selected.from,to=selected.to)=>{const date=datePart(value);return !!date&&date>=from&&date<=to;};
  const openLeads=leads.filter(lead=>!stageFor(lead)?.closesLead);
@@ -77,12 +81,12 @@ export function dashboardData(g:Graph,q:Data={}){
  const pendingItemRequests=rows('item-requests').filter(item=>item.status==='pending');
  const pendingInventory=rows('inventory-movements').filter(item=>['pending','requested'].includes(item.status));
  const approvals={leave:pendingLeaves.length,appeals:appeals.length,compOff:pendingCompOff.length,items:pendingItemRequests.length,inventory:pendingInventory.length};
- const upcomingLeaves=leaveRequests.filter(item=>['Approved','Re-approved'].includes(item.status)&&item.toDate>=current&&item.fromDate<=nextTwoWeeks).map(item=>({id:item.id,employee:employees.find(e=>e.id===item.employeeId)?.fullName||'Team member',leaveType:leaveTypes.find(type=>type.id===item.leaveTypeId)?.name||'Leave',fromDate:item.fromDate,toDate:item.toDate,days:number(item.days),outToday:item.fromDate<=current&&item.toDate>=current})).sort((a,b)=>a.fromDate.localeCompare(b.fromDate));
+ const upcomingLeaves=leaveRequests.filter(item=>['Approved','Re-approved'].includes(item.status)&&item.toDate>=current&&item.fromDate<=nextTwoWeeks).map(item=>({id:item.id,employee:empById.get(item.employeeId)?.fullName||'Team member',leaveType:leaveTypeById.get(item.leaveTypeId)?.name||'Leave',fromDate:item.fromDate,toDate:item.toDate,days:number(item.days),outToday:item.fromDate<=current&&item.toDate>=current})).sort((a,b)=>a.fromDate.localeCompare(b.fromDate));
  const team=employees.map(employee=>{
   const owned=created.filter(lead=>lead.ownerId===employee.id),ownedWon=won.filter(lead=>lead.ownerId===employee.id);
   const proposalsSent=sent.filter(proposal=>proposal.ownerId===employee.id).length;
   const employeeVisits=visits.filter(visit=>visit.employeeId===employee.id&&inRange(visit.checkInAt)).length;
-  return {id:employee.id,name:employee.fullName||employee.name||'Team member',state:states.find(state=>state.id===employee.stateId)?.name||employee.state||employee.stateName||'—',leads:owned.length,proposals:proposalsSent,won:ownedWon.length,winRate:owned.length?Math.round(ownedWon.length*100/owned.length):0,visits:employeeVisits};
+  return {id:employee.id,name:employee.fullName||employee.name||'Team member',state:stateById.get(employee.stateId)?.name||employee.state||employee.stateName||'—',leads:owned.length,proposals:proposalsSent,won:ownedWon.length,winRate:owned.length?Math.round(ownedWon.length*100/owned.length):0,visits:employeeVisits};
  }).filter(person=>person.leads||person.proposals||person.won||person.visits).sort((a,b)=>b.leads-a.leads||a.name.localeCompare(b.name)).slice(0,8);
  const taskOwnerIds=overdueTasks.flatMap(task=>task.assigneeIds||[task.ownerId]).filter((id):id is string=>Boolean(id));
  const followupOwnerIds=overdueFollowups.map(lead=>lead.ownerId).filter((id):id is string=>Boolean(id));

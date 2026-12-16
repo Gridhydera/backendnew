@@ -41,6 +41,42 @@ function kindsForOperation(route:string,method:string,masterType?:string):string
  if(route==='/settings/field-policy'&&method==='GET')return ['roles','settings'];
  if((route==='/field/day-report'||route==='/field/performance')&&method==='GET')return FIELD_SUMMARY_KINDS;
  if(route==='/field/live'&&method==='GET')return ['roles','employees','locations'];
+ if(route==='/vendors'&&method==='GET')return ['roles','employees','vendors','master:vendor-types','master:vendor-categories'];
+ if(route==='/vendors/{id}'&&method==='GET')return ['roles','employees','vendors'];
+ if(route==='/vendors/{id}/quotes'&&method==='GET')return ['roles','employees','vendors','quotes'];
+ if(route==='/vendors/{id}/documents'&&method==='GET')return ['roles','employees','vendors','vendor-documents'];
+ if(route==='/vendors/{id}/contacts'&&method==='GET')return ['roles','employees','vendors','vendor-contacts'];
+ if(route==='/vendors/{id}/bank-details'&&method==='GET')return ['roles','employees','vendors'];
+ if(route==='/vendors/{id}/performance'&&method==='GET')return ['roles','employees','vendors','purchase-orders','po-ratings'];
+ if(route==='/quotes/{id}'&&method==='GET')return ['roles','employees','vendors','quotes'];
+ if((route==='/items'||route==='/item-requests')&&method==='GET')return ['roles','employees','items','item-requests','master:item-categories','master:item-subcategories','master:units','master:tax-rates'];
+ if((route==='/items/{id}'||route==='/items/{id}/quotes'||route==='/items/{id}/requests'||route==='/items/{id}/stock')&&method==='GET')return ['roles','employees','items','quotes','item-requests','inventory-movements','reorder-levels','warehouses'];
+ if((route==='/inventory/summary'||route==='/inventory/stock'||route==='/inventory/serials')&&method==='GET')return ['roles','employees','items','inventory-movements','reorder-levels','warehouses'];
+ if((route==='/inventory/ledger'||route==='/inventory/movements/{id}'||route==='/inventory/serials/{serialId}/history')&&method==='GET')return ['roles','employees','items','inventory-movements','warehouses'];
+ if(route==='/inventory/reorder-levels'&&method==='GET')return ['roles','employees','items','reorder-levels','warehouses'];
+ if(route==='/inventory/customer-stock/{leadId}'&&method==='GET')return ['roles','employees','leads','items','inventory-movements'];
+ if((route==='/warehouses'||route==='/warehouses/{id}')&&method==='GET')return ['roles','employees','warehouses'];
+ if((route==='/purchase-orders'||route==='/purchase-orders/{id}')&&method==='GET')return ['roles','employees','purchase-orders','vendors','po-ratings'];
+ if((route==='/price-bases'||route==='/price-bases/effective'||route==='/price-bases/{id}')&&method==='GET')return ['roles','employees','price-bases'];
+ if((route==='/attendance'||route==='/attendance/summary')&&method==='GET')return ['roles','employees','reporting-timings','attendance','holidays','leave-requests','attendance-regularisations'];
+ if(route==='/comp-off/claims'&&method==='GET')return ['roles','employees','comp-off-claims'];
+ if((route==='/visits'||route==='/visits/{id}')&&method==='GET')return ['roles','employees','visits','leads'];
+ if(route==='/organisation/chart'&&method==='GET')return ['roles','employees','offices'];
+ if(route==='/notes'&&method==='GET')return ['roles','employees','notes'];
+ if(route==='/follow-up-rules'&&method==='GET')return ['roles','employees','follow-up-rules'];
+ if(route==='/priority-rules'&&method==='GET')return ['roles','employees','priority-rules'];
+ if(route==='/proposal-templates'&&method==='GET')return ['roles','employees','proposal-templates'];
+ if(route==='/document-templates'&&method==='GET')return ['roles','employees','document-templates'];
+ if(route==='/notification-templates'&&method==='GET')return ['roles','employees','notification-templates'];
+ if(['/settings/channels','/settings/leave-policy','/settings/notifications','/settings/numbering','/settings/organisation'].includes(route)&&method==='GET')return ['roles','settings','leave-policies'];
+ if((route==='/leads/{id}'||route==='/leads/{id}/estimate'||route==='/leads/{id}/score'||route==='/leads/{id}/timeline'||route==='/leads/{id}/tasks'||route==='/leads/{id}/follow-ups'||route==='/leads/{id}/contact-logs')&&method==='GET')return ['roles','employees','leads','tasks','follow-ups','contact-logs','price-bases','master:lead-stages','master:fuels','master:units','master:equipment-types','master:cylinder-types','master:biomass-types','master:lead-types'];
+ if(route==='/proposals'&&method==='GET')return ['roles','employees','leads','proposals','proposal-versions','proposal-templates'];
+ if((route==='/leave/requests'||route==='/leave/appeals'||route==='/leave/requests/{id}'||route==='/leave/balances'||route==='/leave/calendar'||route==='/leave/monthly-report')&&method==='GET')return ['roles','employees','leave-requests','holidays','leave-policies','comp-off-claims','master:leave-types'];
+ if(route==='/announcements'&&method==='GET')return ['roles','employees','announcements','announcement-recipients'];
+ if(route==='/notifications'&&method==='GET')return ['roles','employees','notifications'];
+ if(route==='/holidays'&&method==='GET')return ['roles','holidays'];
+ if(route==='/reporting-timings'&&method==='GET')return ['roles','employees','reporting-timings'];
+ if(route==='/activity'&&method==='GET')return ['roles','employees'];
  return null;
 }
 
@@ -70,7 +106,7 @@ export class DispatcherService{
    return {acknowledged:true,updated};
   }
   const publicAuth=['/auth/login','/auth/password/forgot','/auth/password/reset'];
-  if(!publicAuth.includes(route))await this.auth.authenticate(req);
+  if(!publicAuth.includes(route))await this.auth.authenticate(req,route==='/auth/me');
   if(route.startsWith('/auth/'))return {data:await this.auth.handle(route,op.method,req,res)};
   const b=validateBody(op,req.body||{},req.params.masterType),p=req.params||{},q=req.query||{};
   const readOnly=op.method==='GET'||['/leads/estimate-preview','/proposals/calculation-preview','/proposals/sizing-preview'].includes(route);

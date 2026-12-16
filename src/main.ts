@@ -9,6 +9,7 @@ import {randomUUID} from 'node:crypto';
 import {AppModule} from './app.module';
 import {PrismaService} from './database/prisma.service';
 import {preventPublicApiCaching} from './common/api-cache';
+import {compressJsonResponses} from './common/compression';
 function startupErrorDetails(error:any){
  const cause=error?.cause||error;
  const raw=String(cause?.message||error?.message||'Unknown startup error');
@@ -27,6 +28,7 @@ class Errors implements ExceptionFilter{
 export async function bootstrap(){
  const app=await NestFactory.create(AppModule,{logger:['error','warn'],rawBody:true});
  app.use('/api/v1',preventPublicApiCaching);
+ app.use('/api/v1',compressJsonResponses);
  app.use(cookieParser());app.use(helmet());app.useGlobalFilters(new Errors());
  const origins=(process.env.CORS_ORIGINS||'http://localhost:3000').split(',').map(x=>x.trim());
  app.enableCors({origin:origins,credentials:true});
