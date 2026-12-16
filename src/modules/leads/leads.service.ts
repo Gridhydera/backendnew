@@ -12,7 +12,7 @@ export function syncFollowUp(g:Graph,l:RecordRow,stageChanged=false){
  if(!l.followUpDate)return;
  const owner=l.ownerId||g.list('employees').find(x=>x.roleCode==='Manager')?.id||g.actor.employeeId||g.actor.id;
  for(const t of tasks)g.update(t,{dueDate:l.followUpDate,assigneeIds:[owner],ownerId:owner},false);
- if(!tasks.length)g.create('tasks',{title:(l.ownerId?'Follow up · ':'Assign an owner · ')+l.companyName,leadId:l.id,followUpOf:l.id,assigneeIds:[owner],ownerId:owner,dueDate:l.followUpDate,priorityBand:l.priorityBand||'Medium',status:'todo',automatic:true});
+ if(!tasks.length)g.create('tasks',{title:(l.ownerId?'Follow up · ':'Assign an owner · ')+l.companyName,leadId:l.id,followUpOf:l.id,assigneeIds:[owner],ownerId:owner,dueDate:l.followUpDate,priorityBand:l.priorityBand||'Medium',status:'todo',automatic:true,code:'TSK-'+String(g.list('tasks',undefined,true).length+1).padStart(5,'0')});
 }
 export function validateLead(g:Graph,b:Data,currentId?:string){
  if(typeof b.companyName==='string')b.companyName=b.companyName.trim();

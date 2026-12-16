@@ -16,6 +16,10 @@ export function checkOperation(g:Graph,op:Operation){
  if(root==='trash'&&write)throw new ForbiddenException('Trash operations require Admin');
  if(op.path.includes('bank-details'))throw new ForbiddenException('Bank-data permission required');
  const role=g.list('roles').find(r=>r.code===g.actor.roleCode||r.name===g.actor.roleCode);
+ if(root==='search'){
+  if(!role?.permissions?.some((p:any)=>p.actions?.includes('read')&&p.scope!=='none'))throw new ForbiddenException('No module permission assigned');
+  return;
+ }
  const permission=role?.permissions?.find((p:any)=>p.moduleCode===root)||role?.permissions?.find((p:any)=>p.moduleCode===routeRoot);
  if(!permission)throw new ForbiddenException('No module permission assigned');
  if(!permission.actions?.includes(action)||permission.scope==='none')throw new ForbiddenException();

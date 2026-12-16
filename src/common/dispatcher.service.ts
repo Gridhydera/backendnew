@@ -1,7 +1,8 @@
 import {Injectable,Inject,BadRequestException,ForbiddenException,ServiceUnavailableException,NotImplementedException} from '@nestjs/common';
 import {StoreService} from '../database/store.service';
 import {PrismaService} from '../database/prisma.service';
-import {hashToken,passwordHash} from '../modules/auth/auth.service';
+import {hashToken,passwordHash,isAllowedEmailDomain} from '../modules/auth/auth.service';
+import {readZohoConfig} from '../modules/auth/zoho-oidc.service';
 import {randomBytes} from 'node:crypto';
 import {verifyWebhook} from '../modules/workflows/provider-webhooks';
 import {AuthService} from '../modules/auth/auth.service';
@@ -35,7 +36,10 @@ function kindsForOperation(route:string,method:string,masterType?:string):string
  if(route==='/tasks/summary'&&method==='GET')return ['roles','employees','tasks','leads','master:task-statuses'];
  if((route==='/tasks/{id}'&&method==='GET')||(route==='/tasks/{id}/read'&&method==='POST'))return ['roles','employees','tasks','leads'];
  if((route==='/comments'||route==='/reminders')&&method==='GET')return ['roles','employees','comments','reminders','tasks','leads','vendors','proposals'];
- if(['/employees','/offices','/roles','/users','/permissions/catalog'].includes(route)&&method==='GET')return ['roles','employees','offices'];
+ if(['/employees','/users'].includes(route)&&method==='GET')return ['roles','employees','offices'];
+ if(route==='/offices'&&method==='GET')return ['roles','offices'];
+ if(route==='/roles'&&method==='GET')return ['roles'];
+ if(route==='/permissions/catalog'&&method==='GET')return ['roles'];
  if(route==='/masters/types'&&method==='GET')return ['roles'];
  if(route==='/masters/{masterType}'&&method==='GET'&&masterType)return ['roles','master:'+masterType];
  if(route==='/settings/field-policy'&&method==='GET')return ['roles','settings'];
@@ -57,14 +61,14 @@ function kindsForOperation(route:string,method:string,masterType?:string):string
  if(route==='/inventory/customer-stock/{leadId}'&&method==='GET')return ['roles','employees','leads','items','inventory-movements'];
  if((route==='/warehouses'||route==='/warehouses/{id}')&&method==='GET')return ['roles','employees','warehouses'];
  if((route==='/purchase-orders'||route==='/purchase-orders/{id}')&&method==='GET')return ['roles','employees','purchase-orders','vendors','po-ratings'];
- if((route==='/price-bases'||route==='/price-bases/effective'||route==='/price-bases/{id}')&&method==='GET')return ['roles','employees','price-bases'];
+ if((route==='/price-bases'||route==='/price-bases/effective'||route==='/price-bases/{id}')&&method==='GET')return ['roles','price-bases'];
  if((route==='/attendance'||route==='/attendance/summary')&&method==='GET')return ['roles','employees','reporting-timings','attendance','holidays','leave-requests','attendance-regularisations'];
  if(route==='/comp-off/claims'&&method==='GET')return ['roles','employees','comp-off-claims'];
  if((route==='/visits'||route==='/visits/{id}')&&method==='GET')return ['roles','employees','visits','leads'];
  if(route==='/organisation/chart'&&method==='GET')return ['roles','employees','offices'];
  if(route==='/notes'&&method==='GET')return ['roles','employees','notes'];
- if(route==='/follow-up-rules'&&method==='GET')return ['roles','employees','follow-up-rules'];
- if(route==='/priority-rules'&&method==='GET')return ['roles','employees','priority-rules'];
+ if(route==='/follow-up-rules'&&method==='GET')return ['roles','follow-up-rules'];
+ if(route==='/priority-rules'&&method==='GET')return ['roles','priority-rules'];
  if(route==='/proposal-templates'&&method==='GET')return ['roles','employees','proposal-templates'];
  if(route==='/document-templates'&&method==='GET')return ['roles','employees','document-templates'];
  if(route==='/notification-templates'&&method==='GET')return ['roles','employees','notification-templates'];
@@ -78,6 +82,38 @@ function kindsForOperation(route:string,method:string,masterType?:string):string
  if(route==='/reporting-timings'&&method==='GET')return ['roles','employees','reporting-timings'];
  if(route==='/activity'&&method==='GET')return ['roles','employees'];
  return null;
+}
+
+function validateEmployeeHierarchy(g:Graph,employeeId:string|null,b:Data,existing?:Data){
+ if(b.reportingManagerId){
+  const manager=g.get('employees',b.reportingManagerId);
+  if(manager.active===false)throw new BadRequestException('Reporting manager must be an active employee');
+  if(employeeId&&manager.id===employeeId)throw new BadRequestException('An employee cannot report to themselves');
+  const mgrRole=manager.roleId?g.list('roles').find(r=>r.id===manager.roleId):undefined;
+  if(mgrRole&&mgrRole.code!=='Admin'&&mgrRole.name!=='Admin'&&Array.isArray(mgrRole.permissions)&&!mgrRole.permissions.some((p:any)=>p.scope==='team'||p.scope==='all')){
+   throw new BadRequestException('Reporting manager role must allow team or organisation visibility');
+  }
+  if(employeeId){
+   const visited=new Set<string>([employeeId]);
+   let cursor:any=manager;
+   while(cursor?.reportingManagerId){
+    if(visited.has(cursor.reportingManagerId))throw new BadRequestException('Circular reporting relationship is not allowed');
+    visited.add(cursor.reportingManagerId);
+    cursor=g.list('employees').find(e=>e.id===cursor.reportingManagerId);
+   }
+  }
+ }
+ if(b.departmentId)g.get('master:departments',b.departmentId);
+ if(b.designationId)g.get('master:designations',b.designationId);
+ if(b.employmentTypeId)g.get('master:employment-types',b.employmentTypeId);
+ const effectiveDesigId=b.designationId!==undefined?b.designationId:existing?.designationId;
+ const effectiveDeptId=b.departmentId!==undefined?b.departmentId:existing?.departmentId;
+ if(effectiveDesigId){
+  const desig=g.get('master:designations',effectiveDesigId);
+  if(desig.departmentId&&desig.departmentId!==effectiveDeptId){
+   throw new BadRequestException('Selected designation does not belong to the selected department');
+  }
+ }
 }
 
 @Injectable()
@@ -125,15 +161,22 @@ export class DispatcherService{
     if(g.list('employees').some((employee:any)=>String(employee.workEmail||'').toLowerCase()===email))throw new BadRequestException('An employee with this work email already exists');
     const code=typeof employeeCode==='string'?employeeCode.trim():'';
     if(code&&g.list('employees',undefined,true).some((employee:any)=>employee.code===code))throw new BadRequestException('Employee code is already in use');
-    if(canSignIn&&!password)throw new BadRequestException('Enter a password to enable sign-in');
+    const authMode=readZohoConfig().authMode;
+    if(canSignIn&&!password&&authMode!=='zoho_only')throw new BadRequestException('Enter a password to enable sign-in');
     if(password&&!canSignIn)throw new BadRequestException('Enable sign-in before setting a password');
+    if(canSignIn){
+     const settings=await this.auth.getSignInSettings(g.actor.organizationId);
+     if(!isAllowedEmailDomain(email,settings.allowedDomains))throw new BadRequestException(`Work email must belong to an allowed domain (${settings.allowedDomains.join(', ')})`);
+    }
     const existingAccount=await g.transaction.user.findUnique({where:{email}});
     if(existingAccount)throw new BadRequestException('This email already has a Grid account');
+    validateEmployeeHierarchy(g,null,employeeFields);
     const employee=g.create('employees',{...employeeFields,code:code||null});
     if(!g.list('reporting-timings').some(t=>t.employeeId===employee.id))g.create('reporting-timings',{employeeId:employee.id,ownerId:employee.id,startTime:'09:30',endTime:'18:30',graceMinutes:15,workingDays:[1,2,3,4,5,6],effectiveFrom:today(g.timezone)});
     if(canSignIn){
      const role=g.get('roles',employee.roleId);
-     await g.transaction.user.create({data:{email,fullName:employee.fullName,organizationId:g.actor.organizationId,employeeId:employee.id,passwordHash:passwordHash(password),roleCode:role.code||role.name,active:true}});
+     const effectiveHash=password?passwordHash(password):passwordHash(randomBytes(32).toString('hex'));
+     await g.transaction.user.create({data:{email,fullName:employee.fullName,organizationId:g.actor.organizationId,employeeId:employee.id,passwordHash:effectiveHash,roleCode:role.code||role.name,active:true}});
     }
     result=employee;
    }else if(route==='/users'&&op.method==='GET'){
@@ -254,6 +297,7 @@ export class DispatcherService{
     g.admin();const employee=g.get('employees',p.id);const user=await g.transaction.user.findFirst({where:{organizationId:g.actor.organizationId,employeeId:p.id}});
     if(!user)throw new BadRequestException('Employee does not have an account');
     const role=g.get('roles',b.roleId);changedVersion(employee,b);
+    validateEmployeeHierarchy(g,employee.id,b,employee);
     if(user.roleCode==='Admin'&&(b.active===false||(role.code||role.name)!=='Admin')){
      const count=await g.transaction.user.count({where:{organizationId:g.actor.organizationId,roleCode:'Admin',active:true}});
      if(count<=1)throw new BadRequestException('Keep at least one active Admin');
@@ -282,7 +326,10 @@ export class DispatcherService{
     const kind=route.startsWith('/proposals')?'proposals':route.startsWith('/purchase-orders')?'purchase-orders':'inventory-movements';
     const r=g.get(kind,p.id);assertAccess(g,r);
     result=await exportFile(g,r.code||r.challanNumber||kind,[redact(Object.assign(Object.create(g),{actor:{...g.actor,roleCode:'Member'}}),r)],b.format||'pdf');
-   }else result=execute(g,op,p,b,q);
+   }else{
+    if(route==='/employees/{id}'&&op.method==='PATCH')validateEmployeeHierarchy(g,p.id,b,g.get('employees',p.id));
+    result=execute(g,op,p,b,q);
+   }
    if(op.method==='POST'){
     if(result?.kind==='jobs')res.status(202);
     else if(op.response.includes('(201)')||/^\/(leads|tasks|vendors|items|employees|offices|warehouses|roles|announcements|comments|proposals|proposal-templates|document-templates|notification-templates|notes|reminders|price-bases|priority-rules|holidays|item-requests|purchase-orders)$/.test(route))res.status(201);

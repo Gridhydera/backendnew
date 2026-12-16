@@ -1,11 +1,12 @@
-import {Controller,Inject,Module,Get,Post,Patch,Put,Delete,Req,Res,UseInterceptors,HttpCode} from '@nestjs/common';
+import {Controller,Inject,Module,Get,Post,Patch,Put,Delete,Req,Res,Body,UseInterceptors,HttpCode,ForbiddenException} from '@nestjs/common';
 import {FileInterceptor} from '@nestjs/platform-express';
 import {ApiTags,ApiOperation,ApiBody,ApiParam,ApiQuery,ApiResponse,ApiConsumes} from '@nestjs/swagger';
 import {DispatcherService} from '../../common/dispatcher.service';
+import {AuthService} from '../auth/auth.service';
 @ApiTags("Roles, offices, timing and organisation settings")
 @Controller('api/v1')
 export class RolesOfficesTimingAndOrganisationSettingsController {
- constructor(@Inject(DispatcherService) private dispatcher:DispatcherService){}
+ constructor(@Inject(DispatcherService) private dispatcher:DispatcherService,@Inject(AuthService) private auth:AuthService){}
  @ApiOperation({summary:'/api/v1/users',description:'Paginated employee account access list | Admin'})
  @ApiResponse({status:200,description:'Employees with linked account, assigned role, status and manager/office references'})
  @ApiQuery({name:'page',required:false,type:'number'})
@@ -269,6 +270,21 @@ export class RolesOfficesTimingAndOrganisationSettingsController {
  @ApiBody({"schema":{"type":"object","description":"Path: id; Body: editable name*, description, baseRoleId fields + version*","properties":{"name":{"type":"string"},"description":{"type":"string"},"baseRoleId":{"type":"string"},"version":{"type":"integer"}},"required":["version"],"additionalProperties":false}})
  @Patch("roles/:id")
  async operation30(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Roles, offices, timing and organisation settings","method":"PATCH","path":"/api/v1/roles/{id}","fields":"Path: id; Body: editable name*, description, baseRoleId fields + version*","response":"Role","access":"Admin"},req,res);}
+ @Get("settings/signin")
+ async getSignInSettings(@Req() req:any){
+  await this.auth.authenticate(req,false);
+  if(req.actor?.roleCode!=='Admin')throw new ForbiddenException('Admin access required');
+  const settings=await this.auth.getSignInSettings(req.actor.organizationId);
+  const cfg=await this.auth.publicAuthConfig();
+  return {data:{signInWith:cfg.authMode==='zoho_only'?'Zoho only':'Zoho + Admin fallback',authMode:cfg.authMode,zohoConfigured:cfg.zohoConfigured,zohoAccountsUrl:cfg.zohoAccountsUrl,allowedDomains:settings.allowedDomains,webIdleMinutes:settings.webIdleMinutes}};
+ }
+ @Put("settings/signin")
+ async updateSignInSettings(@Req() req:any,@Body() body:any){
+  await this.auth.authenticate(req,false);
+  if(req.actor?.roleCode!=='Admin')throw new ForbiddenException('Admin access required');
+  const saved=await this.auth.saveSignInSettings(req.actor.organizationId,req.actor.id,body?.allowedDomains,body?.webIdleMinutes);
+  return {data:saved};
+ }
 }
 @Module({controllers:[RolesOfficesTimingAndOrganisationSettingsController]})
 export class RolesOfficesTimingAndOrganisationSettingsModule {}

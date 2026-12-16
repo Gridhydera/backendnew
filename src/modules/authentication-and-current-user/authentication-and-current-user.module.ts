@@ -1,11 +1,12 @@
-import {Controller,Inject,Module,Get,Post,Patch,Put,Delete,Req,Res,UseInterceptors,HttpCode} from '@nestjs/common';
+import {Controller,Inject,Module,Get,Post,Patch,Put,Delete,Req,Res,Query,Body,UseInterceptors,HttpCode,BadRequestException} from '@nestjs/common';
 import {FileInterceptor} from '@nestjs/platform-express';
 import {ApiTags,ApiOperation,ApiBody,ApiParam,ApiQuery,ApiResponse,ApiConsumes} from '@nestjs/swagger';
 import {DispatcherService} from '../../common/dispatcher.service';
+import {AuthService} from '../auth/auth.service';
 @ApiTags("Authentication and current user")
 @Controller('api/v1')
 export class AuthenticationAndCurrentUserController {
- constructor(@Inject(DispatcherService) private dispatcher:DispatcherService){}
+ constructor(@Inject(DispatcherService) private dispatcher:DispatcherService,@Inject(AuthService) private auth:AuthService){}
  @ApiOperation({"summary":"/api/v1/auth/password/forgot","description":"email* | Public for login/reset; otherwise signed-in user"})
  @ApiResponse({"status":200,"description":"Generic accepted response"})
  @ApiBody({"schema":{"type":"object","description":"email*","properties":{"email":{"type":"string"}},"required":["email"],"additionalProperties":false}})
@@ -49,6 +50,36 @@ export class AuthenticationAndCurrentUserController {
  @ApiResponse({"status":200,"description":"Session revoked (204)"})
  @Delete("auth/sessions/:id")
  async operation7(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Authentication and current user","method":"DELETE","path":"/api/v1/auth/sessions/{id}","fields":"Path: id","response":"Session revoked (204)","access":"Public for login/reset; otherwise signed-in user"},req,res);}
+ @Get("auth/config")
+ async authConfig(){return {data:await this.auth.publicAuthConfig()};}
+ @Get("auth/zoho/start")
+ async zohoStart(@Query('platform') platform:string,@Query('returnTo') returnTo:string,@Res() res:any){
+  try{
+   const {url,cookieValue,cfg}=await this.auth.startZohoAuth(platform,returnTo);
+   res.cookie('grid_oauth',cookieValue,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'lax',domain:cfg.cookieDomain,path:'/',maxAge:10*60_000});
+   return res.redirect(302,url);
+  }catch(e:any){
+   throw new BadRequestException(e?.message||'Zoho OAuth is not configured');
+  }
+ }
+ @Get("auth/zoho/callback")
+ async zohoCallback(@Query() query:any,@Req() req:any,@Res() res:any){
+  const result=await this.auth.completeZohoCallback(query,req.cookies?.grid_oauth,{ip:req.ip,userAgent:req.headers?.['user-agent']});
+  res.clearCookie('grid_oauth',{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'lax',domain:result.cfg.cookieDomain,path:'/'});
+  if(!result.ok){
+   const params=new URLSearchParams({error:result.reason,domain:result.domain,...(result.email?{email:result.email}:{})});
+   const target=result.platform==='APP'?`${result.cfg.appRedirectUri}?${params}`:`${result.cfg.webUrl}/login?${params}`;
+   return res.redirect(302,target);
+  }
+  if(result.platform==='APP'){
+   return res.redirect(302,`${result.cfg.appRedirectUri}?${new URLSearchParams({ticket:result.ticket!})}`);
+  }
+  res.cookie('grid_session',result.token,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:process.env.NODE_ENV==='production'?'none':'lax',domain:result.cfg.cookieDomain,path:'/',maxAge:result.ttlMs});
+  return res.redirect(302,`${result.cfg.webUrl}${result.returnTo}`);
+ }
+ @Post("auth/app/exchange")
+ @HttpCode(200)
+ async exchangeAppTicket(@Body('ticket') ticket:string){return {data:await this.auth.exchangeAppTicket(ticket)};}
 }
 @Module({controllers:[AuthenticationAndCurrentUserController]})
 export class AuthenticationAndCurrentUserModule {}
