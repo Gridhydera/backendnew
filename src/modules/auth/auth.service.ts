@@ -224,7 +224,8 @@ export class AuthService{
     this.db.resource.findMany({where:{organizationId:u.organizationId,kind:'roles',deletedAt:null},select:{code:true,data:true}}),
    ]);
    await this.logAuthEvent(u.organizationId,u.id,'SIGN_IN',{provider:'password',platform:'WEB',email});
-   res.cookie('grid_session',token,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:process.env.NODE_ENV==='production'?'none':'lax',path:'/',maxAge:ttlMs});
+   const production=process.env.NODE_ENV==='production';
+   res.cookie('grid_session',token,{httpOnly:true,secure:production,sameSite:production?'none':'lax',path:'/',maxAge:ttlMs});
    const publicUser={id:u.id,email:u.email,fullName:u.fullName,roleCode:u.roleCode,employeeId:u.employeeId,organizationId:u.organizationId};
    return {user:await this.identityFromUser(publicUser,roleRows),csrfToken:csrf};
   }
