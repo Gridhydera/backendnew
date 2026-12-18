@@ -74,7 +74,7 @@ export class AuthService{
  verifyOAuthCookie(raw?:string):Record<string,any>|null{
   if(!raw||typeof raw!=='string')return null;
   const [body,sig]=raw.split('.');
-  if(!body||!sig)return null;
+  if(!body||!sig||raw.split('.').length!==2)return null;
   const cfg=this.authConfig();
   const expected=createHmac('sha256',cfg.stateSecret).update(body).digest('base64url');
   const a=Buffer.from(sig),b=Buffer.from(expected);
@@ -83,6 +83,10 @@ export class AuthService{
    const parsed=JSON.parse(Buffer.from(body,'base64url').toString('utf8'));
    return typeof parsed?.exp==='number'&&parsed.exp>Date.now()?parsed:null;
   }catch{return null;}
+ }
+ webSessionCookieOptions(){
+  const cfg=this.authConfig(),production=process.env.NODE_ENV==='production';
+  return {httpOnly:true,secure:production,sameSite:production?'none' as const:'lax' as const,domain:cfg.cookieDomain,path:'/'};
  }
  async publicAuthConfig(){
   const cfg=this.authConfig();
@@ -101,7 +105,7 @@ export class AuthService{
   const state=randomBytes(16).toString('base64url');
   const nonce=randomBytes(16).toString('base64url');
   const {codeVerifier,codeChallenge}=generatePkcePair();
-  const safeReturnTo=returnTo&&returnTo.startsWith('/')&&!returnTo.startsWith('//')?returnTo:'/today';
+  const safeReturnTo=typeof returnTo==='string'&&returnTo.startsWith('/')&&!returnTo.startsWith('//')&&!/[\\\x00-\x20]/.test(returnTo)?returnTo:'/today';
   const cookieValue=this.signOAuthCookie({
    state,
    nonce,
@@ -125,17 +129,17 @@ export class AuthService{
   const org=this.db?.organization?.findFirst?await this.db.organization.findFirst({select:{id:true}}):null;
   const settings=await this.getSignInSettings(org?.id);
   const defaultDomain=settings.allowedDomains[0]||'clearenergy.ai';
+  if(!statePayload||typeof query.state!=='string'||query.state!==statePayload.state||(!query.error&&typeof query.code!=='string')){
+   await this.logAuthEvent(org?.id||'','anonymous','OAUTH_CALLBACK_INVALID',{provider:'zoho',platform,reason:'expired_or_invalid_state'});
+   return {ok:false as const,reason:'expired',platform,domain:defaultDomain,cfg};
+  }
   if(query.error){
    await this.logAuthEvent(org?.id||'','anonymous','SIGN_IN_REFUSED',{provider:'zoho',platform,reason:query.error==='access_denied'?'cancelled':'failed'});
    return {ok:false as const,reason:query.error==='access_denied'?'cancelled':'failed',platform,domain:defaultDomain,cfg};
   }
-  if(!statePayload||!query.code||query.state!==statePayload.state){
-   await this.logAuthEvent(org?.id||'','anonymous','OAUTH_CALLBACK_INVALID',{provider:'zoho',platform,reason:'expired_or_invalid_state'});
-   return {ok:false as const,reason:'expired',platform,domain:defaultDomain,cfg};
-  }
   let identity:ZohoIdentity;
   try{
-   identity=await oidcService.identityFromCode(query.code,statePayload.nonce,statePayload.codeVerifier,cfg);
+   identity=await oidcService.identityFromCode(query.code!,statePayload.nonce,statePayload.codeVerifier,cfg);
   }catch{
    await this.logAuthEvent(org?.id||'','anonymous','OAUTH_CALLBACK_INVALID',{provider:'zoho',platform,reason:'token_exchange_or_verification_failed'});
    return {ok:false as const,reason:'failed',platform,domain:defaultDomain,cfg};
@@ -224,8 +228,7 @@ export class AuthService{
     this.db.resource.findMany({where:{organizationId:u.organizationId,kind:'roles',deletedAt:null},select:{code:true,data:true}}),
    ]);
    await this.logAuthEvent(u.organizationId,u.id,'SIGN_IN',{provider:'password',platform:'WEB',email});
-   const production=process.env.NODE_ENV==='production';
-   res.cookie('grid_session',token,{httpOnly:true,secure:production,sameSite:production?'none':'lax',path:'/',maxAge:ttlMs});
+   res.cookie('grid_session',token,{...this.webSessionCookieOptions(),maxAge:ttlMs});
    const publicUser={id:u.id,email:u.email,fullName:u.fullName,roleCode:u.roleCode,employeeId:u.employeeId,organizationId:u.organizationId};
    return {user:await this.identityFromUser(publicUser,roleRows),csrfToken:csrf};
   }
@@ -271,7 +274,7 @@ export class AuthService{
   if(path==='/auth/logout'){
    if(req.cookies?.grid_session)await this.db.session.deleteMany({where:{tokenHash:hashToken(req.cookies.grid_session)}});
    await this.logAuthEvent(actor.organizationId,actor.id,'SIGN_OUT',{email:actor.email});
-   res.clearCookie('grid_session',{path:'/'});
+   res.clearCookie('grid_session',this.webSessionCookieOptions());
    return {loggedOut:true};
   }
   if(path==='/auth/sessions')return this.db.session.findMany({where:{userId:actor.id},select:{id:true,createdAt:true,expiresAt:true}});
@@ -281,7 +284,7 @@ export class AuthService{
    const user=await this.db.user.findUniqueOrThrow({where:{id:actor.id}});
    if(!passwordMatches(body.currentPassword||'',user.passwordHash))throw new UnauthorizedException('Current password is incorrect');
    await this.db.$transaction([this.db.user.update({where:{id:actor.id},data:{passwordHash:passwordHash(body.newPassword||'')}}),this.db.session.deleteMany({where:{userId:actor.id}})]);
-   res.clearCookie('grid_session',{path:'/'});return {changed:true};
+   res.clearCookie('grid_session',this.webSessionCookieOptions());return {changed:true};
   }
  }
  async authenticate(req:any,includeRoles=false){

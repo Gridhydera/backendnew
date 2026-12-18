@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSign, generateKeyPairSync } from 'node:crypto';
-import { AuthService, hashToken, isAllowedEmailDomain } from '../src/modules/auth/auth.service';
-import { ZohoOidcService, generatePkcePair } from '../src/modules/auth/zoho-oidc.service';
+import { AuthService, hashToken, isAllowedEmailDomain, passwordHash } from '../src/modules/auth/auth.service';
+import { ZohoOidcService, generatePkcePair, readZohoConfig, isZohoConfigured } from '../src/modules/auth/zoho-oidc.service';
 
 function makeSignedIdToken(privateKey: any, kid: string, payload: Record<string, any>) {
   const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid })).toString('base64url');
-  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const body = Buffer.from(JSON.stringify({ sub: 'zoho-subject', iat: Math.floor(Date.now()/1000), ...payload })).toString('base64url');
   const signer = createSign('RSA-SHA256');
   signer.update(`${header}.${body}`);
   signer.end();
@@ -244,4 +244,98 @@ test('Phase 5: Zoho OIDC PKCE flow, exact domain check, account checks, and audi
   delete process.env.GRID_AUTH_MODE;
   assert.ok(generatePkcePair().codeChallenge);
   assert.ok(hashToken('x'));
+});
+
+function withEnv(t: any, values: Record<string, string | undefined>) {
+  const before = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+  for (const [key, value] of Object.entries(values)) value === undefined ? delete process.env[key] : process.env[key] = value;
+  t.after(() => { for (const [key, value] of Object.entries(before)) value === undefined ? delete process.env[key] : process.env[key] = value; });
+}
+
+test('OAuth configuration supports canonical aliases without exposing secrets and requires production state signing', (t) => {
+  withEnv(t, { NODE_ENV:'production', FRONTEND_URL:'https://gridv2.clearenergy.ai', WEB_URL:'http://legacy.invalid', ZOHO_ACCOUNTS_URL:'https://accounts.zoho.in', ZOHO_ACCOUNTS_BASE_URL:'https://accounts.zoho.com', ZOHO_CLIENT_ID:'test-client', ZOHO_CLIENT_SECRET:'test-secret', ZOHO_REDIRECT_URI:'https://gridv2api.clearenergy.ai/api/v1/auth/zoho/callback', AUTH_STATE_SECRET:undefined });
+  assert.equal(readZohoConfig().webUrl, 'https://gridv2.clearenergy.ai');
+  assert.equal(readZohoConfig().accountsBaseUrl, 'https://accounts.zoho.in');
+  assert.equal(isZohoConfigured(), false);
+  process.env.AUTH_STATE_SECRET = 'a-test-only-stable-signing-secret-longer-than-32';
+  assert.equal(isZohoConfigured(), true);
+});
+
+test('Signed OAuth state rejects expiry, tampering, extra segments and unsigned cancellation', async (t) => {
+  withEnv(t, { AUTH_STATE_SECRET:'a-test-only-stable-signing-secret-longer-than-32' });
+  const {db,sessions} = makeMockDb(); const auth = new AuthService(db);
+  const expired = auth.signOAuthCookie({state:'valid', exp:Date.now()-1});
+  assert.equal(auth.verifyOAuthCookie(expired), null);
+  const cookie = auth.signOAuthCookie({state:'valid', nonce:'nonce', codeVerifier:'verifier', exp:Date.now()+60000});
+  assert.equal(auth.verifyOAuthCookie(cookie+'extra'), null);
+  assert.equal(auth.verifyOAuthCookie(cookie+'.extra'), null);
+  const cancelled = await auth.completeZohoCallback({error:'access_denied',state:'valid'},cookie,{});
+  assert.equal(cancelled.ok,false); assert.equal((cancelled as any).reason,'cancelled');
+  const forged = await auth.completeZohoCallback({error:'access_denied',state:'wrong'},cookie,{});
+  assert.equal((forged as any).reason,'expired');
+  assert.equal(sessions.length,0);
+});
+
+test('OIDC validates signed subject, expiry, issuer, audience, nonce, azp and issued-at claims', async () => {
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', {modulusLength:2048});
+  const jwk = {...publicKey.export({format:'jwk'}), kid:'security-key',use:'sig',alg:'RS256'};
+  const oidc = new ZohoOidcService((async () => new Response(JSON.stringify({keys:[jwk]}))) as typeof fetch);
+  const issuer = 'https://accounts.zoho.in', now = Math.floor(Date.now()/1000);
+  const valid = {iss:issuer,aud:'client',nonce:'nonce',exp:now+300,sub:'subject',iat:now,email:'emp@clearenergy.ai',email_verified:true};
+  const verify = (changes:Record<string,any>) => oidc.verifyIdToken(makeSignedIdToken(privateKey,'security-key',{...valid,...changes}),issuer+'/oauth/v2/keys',issuer,'client','nonce');
+  assert.equal((await verify({})).sub,'subject');
+  for (const changes of [{exp:now-120},{iss:'https://attacker.invalid'},{aud:'other-client'},{nonce:'other-nonce'},{sub:''},{iat:now+120},{azp:'other-client'},{aud:['client','other-client']},{nbf:now+120}]) await assert.rejects(() => verify(changes));
+  const badSignature=makeSignedIdToken(privateKey,'security-key',valid).split('.');
+  badSignature[2]=Buffer.from('invalid-signature').toString('base64url');
+  await assert.rejects(() => oidc.verifyIdToken(badSignature.join('.'),issuer+'/oauth/v2/keys',issuer,'client','nonce'), /signature/);
+});
+
+test('Discovery cannot redirect token exchange or JWKS to another origin', async () => {
+  const cfg={...readZohoConfig(),accountsBaseUrl:'https://accounts.zoho.in'};
+  const oidc=new ZohoOidcService((async()=>new Response(JSON.stringify({issuer:cfg.accountsBaseUrl,authorization_endpoint:cfg.accountsBaseUrl+'/oauth/v2/auth',token_endpoint:'https://attacker.invalid/token',jwks_uri:cfg.accountsBaseUrl+'/oauth/v2/keys'}))) as typeof fetch);
+  await assert.rejects(()=>oidc.discovery(cfg),/Untrusted Zoho endpoint/);
+  await assert.rejects(()=>oidc.discovery({...cfg,accountsBaseUrl:'http://127.0.0.1'}),/Invalid Zoho accounts origin/);
+});
+
+test('Userinfo email must belong to the verified ID-token subject; token errors stay sanitized', async () => {
+  const {publicKey,privateKey}=generateKeyPairSync('rsa',{modulusLength:2048});
+  const issuer='https://accounts.zoho.in'; let tokenFailure=false;
+  const cfg={...readZohoConfig(),accountsBaseUrl:issuer,clientId:'client',clientSecret:'NEVER_RETURN_SECRET',redirectUri:'http://localhost:4001/api/v1/auth/zoho/callback'};
+  const oidc=new ZohoOidcService((async(url:any,init:any)=>{
+    if(String(url).endsWith('openid-configuration'))return new Response(JSON.stringify({issuer,authorization_endpoint:issuer+'/oauth/v2/auth',token_endpoint:issuer+'/oauth/v2/token',jwks_uri:issuer+'/oauth/v2/keys',userinfo_endpoint:issuer+'/oauth/v2/userinfo'}));
+    if(String(url).endsWith('/keys'))return new Response(JSON.stringify({keys:[{...publicKey.export({format:'jwk'}),kid:'k',alg:'RS256'}]}));
+    if(String(url).endsWith('/token')){
+      assert.equal(String(url).includes(cfg.clientSecret),false);
+      assert.equal(init.body.get('client_secret'),cfg.clientSecret);
+      assert.equal(init.redirect,'error'); assert.ok(init.signal);
+      if(tokenFailure)return new Response(JSON.stringify({error:'NEVER_RETURN_SECRET'}),{status:400});
+      return new Response(JSON.stringify({id_token:makeSignedIdToken(privateKey,'k',{iss:issuer,aud:'client',nonce:'nonce',exp:Math.floor(Date.now()/1000)+300,email:undefined}),access_token:'NEVER_RETURN_ACCESS_TOKEN'}));
+    }
+    return new Response(JSON.stringify({sub:'a-different-subject',email:'emp@clearenergy.ai',email_verified:true}));
+  }) as typeof fetch);
+  await assert.rejects(()=>oidc.identityFromCode('code','nonce','verifier',cfg),/subject mismatch/);
+  tokenFailure=true;
+  await assert.rejects(()=>oidc.identityFromCode('code','nonce','verifier',cfg),(error:Error)=>error.message==='Zoho token exchange failed');
+});
+
+test('Password login still establishes the existing scoped session, bootstraps CSRF and logs out', async (t) => {
+  withEnv(t,{GRID_AUTH_MODE:'hybrid',NODE_ENV:'production',COOKIE_DOMAIN:'.clearenergy.ai'});
+  const {db,users,sessions}=makeMockDb(); const auth=new AuthService(db);
+  users[1].passwordHash=passwordHash('test-password-123');
+  const cookies:any[]=[]; const cleared:any[]=[];
+  const res:any={cookie:(...args:any[])=>cookies.push(args),clearCookie:(...args:any[])=>cleared.push(args)};
+  const result=await auth.handle('/auth/login','POST',{body:{email:'EMP@clearenergy.ai',password:'test-password-123'}},res);
+  assert.ok(result && 'user' in result && result.user);
+  assert.equal(result.user.id,'u-emp'); assert.equal(result.user.roleCode,'Member');
+  assert.equal(cookies[0][0],'grid_session'); assert.equal(cookies[0][2].httpOnly,true); assert.equal(cookies[0][2].secure,true);
+  assert.equal(sessions[0].tokenHash,hashToken(cookies[0][1]));
+  const req:any={cookies:{grid_session:cookies[0][1]},headers:{},method:'GET',query:{bootstrapCsrf:'1'}};
+  await auth.authenticate(req, false);
+  const current=await auth.handle('/auth/me','GET',req,res);
+  assert.ok(current && 'id' in current && 'csrfToken' in current && typeof current.csrfToken === 'string');
+  assert.equal(current.id,'u-emp'); assert.ok(current.csrfToken);
+  assert.equal(sessions[0].csrfHash,hashToken(current.csrfToken));
+  await auth.handle('/auth/logout','POST',{...req,method:'POST',headers:{'x-csrf-token':current.csrfToken}},res);
+  assert.equal(sessions.length,0); assert.equal(cleared[0][1].domain,'.clearenergy.ai');
+  await assert.rejects(()=>auth.authenticate(req,false));
 });
