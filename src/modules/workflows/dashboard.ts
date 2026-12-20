@@ -62,7 +62,7 @@ export function dashboardData(g:Graph,q:Data={}){
  for(const lead of created){const item=months.find(month=>month.key===monthKey(datePart(lead.createdAt)));if(item){item.created++;item.saving+=number(lead.calculation?.monthlySavings??lead.monthlySavings)*12;}}
  for(const lead of won){const item=months.find(month=>month.key===monthKey(datePart(lead.wonAt||lead.updatedAt)));if(item)item.won++;}
  for(const proposal of sent){const item=months.find(month=>month.key===monthKey(datePart(proposalDate(proposal))));if(item)item.proposals++;}
- const pipelineByStage=stages.filter(stage=>stage.active!==false).map(stage=>({id:stage.id,name:stage.name||stage.code,count:leads.filter(lead=>lead.stageId===stage.id).length})).filter(stage=>stage.count||!stage.name).sort((a,b)=>number(stages.find(x=>x.id===a.id)?.sortOrder)-number(stages.find(x=>x.id===b.id)?.sortOrder));
+ const pipelineByStage=stages.filter(stage=>stage.active!==false).map(stage=>({id:stage.id,name:stage.name||stage.code,count:leads.filter(lead=>lead.stageId===stage.id).length})).sort((a,b)=>number(stages.find(x=>x.id===a.id)?.sortOrder)-number(stages.find(x=>x.id===b.id)?.sortOrder));
  const overdueTasks=tasks.filter(task=>task.status!=='done'&&datePart(task.dueDate)&&datePart(task.dueDate)<current);
  const overdueFollowups=openLeads.filter(lead=>datePart(lead.followUpDate)&&datePart(lead.followUpDate)<current);
  const activeTasks=tasks.filter(task=>task.status!=='done');
@@ -86,7 +86,7 @@ export function dashboardData(g:Graph,q:Data={}){
   const owned=created.filter(lead=>lead.ownerId===employee.id),ownedWon=won.filter(lead=>lead.ownerId===employee.id);
   const proposalsSent=sent.filter(proposal=>proposal.ownerId===employee.id).length;
   const employeeVisits=visits.filter(visit=>visit.employeeId===employee.id&&inRange(visit.checkInAt)).length;
-  return {id:employee.id,name:employee.fullName||employee.name||'Team member',state:stateById.get(employee.stateId)?.name||employee.state||employee.stateName||'—',leads:owned.length,proposals:proposalsSent,won:ownedWon.length,winRate:owned.length?Math.round(ownedWon.length*100/owned.length):0,visits:employeeVisits};
+  return {id:employee.id,name:employee.fullName||employee.name||'Team member',state:stateById.get(employee.stateId)?.name||employee.state||employee.stateName||employee.baseLocation||'—',leads:owned.length,proposals:proposalsSent,won:ownedWon.length,winRate:owned.length?Math.round(ownedWon.length*100/owned.length):0,visits:employeeVisits};
  }).filter(person=>person.leads||person.proposals||person.won||person.visits).sort((a,b)=>b.leads-a.leads||a.name.localeCompare(b.name)).slice(0,8);
  const taskOwnerIds=overdueTasks.flatMap(task=>task.assigneeIds||[task.ownerId]).filter((id):id is string=>Boolean(id));
  const followupOwnerIds=overdueFollowups.map(lead=>lead.ownerId).filter((id):id is string=>Boolean(id));
@@ -94,7 +94,7 @@ export function dashboardData(g:Graph,q:Data={}){
  const followupOwners=uniqueNames(followupOwnerIds,employees);
  return {
   date:current,period:selected,
-  sales:{leadsCreated:trend(created.length,previousCreated),proposalsSent:trend(sent.length,previousSent),won:trend(won.length,previousWon),annualSaving:trend(annualSaving,previousOpen)},
+  sales:{leadsCreated:trend(created.length,previousCreated),proposalsSent:trend(sent.length,previousSent),won:trend(won.length,previousWon),annualSaving:{value:annualSaving,previous:null,changePercent:null,scope:'current_snapshot'}},
   leadSeries:months,pipelineByStage,
   operations:{
    tasksOverdue:{count:overdueTasks.length,owners:taskOwners},followUpsOverdue:{count:overdueFollowups.length,owners:followupOwners},

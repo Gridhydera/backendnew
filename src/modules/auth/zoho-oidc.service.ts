@@ -36,11 +36,11 @@ export function readZohoConfig(): ZohoConfig {
   const authMode: ZohoConfig['authMode'] =
     rawMode === 'zoho_only' ? 'zoho_only' : rawMode === 'password' ? 'password' : 'hybrid';
   return {
-    accountsBaseUrl: (process.env.ZOHO_ACCOUNTS_BASE_URL || process.env.ZOHO_ACCOUNTS_URL || 'https://accounts.zoho.in').replace(/\/+$/, ''),
+    accountsBaseUrl: (process.env.ZOHO_ACCOUNTS_URL || process.env.ZOHO_ACCOUNTS_BASE_URL || 'https://accounts.zoho.in').replace(/\/+$/, ''),
     clientId: (process.env.ZOHO_CLIENT_ID || '').trim(),
     clientSecret: (process.env.ZOHO_CLIENT_SECRET || '').trim(),
     redirectUri: (process.env.ZOHO_REDIRECT_URI || '').trim(),
-    webUrl: (process.env.WEB_URL || process.env.CORS_ORIGINS?.split(',')[0] || 'http://localhost:3000').trim().replace(/\/+$/, ''),
+    webUrl: (process.env.FRONTEND_URL || process.env.WEB_URL || process.env.CORS_ORIGINS?.split(',')[0] || 'http://localhost:3000').trim().replace(/\/+$/, ''),
     appRedirectUri: (process.env.APP_REDIRECT_URI || 'grid://auth/callback').trim(),
     cookieDomain: (process.env.COOKIE_DOMAIN || '').trim() || undefined,
     stateSecret,
@@ -54,7 +54,7 @@ export function readZohoConfig(): ZohoConfig {
 }
 
 export function isZohoConfigured(cfg: ZohoConfig = readZohoConfig()): boolean {
-  return Boolean(cfg.clientId && cfg.clientSecret && cfg.redirectUri);
+  return Boolean(cfg.clientId && cfg.clientSecret && cfg.redirectUri && (process.env.NODE_ENV !== 'production' || cfg.stateSecret !== fallbackStateSecret && cfg.stateSecret.length >= 32));
 }
 
 export function generatePkcePair(): { codeVerifier: string; codeChallenge: string } {
@@ -66,26 +66,37 @@ export function generatePkcePair(): { codeVerifier: string; codeChallenge: strin
 type FetchLike = typeof fetch;
 
 export class ZohoOidcService {
-  private disc?: { at: number; data: ZohoDiscovery };
-  private jwks?: { at: number; keys: any[] };
+  private disc?: { at: number; base: string; data: ZohoDiscovery };
+  private async request(url: string, init: RequestInit = {}) {
+    return this.fetchImpl(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(10_000) });
+  }
+  private jwks?: { at: number; uri: string; keys: any[] };
   constructor(private readonly fetchImpl: FetchLike = fetch) {}
 
   async discovery(cfg: ZohoConfig = readZohoConfig()): Promise<ZohoDiscovery> {
-    if (this.disc && Date.now() - this.disc.at < 3600_000) return this.disc.data;
-    const res = await this.fetchImpl(`${cfg.accountsBaseUrl}/.well-known/openid-configuration`);
+    if (this.disc && this.disc.base === cfg.accountsBaseUrl && Date.now() - this.disc.at < 3600_000) return this.disc.data;
+    const base = new URL(cfg.accountsBaseUrl);
+    const trustedHosts = ['accounts.zoho.in','accounts.zoho.com','accounts.zoho.eu','accounts.zoho.com.au','accounts.zoho.com.cn','accounts.zohocloud.ca','accounts.zoho.jp','accounts.zoho.sa'];
+    if (base.protocol !== 'https:' || !trustedHosts.includes(base.hostname) || base.username || base.password || base.port || base.pathname !== '/' || base.search || base.hash) throw new Error('Invalid Zoho accounts origin');
+    const res = await this.request(`${cfg.accountsBaseUrl}/.well-known/openid-configuration`);
     if (!res.ok) throw new Error(`Zoho discovery failed: HTTP ${res.status}`);
     const data = (await res.json()) as ZohoDiscovery;
-    this.disc = { at: Date.now(), data };
+    if (data.issuer !== base.origin) throw new Error('Untrusted Zoho issuer');
+    for (const endpoint of [data.authorization_endpoint, data.token_endpoint, data.jwks_uri, data.userinfo_endpoint].filter(Boolean)) {
+      const url = new URL(endpoint!);
+      if (url.origin !== base.origin || url.username || url.password || url.hash) throw new Error('Untrusted Zoho endpoint');
+    }
+    this.disc = { at: Date.now(), base: cfg.accountsBaseUrl, data };
     return data;
   }
 
   private async fetchJwks(jwksUri: string, force = false): Promise<any[]> {
-    if (!force && this.jwks && Date.now() - this.jwks.at < 3600_000) return this.jwks.keys;
-    const res = await this.fetchImpl(jwksUri);
+    if (!force && this.jwks && this.jwks.uri === jwksUri && Date.now() - this.jwks.at < 3600_000) return this.jwks.keys;
+    const res = await this.request(jwksUri);
     if (!res.ok) throw new Error(`Zoho JWKS fetch failed: HTTP ${res.status}`);
     const json = (await res.json()) as { keys?: any[] };
     const keys = Array.isArray(json?.keys) ? json.keys : [];
-    this.jwks = { at: Date.now(), keys };
+    this.jwks = { at: Date.now(), uri: jwksUri, keys };
     return keys;
   }
 
@@ -101,33 +112,34 @@ export class ZohoOidcService {
     const [headerB64, payloadB64, sigB64] = parts;
     const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
     const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
-    if (!['RS256', 'ES256'].includes(header.alg)) {
+    if (!['RS256', 'RS384'].includes(header.alg)) {
       throw new Error(`Unsupported ID token algorithm: ${header.alg}`);
     }
     let keys = await this.fetchJwks(jwksUri);
-    let jwk = keys.find((k) => !header.kid || k.kid === header.kid);
+    let jwk = keys.find((k) => typeof header.kid === 'string' && k.kid === header.kid && k.kty === 'RSA' && (!k.use || k.use === 'sig') && (!k.alg || k.alg === header.alg));
     if (!jwk) {
       keys = await this.fetchJwks(jwksUri, true);
-      jwk = keys.find((k) => !header.kid || k.kid === header.kid);
+      jwk = keys.find((k) => typeof header.kid === 'string' && k.kid === header.kid && k.kty === 'RSA' && (!k.use || k.use === 'sig') && (!k.alg || k.alg === header.alg));
     }
     if (!jwk) throw new Error('Matching Zoho signing key not found');
 
     const publicKey = createPublicKey({ key: jwk, format: 'jwk' });
-    const verifier = createVerify(header.alg === 'ES256' ? 'SHA256' : 'RSA-SHA256');
+    const verifier = createVerify(header.alg === 'RS384' ? 'RSA-SHA384' : 'RSA-SHA256');
     verifier.update(`${headerB64}.${payloadB64}`);
     verifier.end();
     const signature = Buffer.from(sigB64, 'base64url');
-    const valid =
-      header.alg === 'ES256'
-        ? verifier.verify({ key: publicKey, dsaEncoding: 'ieee-p1363' }, signature)
-        : verifier.verify(publicKey, signature);
+    const valid = verifier.verify(publicKey, signature);
     if (!valid) throw new Error('Zoho ID token signature invalid');
 
     const nowSec = Math.floor(Date.now() / 1000);
-    if (typeof payload.exp !== 'number' || payload.exp <= nowSec - 30) throw new Error('Zoho ID token expired');
+    if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= nowSec - 30) throw new Error('Zoho ID token expired');
     if (payload.iss !== expectedIssuer) throw new Error('Zoho ID token issuer mismatch');
     const audList = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
     if (!audList.includes(expectedAudience)) throw new Error('Zoho ID token audience mismatch');
+    if (audList.length > 1 && payload.azp !== expectedAudience || payload.azp !== undefined && payload.azp !== expectedAudience) throw new Error('Zoho ID token authorized party mismatch');
+    if (typeof payload.sub !== 'string' || !payload.sub.trim()) throw new Error('Zoho ID token subject missing');
+    if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat) || payload.iat > nowSec + 30 || payload.iat > payload.exp) throw new Error('Zoho ID token issued-at invalid');
+    if (payload.nbf !== undefined && (typeof payload.nbf !== 'number' || payload.nbf > nowSec + 30)) throw new Error('Zoho ID token not active');
     if (payload.nonce !== expectedNonce) throw new Error('Zoho ID token nonce mismatch');
     return payload;
   }
@@ -158,7 +170,7 @@ export class ZohoOidcService {
   ): Promise<ZohoIdentity> {
     if (!isZohoConfigured(cfg)) throw new Error('Zoho OAuth is not configured');
     const d = await this.discovery(cfg);
-    const res = await this.fetchImpl(d.token_endpoint, {
+    const res = await this.request(d.token_endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
@@ -172,7 +184,7 @@ export class ZohoOidcService {
     });
     const tok = (await res.json().catch(() => ({}))) as { id_token?: string; access_token?: string; error?: string };
     if (!res.ok || tok.error || !tok.id_token) {
-      throw new Error(`Zoho token exchange failed: ${tok.error ?? res.status}`);
+      throw new Error('Zoho token exchange failed');
     }
     const payload = await this.verifyIdToken(tok.id_token, d.jwks_uri, d.issuer, cfg.clientId, nonce);
     let email = typeof payload.email === 'string' ? payload.email : '';
@@ -180,17 +192,18 @@ export class ZohoOidcService {
     let name = typeof payload.name === 'string' ? payload.name : undefined;
 
     if (!email && d.userinfo_endpoint && tok.access_token) {
-      const ui = await this.fetchImpl(d.userinfo_endpoint, {
+      const ui = await this.request(d.userinfo_endpoint, {
         headers: { Authorization: `Bearer ${tok.access_token}` },
       });
       if (ui.ok) {
-        const info = (await ui.json()) as { email?: string; email_verified?: boolean; name?: string };
+        const info = (await ui.json()) as { sub?: string; email?: string; email_verified?: boolean; name?: string };
+        if (info.sub !== payload.sub) throw new Error('Zoho userinfo subject mismatch');
         email = info.email ?? '';
         emailVerified = info.email_verified === true;
         name = name ?? info.name;
       }
     }
-    if (!email) throw new Error('Zoho did not return an email address');
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Zoho did not return an email address');
     return {
       email: email.trim().toLowerCase(),
       emailVerified,
