@@ -12,12 +12,12 @@ import {Data} from '../../common/types';
 import {canSee,redact} from './access';
 import {saveLead} from '../leads/leads.service';
 export const uploadDirectory=()=>path.resolve(process.env.UPLOAD_DIRECTORY||'uploads');
-export function csvEscape(v:any){const s=String(v??'');const safe=/^[=+\-@\t\r]/.test(s)?"'"+s:s;return '"'+safe.replace(/"/g,'""')+'"';}
+export function csvEscape(v:any){const s=String(v??'');const safe=typeof v!=='number'&&/^\s*[=+\-@\t\r]/.test(s)?"'"+s:s;return '"'+safe.replace(/"/g,'""')+'"';}
 export async function storedFile(g:Graph,name:string,mimeType:string,bytes:Buffer){
  const filename=randomUUID();await fs.mkdir(uploadDirectory(),{recursive:true});await fs.writeFile(path.join(uploadDirectory(),filename),bytes,{flag:'wx'});
  return g.create('files',{originalName:name,mimeType,sizeBytes:bytes.length,storageName:filename,purpose:'generated',ownerId:g.actor.employeeId||g.actor.id});
 }
-export async function exportFile(g:Graph,name:string,rows:Data[],format:string){
+export async function exportFile(g:Graph,name:string,rows:Data[],format:string,columns?:string[]){
  rows=redact(g,rows);
  if(format==='zip'){
   const zip=new JSZip();
@@ -29,7 +29,7 @@ export async function exportFile(g:Graph,name:string,rows:Data[],format:string){
   return g.create('jobs',{type:'export',status:'completed',resultFileId:file.id,progress:100,ownerId:g.actor.employeeId||g.actor.id});
  }
  if(!['csv','xlsx','pdf','docx'].includes(format))throw new BadRequestException('format must be csv, xlsx, pdf, docx or zip');
- const keys=[...new Set(rows.flatMap(row=>Object.keys(row)))].filter(k=>!['storageName','encryptedCredentials','payload','bankDetails','internalNetOffPerKg','monthlyMargin','annualMargin'].includes(k));
+ const keys=columns||[...new Set(rows.flatMap(row=>Object.keys(row)))].filter(k=>!['storageName','encryptedCredentials','payload','bankDetails','internalNetOffPerKg','monthlyMargin','annualMargin','idempotencyKeyHash','idempotencyPayloadHash'].includes(k));
  const cell=(v:any)=>typeof v==='object'?JSON.stringify(v):v??'';
  let buffer:Buffer,mime:string;
  if(format==='csv'){buffer=Buffer.from('\ufeff'+[keys,...rows.map(row=>keys.map(k=>cell(row[k])))].map(row=>row.map(csvEscape).join(',')).join('\r\n'));mime='text/csv';}

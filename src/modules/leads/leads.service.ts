@@ -21,6 +21,11 @@ export function validateLead(g:Graph,b:Data,currentId?:string){
  if(!currentId&&!b.phone&&!b.email)throw new BadRequestException('Phone or email required');
  if(b.gstin&&!/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(b.gstin.toUpperCase()))throw new BadRequestException('Invalid GSTIN');
 }
+/** One read projection for preview/list/detail/export; no persistence or fabricated fallback score. */
+export function projectLeadCalculation(g:Graph,lead:Data):Data{
+ try{const calculation=calculate(g,lead);return {...lead,calculation,score:calculation.score,priorityBand:calculation.priorityBand,calculationStatus:'complete',calculationError:null};}
+ catch(error:any){return {...lead,calculation:null,score:null,priorityBand:null,calculationStatus:'incomplete',calculationError:error.message};}
+}
 export function saveLead(g:Graph,b:Data,id?:string){
  const prior=id?g.get('leads',id):null;const data={...prior,...b};validateLead(g,data,prior?.id);
  const st=prior?.stageId||g.list('master:lead-stages').find(x=>x.code==='New')?.id;
@@ -28,6 +33,6 @@ export function saveLead(g:Graph,b:Data,id?:string){
  let l:RecordRow;
  if(prior)l=g.update(prior,b);else l=g.create('leads',{...b,stageId:st,ownerId:b.ownerId||g.actor.employeeId||g.actor.id,code:'L-'+String(g.list('leads',undefined,true).length+1).padStart(5,'0'),followUpDate:plusDays(today(g.timezone),cadence(g,stageOf(g,st)))});
  // Incomplete inputs can be saved; an explicit estimate request reports missing price/consumption.
- try{const calculation=calculate(g,l);g.update(l,{calculation,score:calculation.score,priorityBand:calculation.priorityBand},false);}catch(e:any){g.update(l,{calculationStatus:'incomplete',calculationError:e.message},false);}
+ try{const calculation=calculate(g,l);g.update(l,{calculation,score:calculation.score,priorityBand:calculation.priorityBand,calculationStatus:'complete',calculationError:null},false);}catch(e:any){g.update(l,{calculation:null,score:null,priorityBand:null,calculationStatus:'incomplete',calculationError:e.message},false);}
  syncFollowUp(g,l);return l;
 }

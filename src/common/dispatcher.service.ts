@@ -9,7 +9,10 @@ import {AuthService} from '../modules/auth/auth.service';
 import {Operation,Data} from './types';
 import {validateBody,listResult} from './input';
 import {Graph,required,changedVersion,today} from './graph';
-import {execute} from '../modules/workflows/engine';
+import {execute,taskCreate} from '../modules/workflows/engine';
+import {leadExportRows,LEAD_EXPORT_COLUMNS} from '../modules/workflows/structured-exports';
+import {projectLeadCalculation} from '../modules/leads/leads.service';
+import {createTaskOnce} from '../modules/workflows/task-idempotency';
 import {assertAccess,canSee,redact,checkOperation} from '../modules/workflows/access';
 import {storedFile,uploadDirectory,exportFile,importPreview,importCommit} from '../modules/workflows/files';
 import {encrypt} from '../modules/workflows/secrets';
@@ -28,7 +31,7 @@ function kindsForOperation(route:string,method:string,masterType?:string):string
  if(route==='/dashboard'&&method==='GET')return DASHBOARD_KINDS;
  if(route==='/leads/form-options'&&method==='GET')return FORM_OPTION_KINDS;
  if(route==='/leads/summary'&&method==='GET')return ['roles','employees','leads','master:lead-stages'];
- if(route==='/leads'&&method==='GET')return ['roles','employees','leads'];
+ if(route==='/leads'&&method==='GET')return ['roles','employees','leads','price-bases','priority-rules','master:lead-types','master:lead-stages','master:fuels','master:units','master:cylinder-types'];
  if(route==='/leads/check-duplicate'&&method==='GET')return ['roles','leads'];
  if(route==='/leads/estimate-preview'&&method==='POST')return ['roles','price-bases','master:lead-types','master:units','master:fuels','master:equipment-types','master:cylinder-types','master:biomass-types'];
  if(route==='/follow-ups'&&method==='GET')return ['roles','employees','tasks','leads'];
@@ -73,7 +76,7 @@ function kindsForOperation(route:string,method:string,masterType?:string):string
  if(route==='/document-templates'&&method==='GET')return ['roles','employees','document-templates'];
  if(route==='/notification-templates'&&method==='GET')return ['roles','employees','notification-templates'];
  if(['/settings/channels','/settings/leave-policy','/settings/notifications','/settings/numbering','/settings/organisation'].includes(route)&&method==='GET')return ['roles','settings','leave-policies'];
- if((route==='/leads/{id}'||route==='/leads/{id}/estimate'||route==='/leads/{id}/score'||route==='/leads/{id}/timeline'||route==='/leads/{id}/tasks'||route==='/leads/{id}/follow-ups'||route==='/leads/{id}/contact-logs')&&method==='GET')return ['roles','employees','leads','tasks','follow-ups','contact-logs','price-bases','master:lead-stages','master:fuels','master:units','master:equipment-types','master:cylinder-types','master:biomass-types','master:lead-types'];
+ if((route==='/leads/{id}'||route==='/leads/{id}/estimate'||route==='/leads/{id}/score'||route==='/leads/{id}/timeline'||route==='/leads/{id}/tasks'||route==='/leads/{id}/follow-ups'||route==='/leads/{id}/contact-logs')&&method==='GET')return ['roles','employees','leads','tasks','follow-ups','contact-logs','price-bases','priority-rules','master:lead-types','master:lead-stages','master:fuels','master:units','master:equipment-types','master:cylinder-types','master:biomass-types','master:lead-types'];
  if(route==='/proposals'&&method==='GET')return ['roles','employees','leads','proposals','proposal-versions','proposal-templates'];
  if((route==='/leave/requests'||route==='/leave/appeals'||route==='/leave/requests/{id}'||route==='/leave/balances'||route==='/leave/calendar'||route==='/leave/monthly-report')&&method==='GET')return ['roles','employees','leave-requests','holidays','leave-policies','comp-off-claims','master:leave-types'];
  if(route==='/announcements'&&method==='GET')return ['roles','employees','announcements','announcement-recipients'];
@@ -84,15 +87,11 @@ function kindsForOperation(route:string,method:string,masterType?:string):string
  return null;
 }
 
-function validateEmployeeHierarchy(g:Graph,employeeId:string|null,b:Data,existing?:Data){
+export function validateEmployeeHierarchy(g:Graph,employeeId:string|null,b:Data,existing?:Data){
  if(b.reportingManagerId){
   const manager=g.get('employees',b.reportingManagerId);
   if(manager.active===false)throw new BadRequestException('Reporting manager must be an active employee');
   if(employeeId&&manager.id===employeeId)throw new BadRequestException('An employee cannot report to themselves');
-  const mgrRole=manager.roleId?g.list('roles').find(r=>r.id===manager.roleId):undefined;
-  if(mgrRole&&mgrRole.code!=='Admin'&&mgrRole.name!=='Admin'&&Array.isArray(mgrRole.permissions)&&!mgrRole.permissions.some((p:any)=>p.scope==='team'||p.scope==='all')){
-   throw new BadRequestException('Reporting manager role must allow team or organisation visibility');
-  }
   if(employeeId){
    const visited=new Set<string>([employeeId]);
    let cursor:any=manager;
@@ -154,7 +153,9 @@ export class DispatcherService{
    }
    for(const fid of b.attachmentIds||[])assertAccess(g,g.get('files',fid));
    let result:any;
-   if(route==='/employees'&&op.method==='POST'){
+   if(route==='/tasks'&&op.method==='POST'){
+    result=createTaskOnce(g,b,req.headers?.['idempotency-key'],taskCreate);
+   }else if(route==='/employees'&&op.method==='POST'){
     g.admin();
     const {employeeCode,canSignIn,password,...employeeFields}=b;
     const email=String(employeeFields.workEmail||'').trim().toLowerCase();
@@ -321,7 +322,7 @@ export class DispatcherService{
     const rows=g.list(kind).filter(r=>canSee(g,r));
     const collected:Data[]=[];let page=1,total=0;
     do{const chunk=listResult(rows,{...(b.filters||{}),sortBy:b.sortBy,sortOrder:b.sortOrder,page,pageSize:200});collected.push(...chunk.data);total=chunk.meta.total;page++;}while(collected.length<total);
-    result=await exportFile(g,root,collected,b.format);
+    result=await exportFile(g,root,root==='leads'?leadExportRows(g,redact(g,collected.map(lead=>projectLeadCalculation(g,lead)))):collected,b.format,root==='leads'?LEAD_EXPORT_COLUMNS:undefined);
    }else if((route.endsWith('/documents')&&(route.startsWith('/proposals/')||route.startsWith('/purchase-orders/')))||route.endsWith('/challan')){
     const kind=route.startsWith('/proposals')?'proposals':route.startsWith('/purchase-orders')?'purchase-orders':'inventory-movements';
     const r=g.get(kind,p.id);assertAccess(g,r);
@@ -329,6 +330,14 @@ export class DispatcherService{
    }else{
     if(route==='/employees/{id}'&&op.method==='PATCH')validateEmployeeHierarchy(g,p.id,b,g.get('employees',p.id));
     result=execute(g,op,p,b,q);
+   }
+   if(op.method==='GET'&&(route.startsWith('/tasks')||route==='/trash'&&q.kind==='tasks')){
+    const rows=Array.isArray(result)?result:Array.isArray(result?.data)?result.data:result?.kind==='tasks'?[result]:[];
+    const ids=[...new Set(rows.map((row:Data)=>row.createdBy).filter(Boolean))];
+    const creators=ids.length&&g.transaction?.user?.findMany?await g.transaction.user.findMany({where:{organizationId:g.actor.organizationId,id:{in:ids}},select:{id:true,fullName:true}}):[];
+    const names=new Map(creators.map((user:any)=>[user.id,user.fullName]));
+    const decorate=(task:Data)=>({...task,createdByName:task.createdByName||names.get(task.createdBy)||(task.createdBy===g.actor.id?g.actor.fullName:null)});
+    if(Array.isArray(result))result=result.map(decorate);else if(Array.isArray(result?.data))result={...result,data:result.data.map(decorate)};else if(result?.kind==='tasks')result=decorate(result);
    }
    if(op.method==='POST'){
     if(result?.kind==='jobs')res.status(202);
