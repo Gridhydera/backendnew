@@ -14,6 +14,8 @@ model Organization {
  users User[]
  resources Resource[]
  auditEvents AuditEvent[]
+ trackingSessions TrackingSession[]
+ trackingLocations TrackingLocation[]
 }
 model User {
  id String @id @default(uuid()) @db.VarChar(36)
@@ -83,4 +85,36 @@ model AuditEvent {
  createdAt DateTime @default(now())
  @@index([organizationId,createdAt])
  @@index([organizationId,entityId,createdAt])
+}
+
+model TrackingSession {
+ id String @id @default(uuid()) @db.VarChar(36)
+ organizationId String @db.VarChar(36)
+ organization Organization @relation(fields:[organizationId],references:[id],onDelete:Cascade)
+ employeeId String @db.VarChar(36)
+ deviceId String? @db.VarChar(191)
+ startedAt DateTime @default(now())
+ endedAt DateTime?
+ status String @default("active") @db.VarChar(16)
+ locations TrackingLocation[]
+ @@index([organizationId,employeeId,status])
+ @@index([organizationId,startedAt])
+}
+
+model TrackingLocation {
+ id String @id @default(uuid()) @db.VarChar(36)
+ organizationId String @db.VarChar(36)
+ organization Organization @relation(fields:[organizationId],references:[id],onDelete:Cascade)
+ sessionId String @db.VarChar(36)
+ session TrackingSession @relation(fields:[sessionId],references:[id],onDelete:Cascade)
+ capturedAt DateTime
+ latitude Decimal @db.Decimal(10,7)
+ longitude Decimal @db.Decimal(10,7)
+ accuracyMetres Float?
+ speedMetresPerSecond Float?
+ headingDegrees Float?
+ createdAt DateTime @default(now())
+ @@unique([sessionId,capturedAt])
+ @@index([organizationId,capturedAt])
+ @@index([sessionId,capturedAt])
 }

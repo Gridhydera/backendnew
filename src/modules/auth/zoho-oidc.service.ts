@@ -29,9 +29,9 @@ export type ZohoConfig = {
   defaultWebIdleMinutes: number;
 };
 
-const fallbackStateSecret = randomBytes(32).toString('base64url');
-
 export function readZohoConfig(): ZohoConfig {
+  const stateSecret = (process.env.AUTH_STATE_SECRET || '').trim();
+  if (stateSecret.length < 32) throw new Error('AUTH_STATE_SECRET is required and must contain at least 32 characters');
   const rawMode = String(process.env.GRID_AUTH_MODE || 'hybrid').trim().toLowerCase();
   const authMode: ZohoConfig['authMode'] =
     rawMode === 'zoho_only' ? 'zoho_only' : rawMode === 'password' ? 'password' : 'hybrid';
@@ -43,7 +43,7 @@ export function readZohoConfig(): ZohoConfig {
     webUrl: (process.env.WEB_URL || process.env.CORS_ORIGINS?.split(',')[0] || 'http://localhost:3000').trim().replace(/\/+$/, ''),
     appRedirectUri: (process.env.APP_REDIRECT_URI || 'grid://auth/callback').trim(),
     cookieDomain: (process.env.COOKIE_DOMAIN || '').trim() || undefined,
-    stateSecret: (process.env.AUTH_STATE_SECRET || '').trim() || fallbackStateSecret,
+    stateSecret,
     authMode,
     defaultAllowedDomains: (process.env.DEFAULT_ALLOWED_DOMAINS || 'clearenergy.ai')
       .split(',')

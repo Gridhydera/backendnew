@@ -26,6 +26,8 @@ class Errors implements ExceptionFilter{
  }
 }
 export async function bootstrap(){
+ try { const {readZohoConfig}=await import('./modules/auth/zoho-oidc.service'); readZohoConfig(); }
+ catch(error:any){ throw new Error(error?.message||'Authentication configuration is invalid'); }
  const app=await NestFactory.create(AppModule,{logger:['error','warn'],rawBody:true});
  app.use('/api/v1',preventPublicApiCaching);
  app.use('/api/v1',compressJsonResponses);

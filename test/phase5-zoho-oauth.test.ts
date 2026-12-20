@@ -35,6 +35,7 @@ function makeMockDb() {
   const db: any = {
     organization: { findFirst: async () => org },
     user: {
+      findFirst: async ({ where }: any) => users.find((u) => u.email.toLowerCase() === String(where.email.equals).toLowerCase()) || null,
       findUnique: async ({ where }: any) => users.find((u) => (where.email ? u.email === where.email : u.id === where.id)) || null,
       update: async ({ where, data }: any) => {
         const u = users.find((x) => x.id === where.id);
@@ -172,6 +173,12 @@ test('Phase 5: Zoho OIDC PKCE flow, exact domain check, account checks, and audi
   assert.equal(okRes.ok, true);
   assert.equal(sessions.length, 1);
   assert.equal(audits.some((a) => a.actionCode === 'SIGN_IN'), true);
+
+  nextEmail = 'EMP@ClearEnergy.AI';
+  const caseMatch = await auth.completeZohoCallback({ code: 'auth-code-1', state }, start.cookieValue, {}, oidc);
+  assert.equal(caseMatch.ok, true);
+  assert.equal(sessions.length, 2);
+  nextEmail = 'emp@clearenergy.ai';
 
   // 3. Invalid state rejected
   const badState = await auth.completeZohoCallback({ code: 'auth-code-1', state: 'wrong-state' }, start.cookieValue, {}, oidc);
