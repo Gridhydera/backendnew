@@ -5,7 +5,7 @@ import {listResult,filterRows} from '../../common/input';
 import {fieldSummary} from './field';
 import {canSee,assertAccess,checkOperation,redact} from './access';
 import {masterRequest} from '../masters/masters.service';
-import {saveLead,syncFollowUp,stageOf,cadence} from '../leads/leads.service';
+import {projectLeadCalculation,saveLead,syncFollowUp,stageOf,cadence} from '../leads/leads.service';
 import {calculate,calculateProposal,effectivePrice,proposalSizing} from '../leads/calculations';
 import {stock,createMovement,inventoryAction} from '../inventory/inventory.service';
 import {createLeave,leaveAction,balance,recordAttendance,attendance,visitAction,queue,reminder,publish} from './workflow.service';
@@ -24,13 +24,13 @@ function completeTask(g:Graph,t:Data,b:Data){
  if(t.followUpOf){const l=g.get('leads',t.followUpOf);const stage=stageOf(g,l.stageId);if(!stage.closesLead){g.update(l,{followUpDate:plusDays(today(g.timezone),cadence(g,stage))},false);syncFollowUp(g,l);}}
  return t;
 }
-function taskCreate(g:Graph,b:Data){
+export function taskCreate(g:Graph,b:Data){
  required(b,'title','assigneeIds','priorityId','dueDate');if(b.title.trim().length<4)throw new BadRequestException('Title needs at least four characters');
  if(b.dueDate<today(g.timezone))throw new BadRequestException('New task due date cannot be past');
  if(g.actor.roleCode==='Member'&&!b.assigneeIds.includes(g.actor.employeeId))throw new ForbiddenException('A Member must remain assigned to a task they create');
  for(const id of b.assigneeIds)g.get('employees',id);
  if(b.leadId)get(g,'leads',b.leadId);
- return g.create('tasks',{...b,ownerId:b.assigneeIds[0],status:'todo',code:'TSK-'+String(g.list('tasks',undefined,true).length+1).padStart(5,'0')});
+ return g.create('tasks',{...b,ownerId:b.assigneeIds[0],createdByName:g.actor.fullName,status:'todo',code:'TSK-'+String(g.list('tasks',undefined,true).length+1).padStart(5,'0')});
 }
 const itemRequestCode=(g:Graph)=>{
  const next=g.list('item-requests',undefined,true).reduce((max,row)=>{
@@ -83,11 +83,12 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   if(q.openOnly===true||q.openOnly==='true')rows=rows.filter(l=>!stageOf(g,l.stageId).closesLead);
   return {total:rows.length,open:rows.filter(l=>!stageOf(g,l.stageId).closesLead).length,highPriority:rows.filter(l=>l.priorityBand==='High').length,followUpsDue:rows.filter(l=>l.followUpDate&&l.followUpDate<=today(g.timezone)&&!stageOf(g,l.stageId).closesLead).length};
  }
+ if(path==='/leads'&&read)return listResult(permitted(g,'leads').map(lead=>projectLeadCalculation(g,lead)),q);
  if(path==='/leads'&&method==='POST')return saveLead(g,b);
  if(path==='/leads/{id}'&&method==='PATCH'){get(g,'leads',p.id);return saveLead(g,b,p.id);}
  if(root==='leads'&&p.id){
   const l=get(g,'leads',p.id);
-  if(action==='stage'&&method==='PATCH'){changedVersion(l,b);g.get('master:lead-stages',b.stageId);g.update(l,{stageId:b.stageId},false);syncFollowUp(g,l,true);return l;}
+  if(action==='stage'&&method==='PATCH'){changedVersion(l,b);g.get('master:lead-stages',b.stageId);g.update(l,{stageId:b.stageId},false);syncFollowUp(g,l,true);const projected=projectLeadCalculation(g,l);g.update(l,{calculation:projected.calculation,score:projected.score,priorityBand:projected.priorityBand,calculationStatus:projected.calculationStatus,calculationError:projected.calculationError},false);return l;}
   if(action==='owner'&&method==='PATCH'){changedVersion(l,b);if(b.ownerId)g.get('employees',b.ownerId);g.update(l,{ownerId:b.ownerId},false);syncFollowUp(g,l);return l;}
   if(action==='site-location')return g.update(l,{siteLatitude:b.latitude,siteLongitude:b.longitude,siteAddress:b.address,version:b.version});
   if(action==='follow-up'){changedVersion(l,b);g.update(l,b,false);syncFollowUp(g,l);return l;}
@@ -426,7 +427,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  if(publicKinds.includes(root)){
   if(p.id){
    const r=get(g,root,p.id);
-   if(read)return r;
+   if(read)return root==='leads'?projectLeadCalculation(g,r):r;
    if(method==='DELETE'){changedVersion(r,{version:q.version});return g.remove(r);}
    if(method==='PATCH')return g.update(r,b);
   }

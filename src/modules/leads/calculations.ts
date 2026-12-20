@@ -21,7 +21,7 @@ function positiveRecordValue(value:any,label:string,allowZero=true){
 function sortLatest(a:Data,b:Data){return String(b.effectiveFrom).localeCompare(String(a.effectiveFrom))||String(b.createdAt||'').localeCompare(String(a.createdAt||''));}
 /** Returns only a record whose inclusive effective window covers `date`. */
 export function effectivePrice(records:Data[],date:string){
- return records.filter(p=>p.effectiveFrom<=date&&(!p.effectiveUntil||p.effectiveUntil>=date)).sort(sortLatest)[0];
+ return records.filter(p=>p.active!==false&&p.effectiveFrom<=date&&(!p.effectiveUntil||p.effectiveUntil>=date)).sort(sortLatest)[0];
 }
 function requirePriceBasis(g:Graph,date:string){
  const price=effectivePrice(g.list('price-bases'),date);
@@ -97,7 +97,7 @@ export function calculate(g:Graph,input:Data):Data{
   const low=new Decimal(rule?.retailMarginZeroPoint??10000),upper=new Decimal(rule?.retailMarginFullPoint??500000);
   if(!upper.gt(low))throw new BadRequestException('Invalid score range');
   const score=Math.max(0,Math.min(100,Math.round(monthlyMargin.minus(low).div(upper.minus(low)).mul(100).toNumber())));
-  return {score,priorityBand:band(score),monthlyRevenue:monthlyRevenue.toFixed(2),annualRevenue:monthlyRevenue.mul(12).toFixed(2),cylinderQuantity:cylinders.toString(),priceBasisId:price?.id,monthlyMargin:monthlyMargin.toFixed(2),annualMargin:monthlyMargin.mul(12).toFixed(2)};
+  return {score,priorityBand:band(score),thresholds:{high,medium},monthlyRevenue:monthlyRevenue.toFixed(2),annualRevenue:monthlyRevenue.mul(12).toFixed(2),cylinderQuantity:cylinders.toString(),priceBasisId:price?.id,monthlyMargin:monthlyMargin.toFixed(2),annualMargin:monthlyMargin.mul(12).toFixed(2)};
  }
  if(type==='teaas'){
   let heat=0,bill=0;
@@ -122,7 +122,7 @@ export function calculate(g:Graph,input:Data):Data{
   const parts={heatLoad:!heat?0:heat>=3e6?30:heat>=1.5e6?25:heat>=7.5e5?18:heat>=3e5?10:4,savings:savings===null?0:savings>=5e5?20:savings>=3e5?16:savings>=1.5e5?12:savings>=5e4?7:savings>0?3:0,fuelFit,contact:Math.min(15,contact),stage:Number(stage.points||0)};
   const configured=applyRules(parts,{heatLoad:heat,savings,fuelFit:fuel.code||input.fuelId,contact,stage:stage.code},rule);
   const score=Object.values(configured).reduce((a:number,b:any)=>a+Number(b),0);
-  return {heatKcalPerHour:heat,monthlyBill:bill.toFixed(2),monthlySavings:savings===null?null:savings.toFixed(2),score,priorityBand:band(score),parts:configured};
+  return {heatKcalPerHour:heat,monthlyBill:bill.toFixed(2),monthlySavings:savings===null?null:savings.toFixed(2),score,priorityBand:band(score),thresholds:{high,medium},parts:configured};
  }
  const price=requirePriceBasis(g,asOfDate),{lpg,netoff}=validPriceBasisFields(price);
  if(!input.fuelId)throw new BadRequestException('Select a fuel before calculating an industrial estimate');
@@ -152,7 +152,7 @@ export function calculate(g:Graph,input:Data):Data{
  const configured=applyRules(scoreParts,{volume:kg,savings:saving,fuelFit:fuel.code,contact:scoreParts.contact,stage:input.stageId?g.get('master:lead-stages',input.stageId).code:'New'},rule);
  const score=Object.values(configured).reduce((a:number,b:any)=>a+Number(b),0);
  const co2AvoidedKg=monthly*Number(fuel.co2Factor||0)-kg*2.9816;
- return {dailyConsumptionBase:dailyBase,monthlyConsumptionBase:monthly,lpgKgPerMonth:kg,monthlySavings:saving.toFixed(2),annualSavings:(saving*12).toFixed(2),hourlySavings:hours?(savingPerUnit*dailyLitres/hours).toFixed(2):null,co2AvoidedKg,fuelName:fuel.name,fuelUnitCode,customerFuelPrice:customerPrice,fuelAllInCostPerUnit:liquid,lpgEquivalentCostPerUnit:lpgUnit,savingPerUnit,savingPercent:liquid?savingPerUnit/liquid*100:0,liquidFuelPerDay:dailyLitres,liquidFuelPerHour:hours?dailyLitres/hours:null,lpgKgPerDay:lpgKgPerDay,lpgKgPerHour:hours?lpgKgPerDay/hours:null,cylindersPerDay:lpgKgPerDay/425,lpgConversionFactor:factor,score,priorityBand:band(score),parts:configured,priceBasisId:price.id};
+ return {dailyConsumptionBase:dailyBase,monthlyConsumptionBase:monthly,lpgKgPerMonth:kg,monthlySavings:saving.toFixed(2),annualSavings:(saving*12).toFixed(2),hourlySavings:hours?(savingPerUnit*dailyLitres/hours).toFixed(2):null,co2AvoidedKg,fuelName:fuel.name,fuelUnitCode,customerFuelPrice:customerPrice,fuelAllInCostPerUnit:liquid,lpgEquivalentCostPerUnit:lpgUnit,savingPerUnit,savingPercent:liquid?savingPerUnit/liquid*100:0,liquidFuelPerDay:dailyLitres,liquidFuelPerHour:hours?dailyLitres/hours:null,lpgKgPerDay:lpgKgPerDay,lpgKgPerHour:hours?lpgKgPerDay/hours:null,cylindersPerDay:lpgKgPerDay/425,lpgConversionFactor:factor,score,priorityBand:band(score),thresholds:{high,medium},parts:configured,priceBasisId:price.id};
 }
 
 function proposalUnitFactor(g:Graph,unitId:string|undefined,fuel:Data,label:string){
