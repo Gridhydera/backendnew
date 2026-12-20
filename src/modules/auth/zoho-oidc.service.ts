@@ -31,7 +31,6 @@ export type ZohoConfig = {
 
 export function readZohoConfig(): ZohoConfig {
   const stateSecret = (process.env.AUTH_STATE_SECRET || '').trim();
-  if (stateSecret.length < 32) throw new Error('AUTH_STATE_SECRET is required and must contain at least 32 characters');
   const rawMode = String(process.env.GRID_AUTH_MODE || 'hybrid').trim().toLowerCase();
   const authMode: ZohoConfig['authMode'] =
     rawMode === 'zoho_only' ? 'zoho_only' : rawMode === 'password' ? 'password' : 'hybrid';
@@ -54,7 +53,7 @@ export function readZohoConfig(): ZohoConfig {
 }
 
 export function isZohoConfigured(cfg: ZohoConfig = readZohoConfig()): boolean {
-  return Boolean(cfg.clientId && cfg.clientSecret && cfg.redirectUri && (process.env.NODE_ENV !== 'production' || cfg.stateSecret !== fallbackStateSecret && cfg.stateSecret.length >= 32));
+  return Boolean(cfg.clientId && cfg.clientSecret && cfg.redirectUri && cfg.stateSecret.length >= 32);
 }
 
 export function generatePkcePair(): { codeVerifier: string; codeChallenge: string } {
