@@ -42,6 +42,7 @@ export interface PersonDependencyCounts {
 
 export interface DeletePersonCheckResult {
   canDelete: boolean;
+  canForceDelete: boolean;
   reason: string | null;
   recordType: 'linked-pair' | 'employee-only' | 'user-only';
   userId: string | null;
@@ -64,12 +65,14 @@ export interface DeletePersonCheckResult {
 
 export interface DeletePersonRequestBody {
   confirm?: unknown;
+  force?: unknown;
   expectedUserId?: unknown;
   expectedEmployeeId?: unknown;
 }
 
 export interface DeletePersonResult {
   deleted: true;
+  forced: boolean;
   recordType: 'linked-pair' | 'employee-only' | 'user-only';
   userId: string | null;
   employeeId: string | null;
@@ -78,6 +81,8 @@ export interface DeletePersonResult {
   revokedSessions: number;
   revokedResetTokens: number;
   revokedAppTickets: number;
+  removedPersonalRecords: number;
+  clearedManagerLinks: number;
 }
 
 function normalizeEmail(value: unknown): string {
@@ -540,9 +545,16 @@ export class PeopleDeleteService {
     }
 
     const canDelete = blockers.length === 0;
+    const canForceDelete =
+      !isProtectedAdmin &&
+      !isSelf &&
+      !isLastActiveAdmin &&
+      !ambiguousEmail &&
+      backupStatus.ok;
     return {
       check: {
         canDelete,
+        canForceDelete,
         reason: canDelete ? null : blockers[0],
         recordType,
         userId: user?.id || null,
@@ -629,7 +641,11 @@ export class PeopleDeleteService {
       if (!check.backupVerified) {
         throw new ConflictException(check.backupMessage || 'Verified recent database backup is required before permanent deletion.');
       }
-      if (!check.canDelete) {
+      if (!check.backupVerified) {
+        throw new ConflictException(check.backupMessage || 'Verified recent database backup is required before permanent deletion.');
+      }
+      const force = body?.force === true;
+      if (!check.canDelete && !(force && check.canForceDelete)) {
         throw new ConflictException({
           code: 'PERSON_DELETE_BLOCKED',
           message: check.blockers[0] || 'This person cannot be permanently deleted because dependencies exist.',
@@ -641,6 +657,74 @@ export class PeopleDeleteService {
       let revokedSessions = 0;
       let revokedResetTokens = 0;
       let revokedAppTickets = 0;
+      let removedPersonalRecords = 0;
+      let clearedManagerLinks = 0;
+
+      if (force) {
+        const ids = new Set<string>();
+        if (user?.id) ids.add(user.id);
+        if (employee?.id) ids.add(employee.id);
+        const personalKinds = new Set([
+          'reporting-timings',
+          'attendance',
+          'attendance-regularisations',
+          'leave-requests',
+          'comp-off-claims',
+          'announcement-recipients',
+        ]);
+        const singleOwnerKinds = new Set(['notifications', 'reminders']);
+
+        if (tx.resource?.findMany && tx.resource?.deleteMany) {
+          const allOrgResources: any[] = await tx.resource.findMany({
+            where: { organizationId: actor.organizationId },
+            select: { id: true, kind: true, ownerId: true, data: true },
+          });
+          const personalIdsToDelete: string[] = [];
+          for (const r of allOrgResources) {
+            if (r.kind === 'employees') continue;
+            const data = (r.data || {}) as any;
+            if (personalKinds.has(r.kind)) {
+              if (ids.has(data.employeeId) || ids.has(r.ownerId)) personalIdsToDelete.push(r.id);
+            } else if (singleOwnerKinds.has(r.kind)) {
+              const recipients = Array.isArray(data.recipientIds) ? data.recipientIds : [];
+              const onlyTarget = recipients.length > 0 && recipients.every((rid: unknown) => typeof rid === 'string' && ids.has(rid));
+              if (onlyTarget || (recipients.length === 0 && ids.has(r.ownerId))) {
+                personalIdsToDelete.push(r.id);
+              }
+            } else if (r.kind === 'jobs' && ['account-email', 'channel-test'].includes(String(data.type || '')) && ids.has(r.ownerId)) {
+              personalIdsToDelete.push(r.id);
+            }
+          }
+          if (personalIdsToDelete.length > 0) {
+            const res = await tx.resource.deleteMany({
+              where: { id: { in: personalIdsToDelete }, organizationId: actor.organizationId },
+            });
+            removedPersonalRecords += Number(res?.count || 0);
+          }
+
+          // Clear reportingManagerId on any remaining employees pointing to the deleted person.
+          if (employee?.id && tx.resource?.update) {
+            const subordinates = allOrgResources.filter(
+              (r) => r.kind === 'employees' && r.id !== employee.id && (r.data as any)?.reportingManagerId === employee.id,
+            );
+            for (const sub of subordinates) {
+              const nextData = { ...((sub.data || {}) as Record<string, unknown>), reportingManagerId: null };
+              await tx.resource.update({
+                where: { id: sub.id },
+                data: { data: nextData, version: { increment: 1 }, updatedBy: actor.id },
+              });
+              clearedManagerLinks += 1;
+            }
+          }
+        }
+
+        if (employee?.id && tx.trackingSession?.deleteMany) {
+          const res = await tx.trackingSession.deleteMany({
+            where: { organizationId: actor.organizationId, employeeId: employee.id },
+          });
+          removedPersonalRecords += Number(res?.count || 0);
+        }
+      }
 
       if (user?.id) {
         if (tx.session?.deleteMany) {
@@ -684,6 +768,7 @@ export class PeopleDeleteService {
         employee?.id || user?.id || null,
         {
           recordType: check.recordType,
+          forced: force,
           deletedUserId: check.userId,
           deletedEmployeeId: check.employeeId,
           email: check.email,
@@ -691,11 +776,14 @@ export class PeopleDeleteService {
           revokedSessions,
           revokedResetTokens,
           revokedAppTickets,
+          removedPersonalRecords,
+          clearedManagerLinks,
         },
       );
 
       return {
         deleted: true,
+        forced: force,
         recordType: check.recordType,
         userId: check.userId,
         employeeId: check.employeeId,
@@ -704,6 +792,8 @@ export class PeopleDeleteService {
         revokedSessions,
         revokedResetTokens,
         revokedAppTickets,
+        removedPersonalRecords,
+        clearedManagerLinks,
       };
     };
 

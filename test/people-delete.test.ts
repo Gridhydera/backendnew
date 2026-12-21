@@ -623,3 +623,59 @@ test('Production backup verification gate enforces fresh valid dump outside web 
     else process.env.PEOPLE_DELETE_BACKUP_MAX_AGE_HOURS = prevMaxAge;
   }
 });
+
+test('force delete removes personal records, clears manager links, preserves shared data & audit logs, and still blocks protected Admin', async () => {
+  const db = createFakeDb({
+    organization: [{ id: 'org-1', name: 'Clear Energy', timezone: 'Asia/Kolkata', createdAt: new Date() }],
+    user: [
+      { id: 'u-protected', organizationId: 'org-1', email: PROTECTED_ADMIN_EMAIL, fullName: 'Grid Admin', roleCode: 'Admin', employeeId: 'e-protected', active: true },
+      { id: 'u-mgr', organizationId: 'org-1', email: 'grid-manager@example.com', fullName: 'Test Manager', roleCode: 'Manager', employeeId: 'e-mgr', active: true },
+    ],
+    resource: [
+      { id: 'e-protected', organizationId: 'org-1', kind: 'employees', active: true, deletedAt: null, data: { fullName: 'Grid Admin', workEmail: PROTECTED_ADMIN_EMAIL, roleCode: 'Admin' } },
+      { id: 'e-mgr', organizationId: 'org-1', kind: 'employees', active: true, deletedAt: null, data: { fullName: 'Test Manager', workEmail: 'grid-manager@example.com', roleCode: 'Manager' } },
+      { id: 'e-sub', organizationId: 'org-1', kind: 'employees', active: true, deletedAt: null, version: 1, data: { fullName: 'Sub', workEmail: 'sub@example.com', reportingManagerId: 'e-mgr' } },
+      { id: 'rt-1', organizationId: 'org-1', kind: 'reporting-timings', ownerId: 'e-mgr', data: { employeeId: 'e-mgr' } },
+      { id: 'notif-1', organizationId: 'org-1', kind: 'notifications', ownerId: 'e-mgr', data: { recipientIds: ['e-mgr'] } },
+      { id: 'rem-1', organizationId: 'org-1', kind: 'reminders', ownerId: 'e-mgr', data: { recipientIds: ['e-mgr'] } },
+      { id: 'rem-shared', organizationId: 'org-1', kind: 'reminders', ownerId: 'e-mgr', data: { recipientIds: ['e-mgr', 'e-sub'] } },
+      { id: 'lead-keep', organizationId: 'org-1', kind: 'leads', ownerId: 'e-mgr', createdBy: 'u-mgr', data: { companyName: 'Keep Me' } },
+    ],
+    trackingSession: [{ id: 'ts-mgr', organizationId: 'org-1', employeeId: 'e-mgr' }],
+    auditEvent: [{ id: 'ae-orig', organizationId: 'org-1', actorId: 'u-protected', entityId: 'e-mgr', moduleCode: 'employees', actionCode: 'create', changes: {} }],
+  });
+  const svc = new PeopleDeleteService(db);
+  const adminActor = { id: 'u-protected', organizationId: 'org-1', roleCode: 'Admin', fullName: 'Grid Admin', employeeId: 'e-protected' };
+
+  // Strict check blocks default delete, but allows force delete
+  const check = await svc.checkDelete(adminActor, 'e-mgr');
+  assert.equal(check.canDelete, false);
+  assert.equal(check.canForceDelete, true);
+
+  // Protected Admin can NEVER be force deleted
+  const adminCheck = await svc.checkDelete(
+    { id: 'u-mgr', organizationId: 'org-1', roleCode: 'Admin', fullName: 'Other', employeeId: 'e-mgr' },
+    'e-protected',
+  );
+  assert.equal(adminCheck.canForceDelete, false);
+  await assert.rejects(
+    () => svc.permanentlyDelete({ id: 'u-mgr', organizationId: 'org-1', roleCode: 'Admin', fullName: 'Other', employeeId: 'e-mgr' }, 'e-protected', { confirm: 'DELETE', force: true }),
+    /Protected Grid Admin/,
+  );
+
+  // Force delete removes Test Manager + personal rows, clears sub's reportingManagerId, keeps shared lead + reminder + original audit log
+  const res = await svc.permanentlyDelete(adminActor, 'e-mgr', { confirm: 'DELETE', force: true });
+  assert.equal(res.deleted, true);
+  assert.equal(res.forced, true);
+  assert.equal(res.clearedManagerLinks, 1);
+  assert.equal(res.removedPersonalRecords, 4); // rt-1, notif-1, rem-1, ts-mgr
+
+  const after = db.getState();
+  assert.ok(!after.user.some((u: any) => u.id === 'u-mgr'));
+  assert.ok(!after.resource.some((r: any) => r.id === 'e-mgr'));
+  assert.equal(after.resource.find((r: any) => r.id === 'e-sub').data.reportingManagerId, null);
+  assert.ok(after.resource.some((r: any) => r.id === 'lead-keep'));
+  assert.ok(after.resource.some((r: any) => r.id === 'rem-shared'));
+  assert.ok(after.auditEvent.some((a: any) => a.id === 'ae-orig'));
+  assert.ok(after.auditEvent.some((a: any) => a.actionCode === 'DELETE_PERSON_PERMANENT' && a.changes?.forced === true));
+});

@@ -44,6 +44,7 @@ export class PeopleDeleteController {
       type: 'object',
       properties: {
         confirm: { type: 'string', enum: ['DELETE'] },
+        force: { type: 'boolean' },
         expectedUserId: { type: 'string', nullable: true },
         expectedEmployeeId: { type: 'string', nullable: true },
       },
