@@ -13,11 +13,11 @@ test('bootstrap is dry-run by default and creates only the requested Admin after
 });
 test('bootstrap reports existing role and active status without changing user',async()=>{
  const db=fakeDb({id:'u',roleCode:'Member',active:false});
- assert.deepEqual(await bootstrapAdmin(db,'test@clearenergy.ai',true,'irrelevant-password'),{status:'exists',roleCode:'Member',active:false});
+ assert.deepEqual(await bootstrapAdmin(db,'test@clearenergy.ai',true,'irrelevant-password'),{status:'existing_user_unchanged',roleCode:'Member',active:false});
  assert.equal(db.writes.length,0);
 });
 test('bootstrap refuses unrelated email and missing organization',async()=>{
- await assert.rejects(()=>bootstrapAdmin(fakeDb(),'other@clearenergy.ai',true,'password123'),/Email must/);
+ await assert.rejects(()=>bootstrapAdmin(fakeDb(),'other@example.com',true,'password123'),/Email must/);
  const db:any=fakeDb();db.organization.findFirst=async()=>null;
  await assert.rejects(()=>bootstrapAdmin(db,'test@clearenergy.ai',true,'password123'),/No organization/);
 });

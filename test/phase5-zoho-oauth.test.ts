@@ -31,8 +31,15 @@ function makeMockDb() {
   const sessions: any[] = [];
   const resources: any[] = [...employees];
   const audits: any[] = [];
+  const rawQueries: any[] = [];
 
   const db: any = {
+    $queryRaw: async (strings: TemplateStringsArray, ...parameters: any[]) => {
+      const sql = strings.join('?');
+      rawQueries.push({ sql, parameters });
+      const email = String(parameters[0] || '').toLowerCase();
+      return users.filter((user) => user.email.toLowerCase() === email).slice(0, 1);
+    },
     organization: { findFirst: async () => org },
     user: {
       findFirst: async ({ where }: any) => users.find((u) => u.email.toLowerCase() === String(where.email.equals).toLowerCase()) || null,
@@ -104,7 +111,7 @@ function makeMockDb() {
       },
     },
   };
-  return { db, sessions, audits, users };
+  return { db, sessions, audits, users, rawQueries };
 }
 
 test('Phase 5: Zoho OIDC PKCE flow, exact domain check, account checks, and audit logging', async () => {
@@ -151,7 +158,7 @@ test('Phase 5: Zoho OIDC PKCE flow, exact domain check, account checks, and audi
   process.env.AUTH_STATE_SECRET = 'test-state-secret-32-chars-minimum-length';
   process.env.GRID_AUTH_MODE = 'hybrid';
 
-  const { db, sessions, audits } = makeMockDb();
+  const { db, sessions, audits, rawQueries } = makeMockDb();
   const auth = new AuthService(db);
   const oidc = new ZohoOidcService(mockFetch);
 
@@ -178,6 +185,8 @@ test('Phase 5: Zoho OIDC PKCE flow, exact domain check, account checks, and audi
   const caseMatch = await auth.completeZohoCallback({ code: 'auth-code-1', state }, start.cookieValue, {}, oidc);
   assert.equal(caseMatch.ok, true);
   assert.equal(sessions.length, 2);
+  assert.match(rawQueries[1].sql, /LOWER\(email\)=LOWER\(\?\) LIMIT 1/);
+  assert.deepEqual(rawQueries[1].parameters, ['emp@clearenergy.ai']);
   nextEmail = 'emp@clearenergy.ai';
 
   // 3. Invalid state rejected
