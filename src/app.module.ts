@@ -8,8 +8,9 @@ import {featureModules} from './generated-modules';
 import {TrackingModule} from './modules/live-tracking/tracking.module';
 import {WhatsappModule} from './modules/whatsapp/whatsapp.module';
 import {PeopleDeleteModule} from './modules/people-delete/people-delete.module';
+import {ZohoProvisioningModule} from './modules/zoho-provisioning/zoho-provisioning.module';
 @Global()
 @Module({providers:[PrismaService,StoreService,AuthService,DispatcherService,JobsService],exports:[PrismaService,DispatcherService,AuthService]})
 class InfrastructureModule{}
-@Module({imports:[InfrastructureModule,...featureModules,TrackingModule,WhatsappModule,PeopleDeleteModule]})
+@Module({imports:[InfrastructureModule,...featureModules,TrackingModule,WhatsappModule,PeopleDeleteModule,ZohoProvisioningModule]})
 export class AppModule{}
