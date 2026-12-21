@@ -355,3 +355,62 @@ test('Zoho-only mode rejects password login while existing sessions still bootst
   assert.equal(sessions.length,0); assert.equal(cleared[0][1].domain,'.clearenergy.ai');
   await assert.rejects(()=>auth.authenticate(req,false));
 });
+
+test('Mobile Zoho OAuth resolves platform=APP from server-side state store when cookie is missing and is single-use', async (t) => {
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k-mob', use: 'sig', alg: 'RS256' };
+  const issuer = 'https://accounts.zoho.in';
+  const clientId = 'zoho-mobile-client';
+  let nextNonce = '';
+
+  withEnv(t, {
+    ZOHO_CLIENT_ID: clientId,
+    ZOHO_CLIENT_SECRET: 'zoho-secret',
+    ZOHO_REDIRECT_URI: 'https://gridv2api.clearenergy.ai/api/v1/auth/zoho/callback',
+    AUTH_STATE_SECRET: 'test-state-secret-32-chars-minimum-length',
+  });
+
+  const mockFetch: typeof fetch = (async (url: string | URL) => {
+    const u = String(url);
+    if (u.endsWith('/.well-known/openid-configuration')) {
+      return new Response(JSON.stringify({
+        issuer,
+        authorization_endpoint: `${issuer}/oauth/v2/auth`,
+        token_endpoint: `${issuer}/oauth/v2/token`,
+        jwks_uri: `${issuer}/oauth/v2/keys`,
+      }), { status: 200 });
+    }
+    if (u.endsWith('/oauth/v2/keys')) return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    if (u.endsWith('/oauth/v2/token')) {
+      const idToken = makeSignedIdToken(privateKey, 'k-mob', {
+        iss: issuer,
+        aud: clientId,
+        nonce: nextNonce,
+        email: 'emp@clearenergy.ai',
+        email_verified: true,
+        exp: Math.floor(Date.now() / 1000) + 300,
+      });
+      return new Response(JSON.stringify({ id_token: idToken, access_token: 'tok' }), { status: 200 });
+    }
+    throw new Error(`Unexpected URL ${u}`);
+  }) as any;
+
+  const { db } = makeMockDb();
+  const auth = new AuthService(db);
+  const oidc = new ZohoOidcService(mockFetch);
+
+  const start = await auth.startZohoAuth('app', '/today', oidc);
+  const state = new URL(start.url).searchParams.get('state')!;
+  nextNonce = auth.verifyOAuthCookie(start.cookieValue)!.nonce;
+
+  // No cookie forwarded (simulates Android Chrome omitting grid_oauth)
+  const first = await auth.completeZohoCallback({ code: 'mob-code', state }, undefined, {}, oidc);
+  assert.equal(first.ok, true);
+  assert.equal(first.platform, 'APP');
+  assert.ok((first as any).ticket);
+
+  // Server-side state entry is single-use: replay without cookie fails as expired
+  const replay = await auth.completeZohoCallback({ code: 'mob-code', state }, undefined, {}, oidc);
+  assert.equal(replay.ok, false);
+  assert.equal((replay as any).reason, 'expired');
+});

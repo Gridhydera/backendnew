@@ -18,9 +18,11 @@ export function isAllowedEmailDomain(email:string,allowedDomains:string[]){
  return allowedDomains.map(normalizeEmailDomain).includes(parts[1]);
 }
 const SIGNIN_SETTING_CODE='signin';
+type OAuthStateEntry = { platform: 'APP' | 'WEB'; nonce: string; codeVerifier: string; returnTo: string; exp: number };
 @Injectable()
 export class AuthService{
  private readonly zoho=new ZohoOidcService();
+ private readonly oauthStateStore = new Map<string, OAuthStateEntry>();
  private signInCache=new Map<string,{at:number;allowedDomains:string[];webIdleMinutes:number}>();
  constructor(@Inject(PrismaService) private readonly db:PrismaService){}
  private authConfig(){return readZohoConfig();}
@@ -106,13 +108,21 @@ export class AuthService{
   const nonce=randomBytes(16).toString('base64url');
   const {codeVerifier,codeChallenge}=generatePkcePair();
   const safeReturnTo=typeof returnTo==='string'&&returnTo.startsWith('/')&&!returnTo.startsWith('//')&&!/[\\\x00-\x20]/.test(returnTo)?returnTo:'/today';
+  const resolvedPlatform: OAuthStateEntry['platform'] = platform === 'app' ? 'APP' : 'WEB';
+  const entry: OAuthStateEntry = { platform: resolvedPlatform, nonce, codeVerifier, returnTo: safeReturnTo, exp: Date.now() + 10 * 60_000 };
+  this.oauthStateStore.set(state, entry);
+  if (this.oauthStateStore.size > 500) {
+   const now = Date.now();
+   for (const [k, v] of this.oauthStateStore) if (v.exp < now) this.oauthStateStore.delete(k);
+  }
+  console.info(`[zoho:start] platform=${resolvedPlatform}`);
   const cookieValue=this.signOAuthCookie({
    state,
    nonce,
    codeVerifier,
-   platform:platform==='app'?'APP':'WEB',
+   platform:resolvedPlatform,
    returnTo:safeReturnTo,
-   exp:Date.now()+10*60_000,
+   exp:entry.exp,
   });
   const url=await oidcService.authorizeUrl(state,nonce,codeChallenge,cfg);
   return {url,cookieValue,cfg};
@@ -124,12 +134,21 @@ export class AuthService{
   oidcService:ZohoOidcService=this.zoho,
  ){
   const cfg=this.authConfig();
-  const statePayload=this.verifyOAuthCookie(oauthCookieRaw);
-  const platform:'WEB'|'APP'=statePayload?.platform==='APP'?'APP':'WEB';
+  const stateStr = typeof query.state === 'string' ? query.state : '';
+  // Server-side store (primary — works regardless of cookie delivery)
+  const serverEntry = stateStr ? this.oauthStateStore.get(stateStr) : undefined;
+  if (serverEntry) this.oauthStateStore.delete(stateStr); // single-use
+  const serverValid = !!serverEntry && serverEntry.exp > Date.now();
+  // Cookie fallback (secondary)
+  const cookiePayload = this.verifyOAuthCookie(oauthCookieRaw);
+  const cookieValid = !!cookiePayload && cookiePayload.state === stateStr;
+  // Server store wins
+  const authPayload = serverValid ? serverEntry : cookieValid ? cookiePayload : null;
+  const platform:'WEB'|'APP' = authPayload?.platform === 'APP' ? 'APP' : 'WEB';
   const org=this.db?.organization?.findFirst?await this.db.organization.findFirst({select:{id:true}}):null;
   const settings=await this.getSignInSettings(org?.id);
   const defaultDomain=settings.allowedDomains[0]||'clearenergy.ai';
-  if(!statePayload||typeof query.state!=='string'||query.state!==statePayload.state||(!query.error&&typeof query.code!=='string')){
+  if(!authPayload||!stateStr||(!query.error&&typeof query.code!=='string')){
    await this.logAuthEvent(org?.id||'','anonymous','OAUTH_CALLBACK_INVALID',{provider:'zoho',platform,reason:'expired_or_invalid_state'});
    return {ok:false as const,reason:'expired',platform,domain:defaultDomain,cfg};
   }
@@ -139,14 +158,14 @@ export class AuthService{
   }
   let identity:ZohoIdentity;
   try{
-   identity=await oidcService.identityFromCode(query.code!,statePayload.nonce,statePayload.codeVerifier,cfg);
+   identity=await oidcService.identityFromCode(query.code!,authPayload.nonce,authPayload.codeVerifier,cfg);
   }catch{
    await this.logAuthEvent(org?.id||'','anonymous','OAUTH_CALLBACK_INVALID',{provider:'zoho',platform,reason:'token_exchange_or_verification_failed'});
    return {ok:false as const,reason:'failed',platform,domain:defaultDomain,cfg};
   }
   const checked=await this.checkZohoAccount(identity,platform,meta);
   if(!checked.ok)return {ok:false as const,reason:checked.reason,email:identity.email,platform,domain:defaultDomain,cfg};
-  return {...checked,platform,returnTo:statePayload.returnTo||'/today',cfg};
+  return {...checked,platform,returnTo:authPayload.returnTo||'/today',cfg};
  }
  async checkZohoAccount(identity:ZohoIdentity,platform:'WEB'|'APP',meta:{ip?:string;userAgent?:string}){
   const email=String(identity.email||'').trim().toLowerCase();
