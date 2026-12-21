@@ -7,8 +7,9 @@ import {JobsService} from './modules/workflows/jobs.service';
 import {featureModules} from './generated-modules';
 import {TrackingModule} from './modules/live-tracking/tracking.module';
 import {WhatsappModule} from './modules/whatsapp/whatsapp.module';
+import {PeopleDeleteModule} from './modules/people-delete/people-delete.module';
 @Global()
 @Module({providers:[PrismaService,StoreService,AuthService,DispatcherService,JobsService],exports:[PrismaService,DispatcherService,AuthService]})
 class InfrastructureModule{}
-@Module({imports:[InfrastructureModule,...featureModules,TrackingModule,WhatsappModule]})
+@Module({imports:[InfrastructureModule,...featureModules,TrackingModule,WhatsappModule,PeopleDeleteModule]})
 export class AppModule{}
