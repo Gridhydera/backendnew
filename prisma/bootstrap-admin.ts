@@ -2,7 +2,7 @@ import {config} from 'dotenv';
 import {resolve} from 'node:path';
 import {PrismaService} from '../src/database/prisma.service';
 import {passwordHash} from '../src/modules/auth/auth.service';
-import {randomUUID} from 'node:crypto';
+import {randomBytes,randomUUID} from 'node:crypto';
 
 config({path:resolve(__dirname,'../.env')});
 export type BootstrapDb=any;
@@ -18,10 +18,11 @@ export async function bootstrapAdmin(db:BootstrapDb,email:string,approved:boolea
   return {status:'promoted' as const,roleCode:'Admin',active:existing.active};
  }
  if(!approved)return {status:'would_create' as const,roleCode:'Admin',active:true};
- if(!password||password.length<8)throw new Error('ADMIN_PASSWORD must contain at least 8 characters');
+ if(password&&password.length<8)throw new Error('ADMIN_PASSWORD must contain at least 8 characters when provided');
  const org=await db.organization.findFirst({select:{id:true}});
  if(!org)throw new Error('No organization exists; bootstrap will not create unrelated organization data');
- await db.user.create({data:{id:randomUUID(),organizationId:org.id,email:normalized,fullName:'Grid Administrator',passwordHash:passwordHash(password),roleCode:'Admin',active:true}});
+ const storedHash=passwordHash(password||randomBytes(32).toString('hex'));
+ await db.user.create({data:{id:randomUUID(),organizationId:org.id,email:normalized,fullName:'Grid Administrator',passwordHash:storedHash,roleCode:'Admin',active:true}});
  return {status:'created' as const,roleCode:'Admin',active:true};
 }
 async function main(){

@@ -15,6 +15,8 @@ export type ZohoIdentity = {
   sub?: string;
 };
 
+export const REQUIRED_EMAIL_DOMAIN = 'clearenergy.ai';
+
 export type ZohoConfig = {
   accountsBaseUrl: string;
   clientId: string;
@@ -24,7 +26,7 @@ export type ZohoConfig = {
   appRedirectUri: string;
   cookieDomain?: string;
   stateSecret: string;
-  authMode: 'hybrid' | 'password' | 'zoho_only';
+  authMode: 'zoho_only';
   defaultAllowedDomains: string[];
   defaultWebIdleMinutes: number;
 };
@@ -33,9 +35,7 @@ const fallbackStateSecret = 'grid-v2-development-oauth-state-secret-change-me';
 
 export function readZohoConfig(): ZohoConfig {
   const stateSecret = (process.env.AUTH_STATE_SECRET || fallbackStateSecret).trim();
-  const rawMode = String(process.env.GRID_AUTH_MODE || 'hybrid').trim().toLowerCase();
-  const authMode: ZohoConfig['authMode'] =
-    rawMode === 'zoho_only' ? 'zoho_only' : rawMode === 'password' ? 'password' : 'hybrid';
+  const authMode: ZohoConfig['authMode'] = 'zoho_only';
   return {
     accountsBaseUrl: (process.env.ZOHO_ACCOUNTS_URL || process.env.ZOHO_ACCOUNTS_BASE_URL || 'https://accounts.zoho.in').replace(/\/+$/, ''),
     clientId: (process.env.ZOHO_CLIENT_ID || '').trim(),
@@ -46,10 +46,7 @@ export function readZohoConfig(): ZohoConfig {
     cookieDomain: (process.env.COOKIE_DOMAIN || '').trim() || undefined,
     stateSecret,
     authMode,
-    defaultAllowedDomains: (process.env.DEFAULT_ALLOWED_DOMAINS || 'clearenergy.ai')
-      .split(',')
-      .map((d) => d.trim().toLowerCase().replace(/^@/, ''))
-      .filter(Boolean),
+    defaultAllowedDomains: [REQUIRED_EMAIL_DOMAIN],
     defaultWebIdleMinutes: Math.max(5, Number(process.env.WEB_IDLE_MINUTES || 480) || 480),
   };
 }

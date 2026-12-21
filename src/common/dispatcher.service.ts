@@ -2,7 +2,7 @@ import {Injectable,Inject,BadRequestException,ForbiddenException,ServiceUnavaila
 import {StoreService} from '../database/store.service';
 import {PrismaService} from '../database/prisma.service';
 import {hashToken,passwordHash,isAllowedEmailDomain} from '../modules/auth/auth.service';
-import {readZohoConfig} from '../modules/auth/zoho-oidc.service';
+import {REQUIRED_EMAIL_DOMAIN} from '../modules/auth/zoho-oidc.service';
 import {randomBytes} from 'node:crypto';
 import {verifyWebhook} from '../modules/workflows/provider-webhooks';
 import {AuthService} from '../modules/auth/auth.service';
@@ -87,6 +87,86 @@ function kindsForOperation(route:string,method:string,masterType?:string):string
  return null;
 }
 
+export function normalizeEmail(value:unknown){return String(value||'').trim().toLowerCase();}
+
+export function assertAllowedWorkEmail(email:string,allowedDomains:string[]=[REQUIRED_EMAIL_DOMAIN]){
+ if(!email||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw new BadRequestException('Enter a valid work email');
+ if(!isAllowedEmailDomain(email,allowedDomains))throw new BadRequestException(`Work email must belong to an allowed domain (${allowedDomains.join(', ')})`);
+}
+
+async function findExistingUserByEmail(tx:any,email:string,organizationId?:string){
+ const normalized=normalizeEmail(email);
+ if(!normalized||!tx?.user)return null;
+ if(typeof tx.user.findUnique==='function'){
+  const exact=await tx.user.findUnique({where:{email:normalized}});
+  if(exact)return exact;
+ }
+ if(typeof tx.user.findMany==='function'){
+  const where=organizationId?{organizationId}:undefined;
+  const rows=await tx.user.findMany(where?{where}:{});
+  return rows.find((u:any)=>normalizeEmail(u.email)===normalized)||null;
+ }
+ return null;
+}
+
+function pairEmployeesAndUsers(employees:any[],accounts:any[]){
+ const activeEmployees=employees.filter((e:any)=>!e.deletedAt);
+ const empById=new Map<string,any>(activeEmployees.map((e:any)=>[e.id,e]));
+ const userByEmployeeId=new Map<string,any>();
+ const unmatchedUsers:any[]=[];
+ for(const user of accounts){
+  if(user.employeeId&&empById.has(user.employeeId)&&!userByEmployeeId.has(user.employeeId)){
+   userByEmployeeId.set(user.employeeId,user);
+  }else{
+   unmatchedUsers.push(user);
+  }
+ }
+ const unmatchedEmpByEmail=new Map<string,any>();
+ for(const emp of activeEmployees){
+  if(userByEmployeeId.has(emp.id))continue;
+  const email=normalizeEmail(emp.workEmail);
+  if(email&&!unmatchedEmpByEmail.has(email))unmatchedEmpByEmail.set(email,emp);
+ }
+ const userOnly:any[]=[];
+ for(const user of unmatchedUsers){
+  const email=normalizeEmail(user.email);
+  const empMatch=email?unmatchedEmpByEmail.get(email):undefined;
+  if(empMatch&&!userByEmployeeId.has(empMatch.id)){
+   userByEmployeeId.set(empMatch.id,user);
+   unmatchedEmpByEmail.delete(email);
+  }else{
+   userOnly.push(user);
+  }
+ }
+ return {activeEmployees,userByEmployeeId,userOnly};
+}
+
+export function buildCombinedUserRows(employees:any[],accounts:any[]){
+ const {activeEmployees,userByEmployeeId,userOnly}=pairEmployeesAndUsers(employees,accounts);
+ const rows:any[]=activeEmployees.map((employee:any)=>{
+  const user:any=userByEmployeeId.get(employee.id);
+  return {id:user?.id||employee.id,userId:user?.id||null,employeeId:employee.id,employeeCode:employee.code||'',fullName:user?.fullName||employee.fullName,email:user?.email||employee.workEmail||'',roleCode:user?.roleCode||employee.roleCode||null,roleId:employee.roleId||null,reportingManagerId:employee.reportingManagerId||null,officeId:employee.officeId||null,active:user?user.active:false,employeeActive:employee.active!==false,accountStatus:user?(user.active?'active':'inactive'):'not_invited',employeeVersion:employee.version,isUserOnly:false};
+ });
+ for(const user of userOnly){
+  rows.push({id:user.id,userId:user.id,employeeId:null,employeeCode:'',fullName:user.fullName||user.email,email:user.email,roleCode:user.roleCode||null,roleId:null,reportingManagerId:null,officeId:null,active:Boolean(user.active),employeeActive:true,accountStatus:user.active?'active':'inactive',employeeVersion:null,isUserOnly:true});
+ }
+ return rows;
+}
+
+export function buildCombinedEmployeeRows(employees:any[],accounts:any[],roles:any[]=[]){
+ const {activeEmployees,userByEmployeeId,userOnly}=pairEmployeesAndUsers(employees,accounts);
+ const rows:any[]=activeEmployees.map((employee:any)=>{
+  const user:any=userByEmployeeId.get(employee.id);
+  return {...employee,userId:user?.id||null,employeeId:employee.id,email:user?.email||employee.workEmail||'',workEmail:employee.workEmail||user?.email||'',roleCode:user?.roleCode||employee.roleCode||null,accountActive:user?Boolean(user.active):false,accountStatus:user?(user.active?'active':'inactive'):'not_invited',hasEmployeeRecord:true,isUserOnly:false};
+ });
+ for(const user of userOnly){
+  const matchedRole=roles.find((r:any)=>(r.code||r.name)===user.roleCode||r.name===user.roleCode);
+  const createdAt=user.createdAt instanceof Date?user.createdAt.toISOString():(user.createdAt||new Date().toISOString());
+  rows.push({id:user.id,kind:'employees',userId:user.id,employeeId:null,hasEmployeeRecord:false,isUserOnly:true,code:'',fullName:user.fullName||user.email,name:user.fullName||user.email,workEmail:user.email,email:user.email,roleId:matchedRole?.id||null,roleCode:user.roleCode||null,officeId:null,reportingManagerId:null,active:Boolean(user.active),accountActive:Boolean(user.active),accountStatus:user.active?'active':'inactive',version:1,createdAt,updatedAt:createdAt,deletedAt:null});
+ }
+ return rows;
+}
+
 export function validateEmployeeHierarchy(g:Graph,employeeId:string|null,b:Data,existing?:Data){
  if(b.reportingManagerId){
   const manager=g.get('employees',b.reportingManagerId);
@@ -158,39 +238,34 @@ export class DispatcherService{
    }else if(route==='/employees'&&op.method==='POST'){
     g.admin();
     const {employeeCode,canSignIn,password,...employeeFields}=b;
-    const email=String(employeeFields.workEmail||'').trim().toLowerCase();
-    if(g.list('employees').some((employee:any)=>String(employee.workEmail||'').toLowerCase()===email))throw new BadRequestException('An employee with this work email already exists');
+    const email=normalizeEmail(employeeFields.workEmail);
+    const settings=await this.auth.getSignInSettings(g.actor.organizationId);
+    assertAllowedWorkEmail(email,settings.allowedDomains);
+    if(password)throw new BadRequestException('Passwords are disabled; members sign in with Zoho');
+    if(g.list('employees').some((employee:any)=>normalizeEmail(employee.workEmail)===email))throw new BadRequestException('An employee with this work email already exists');
     const code=typeof employeeCode==='string'?employeeCode.trim():'';
     if(code&&g.list('employees',undefined,true).some((employee:any)=>employee.code===code))throw new BadRequestException('Employee code is already in use');
-    const authMode=readZohoConfig().authMode;
-    if(canSignIn&&!password&&authMode!=='zoho_only')throw new BadRequestException('Enter a password to enable sign-in');
-    if(password&&!canSignIn)throw new BadRequestException('Enable sign-in before setting a password');
-    if(canSignIn){
-     const settings=await this.auth.getSignInSettings(g.actor.organizationId);
-     if(!isAllowedEmailDomain(email,settings.allowedDomains))throw new BadRequestException(`Work email must belong to an allowed domain (${settings.allowedDomains.join(', ')})`);
-    }
-    const existingAccount=await g.transaction.user.findUnique({where:{email}});
+    const existingAccount=await findExistingUserByEmail(g.transaction,email);
     if(existingAccount)throw new BadRequestException('This email already has a Grid account');
     validateEmployeeHierarchy(g,null,employeeFields);
-    const employee=g.create('employees',{...employeeFields,code:code||null});
+    const employee=g.create('employees',{...employeeFields,workEmail:email,code:code||null});
     if(!g.list('reporting-timings').some(t=>t.employeeId===employee.id))g.create('reporting-timings',{employeeId:employee.id,ownerId:employee.id,startTime:'09:30',endTime:'18:30',graceMinutes:15,workingDays:[1,2,3,4,5,6],effectiveFrom:today(g.timezone)});
     if(canSignIn){
      const role=g.get('roles',employee.roleId);
-     const effectiveHash=password?passwordHash(password):passwordHash(randomBytes(32).toString('hex'));
+     const effectiveHash=passwordHash(randomBytes(32).toString('hex'));
      await g.transaction.user.create({data:{email,fullName:employee.fullName,organizationId:g.actor.organizationId,employeeId:employee.id,passwordHash:effectiveHash,roleCode:role.code||role.name,active:true}});
     }
     result=employee;
+   }else if(route==='/employees'&&op.method==='GET'){
+    const accounts=g.transaction?.user?.findMany
+     ?await g.transaction.user.findMany({where:{organizationId:g.actor.organizationId},select:{id:true,email:true,fullName:true,roleCode:true,employeeId:true,active:true,createdAt:true},orderBy:{fullName:'asc'}})
+     :[];
+    const combined=buildCombinedEmployeeRows(g.list('employees'),accounts,g.list('roles'));
+    result=listResult(combined.filter((row:any)=>canSee(g,row)),q);
    }else if(route==='/users'&&op.method==='GET'){
     g.admin();
     const accounts=await g.transaction.user.findMany({where:{organizationId:g.actor.organizationId},select:{id:true,email:true,fullName:true,roleCode:true,employeeId:true,active:true,createdAt:true},orderBy:{fullName:'asc'}});
-    const byEmployee=new Map(accounts.filter((u:any)=>u.employeeId).map((u:any)=>[u.employeeId,u]));
-    const employees=g.list('employees');
-    const rows:any[]=employees.map(employee=>{
-     const user:any=byEmployee.get(employee.id);
-     return {id:user?.id||employee.id,userId:user?.id||null,employeeId:employee.id,employeeCode:employee.code||'',fullName:user?.fullName||employee.fullName,email:user?.email||employee.workEmail||'',roleCode:user?.roleCode||null,roleId:employee.roleId||null,reportingManagerId:employee.reportingManagerId||null,officeId:employee.officeId||null,active:user?user.active:false,employeeActive:employee.active!==false,accountStatus:user?(user.active?'active':'inactive'):'not_invited',employeeVersion:employee.version};
-    });
-    accounts.filter((u:any)=>!u.employeeId||!employees.some(e=>e.id===u.employeeId)).forEach((user:any)=>rows.push({id:user.id,userId:user.id,employeeId:null,fullName:user.fullName,email:user.email,roleCode:user.roleCode,roleId:null,reportingManagerId:null,officeId:null,active:user.active,employeeActive:true,accountStatus:user.active?'active':'inactive',employeeVersion:null}));
-    result=listResult(rows,q);
+    result=listResult(buildCombinedUserRows(g.list('employees'),accounts),q);
    }else if(route==='/files'&&op.method==='POST'){
     if(!req.file)throw new BadRequestException('file is required');required(b,'purpose');
     if(b.entityType&&b.entityId)assertAccess(g,g.get(b.entityType,b.entityId));
@@ -271,6 +346,29 @@ export class DispatcherService{
     if(p.channel==='Email')result=g.create('jobs',{type:'account-email',status:'queued',ownerId:g.actor.employeeId||g.actor.id,payload:{recipient:b.recipient,title:'Grid email configuration test',encryptedMessage:encrypt('Grid email delivery test')}});
     else if(p.channel==='WhatsApp')result=g.create('jobs',{type:'channel-test',status:'queued',ownerId:g.actor.employeeId||g.actor.id,payload:{channel:'WhatsApp',recipient:b.recipient,message:'Grid WhatsApp delivery test'}});
     else throw new BadRequestException('Unknown channel');
+   }else if((route==='/employees/{id}'||route==='/employees/{id}/profile'||route==='/employees/{id}/attendance'||route==='/employees/{id}/leave-balances')&&op.method==='GET'){
+    const existingEmployee=g.list('employees').find((e:any)=>e.id===p.id||e.code===p.id);
+    if(existingEmployee){
+     assertAccess(g,existingEmployee);
+     if(route==='/employees/{id}/attendance')result={data:g.list('attendance').filter(x=>canSee(g,x)&&x.employeeId===existingEmployee.id)};
+     else if(route==='/employees/{id}/leave-balances')result=execute(g,op,p,b,q);
+     else{
+      const accounts=g.transaction?.user?.findMany
+       ?await g.transaction.user.findMany({where:{organizationId:g.actor.organizationId},select:{id:true,email:true,fullName:true,roleCode:true,employeeId:true,active:true,createdAt:true}})
+       :[];
+      result=buildCombinedEmployeeRows([existingEmployee],accounts,g.list('roles')).find((row:any)=>row.id===existingEmployee.id)||existingEmployee;
+     }
+    }else if(g.transaction?.user?.findMany){
+     const accounts=await g.transaction.user.findMany({where:{organizationId:g.actor.organizationId},select:{id:true,email:true,fullName:true,roleCode:true,employeeId:true,active:true,createdAt:true}});
+     const synthetic=buildCombinedEmployeeRows(g.list('employees'),accounts,g.list('roles')).find((row:any)=>row.isUserOnly&&row.id===p.id);
+     if(!synthetic)g.get('employees',p.id);
+     assertAccess(g,synthetic);
+     if(route==='/employees/{id}/attendance')result={data:[]};
+     else if(route==='/employees/{id}/leave-balances')result=[];
+     else result=synthetic;
+    }else{
+     result=execute(g,op,p,b,q);
+    }
    }else if(route==='/employees/{id}/status'&&op.method==='PATCH'){
     const employee=g.get('employees',p.id);assertAccess(g,employee);changedVersion(employee,b);
     const user=await g.transaction.user.findFirst({where:{organizationId:g.actor.organizationId,employeeId:p.id}});
@@ -283,17 +381,29 @@ export class DispatcherService{
     result=g.update(employee,b,false);
    }else if(route==='/employees/{id}/invite'){
     g.admin();const employee=g.get('employees',p.id);required(employee,'workEmail');if(employee.active===false)throw new BadRequestException('Cannot invite an inactive employee');
-    let user=await g.transaction.user.findUnique({where:{email:employee.workEmail.toLowerCase()}});
+    const email=normalizeEmail(employee.workEmail);
+    const settings=await this.auth.getSignInSettings(g.actor.organizationId);
+    assertAllowedWorkEmail(email,settings.allowedDomains);
+    let user=await findExistingUserByEmail(g.transaction,email);
     if(user&&user.organizationId!==g.actor.organizationId)throw new BadRequestException('Email already belongs to another organisation');
-    if(!user){const assignedRole=employee.roleId?g.get('roles',employee.roleId):null;user=await g.transaction.user.create({data:{email:employee.workEmail.toLowerCase(),fullName:employee.fullName,organizationId:g.actor.organizationId,employeeId:employee.id,passwordHash:passwordHash(randomBytes(32).toString('hex')),roleCode:assignedRole?.code||assignedRole?.name||'Member'}});}
-    const token=randomBytes(32).toString('hex');
-    await g.transaction.passwordResetToken.create({data:{tokenHash:hashToken(token),userId:user.id,expiresAt:new Date(Date.now()+24*3600000)}});
-    result=g.create('jobs',{type:'account-email',status:'queued',ownerId:g.actor.employeeId||g.actor.id,payload:{recipient:employee.workEmail,title:'Set up your Grid account',encryptedMessage:encrypt('Set your password using the one-time token: '+token)}});
-    g.event('invite',employee,{signInInvitation:'queued'});
+    if(user&&user.employeeId&&user.employeeId!==employee.id)throw new BadRequestException('This email is already linked to another employee');
+    if(!user){
+     const assignedRole=employee.roleId?g.get('roles',employee.roleId):null;
+     user=await g.transaction.user.create({data:{email,fullName:employee.fullName,organizationId:g.actor.organizationId,employeeId:employee.id,passwordHash:passwordHash(randomBytes(32).toString('hex')),roleCode:assignedRole?.code||assignedRole?.name||'Member'}});
+    }else if(!user.employeeId){
+     user=await g.transaction.user.update({where:{id:user.id},data:{employeeId:employee.id}});
+    }
+    result=g.create('jobs',{type:'account-email',status:'queued',ownerId:g.actor.employeeId||g.actor.id,payload:{recipient:email,title:'Your Clear Energy Grid account is ready',encryptedMessage:encrypt(`Your Grid account is active for ${email}. Sign in using your @${REQUIRED_EMAIL_DOMAIN} Zoho account.`)}});
+    g.event('invite',employee,{signInMethod:'zoho',signInInvitation:'queued'});
    }else if(route==='/employees/{id}/revoke-sessions'){
-    g.admin();g.get('employees',p.id);const user=await g.transaction.user.findFirst({where:{organizationId:g.actor.organizationId,employeeId:p.id}});
+    g.admin();
+    const existingEmployee=g.list('employees').find((e:any)=>e.id===p.id||e.code===p.id);
+    const user=existingEmployee
+     ?await g.transaction.user.findFirst({where:{organizationId:g.actor.organizationId,employeeId:existingEmployee.id}})
+     :await g.transaction.user.findFirst({where:{organizationId:g.actor.organizationId,id:p.id}});
+    if(!existingEmployee&&!user)g.get('employees',p.id);
     result={revoked:user?(await g.transaction.session.deleteMany({where:{userId:user.id}})).count:0};
-    g.event('revoke-sessions',g.get('employees',p.id),{sessionsRevoked:result.revoked});
+    if(existingEmployee)g.event('revoke-sessions',existingEmployee,{sessionsRevoked:result.revoked});
    }else if(route==='/employees/{id}/access'){
     g.admin();const employee=g.get('employees',p.id);const user=await g.transaction.user.findFirst({where:{organizationId:g.actor.organizationId,employeeId:p.id}});
     if(!user)throw new BadRequestException('Employee does not have an account');
@@ -328,7 +438,38 @@ export class DispatcherService{
     const r=g.get(kind,p.id);assertAccess(g,r);
     result=await exportFile(g,r.code||r.challanNumber||kind,[redact(Object.assign(Object.create(g),{actor:{...g.actor,roleCode:'Member'}}),r)],b.format||'pdf');
    }else{
-    if(route==='/employees/{id}'&&op.method==='PATCH')validateEmployeeHierarchy(g,p.id,b,g.get('employees',p.id));
+    if(route==='/employees/{id}'&&op.method==='PATCH'){
+     const existing=g.get('employees',p.id);assertAccess(g,existing);
+     if(b.workEmail!==undefined){
+      const nextEmail=normalizeEmail(b.workEmail);
+      const currentEmail=normalizeEmail(existing.workEmail);
+      const settings=await this.auth.getSignInSettings(g.actor.organizationId);
+      assertAllowedWorkEmail(nextEmail,settings.allowedDomains);
+      if(nextEmail!==currentEmail)g.admin();
+      if(g.list('employees').some((emp:any)=>emp.id!==existing.id&&normalizeEmail(emp.workEmail)===nextEmail))throw new BadRequestException('An employee with this work email already exists');
+      const existingByEmail=await findExistingUserByEmail(g.transaction,nextEmail);
+      if(existingByEmail&&existingByEmail.employeeId!==existing.id)throw new BadRequestException('This email already has a Grid account');
+      b.workEmail=nextEmail;
+      const linkedUser=await g.transaction.user.findFirst({where:{organizationId:g.actor.organizationId,employeeId:existing.id}});
+      if(linkedUser&&normalizeEmail(linkedUser.email)!==nextEmail){
+       await g.transaction.user.update({where:{id:linkedUser.id},data:{email:nextEmail}});
+      }
+     }
+     if(b.roleId!==undefined&&b.roleId!==existing.roleId){
+      g.admin();
+      const nextRole=g.get('roles',b.roleId);
+      const linkedUser=await g.transaction.user.findFirst({where:{organizationId:g.actor.organizationId,employeeId:existing.id}});
+      if(linkedUser){
+       const nextRoleCode=nextRole.code||nextRole.name;
+       if(linkedUser.roleCode==='Admin'&&nextRoleCode!=='Admin'){
+        const count=await g.transaction.user.count({where:{organizationId:g.actor.organizationId,roleCode:'Admin',active:true}});
+        if(count<=1)throw new BadRequestException('Keep at least one active Admin');
+       }
+       await g.transaction.user.update({where:{id:linkedUser.id},data:{roleCode:nextRoleCode}});
+      }
+     }
+     validateEmployeeHierarchy(g,p.id,b,existing);
+    }
     result=execute(g,op,p,b,q);
    }
    if(op.method==='GET'&&(route.startsWith('/tasks')||route==='/trash'&&q.kind==='tasks')){

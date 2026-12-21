@@ -54,7 +54,7 @@ export function validateBody(op:Operation,body:Data,masterType?:string):Data{
   let v:z.ZodType;
   const name=f.name;
   if(f.array) v=z.array(/Ids$/.test(name)||['channels','serialNumbers','actions','orderedIds','brands','deliveryAreas','allowedNextStageCodes','allowedMovementTypes'].includes(name)?z.string().min(1).max(191):z.unknown());
-  else if(['email','workEmail','fromEmail','replyToEmail'].includes(name)) v=z.email();
+  else if(['email','workEmail','fromEmail','replyToEmail'].includes(name)) v=z.preprocess(val=>typeof val==='string'?val.trim():val,z.email());
   else if(/Date$/.test(name)||['date','effectiveFrom','effectiveUntil','workedDate','issuedOn','expiresOn','validFrom','validUntil','repeatUntil'].includes(name)) v=z.iso.date();
   else if(['scheduledAt','checkInAt','checkOutAt','contactedAt'].includes(name)) v=z.iso.datetime({offset:true});
   else if(name==='rating') v=z.coerce.number().min(1).max(5);

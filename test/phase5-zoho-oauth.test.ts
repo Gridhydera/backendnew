@@ -243,15 +243,17 @@ test('Phase 5: Zoho OIDC PKCE flow, exact domain check, account checks, and audi
   await assert.rejects(() => auth.authenticate({ cookies: { grid_session: activeToken }, method: 'GET', headers: {} }, false));
   assert.equal(audits.some((a) => a.actionCode === 'SESSION_EXPIRED'), true);
 
-  // 10. Legacy password login disabled in zoho_only mode
-  process.env.GRID_AUTH_MODE = 'zoho_only';
+  // 10. Password login and reset are always disabled regardless of GRID_AUTH_MODE
+  process.env.GRID_AUTH_MODE = 'hybrid';
   await assert.rejects(() => auth.handle('/auth/login', 'POST', { body: { email: 'admin@clearenergy.ai', password: 'x' } }, {}), /zoho/i);
   await assert.rejects(() => auth.handle('/auth/password/forgot', 'POST', { body: { email: 'admin@clearenergy.ai' } }, {}), /zoho/i);
+  await assert.rejects(() => auth.handle('/auth/password/reset', 'POST', { body: { resetToken: 'x', newPassword: 'password123' } }, {}), /zoho/i);
 
-  // 11. Admin settings reject empty domains (anti-lockout)
+  // 11. Admin settings reject empty and non-clearenergy.ai domains (anti-lockout + domain lock)
   await assert.rejects(() => auth.saveSignInSettings('org-1', 'u-admin', [], 60), /at least one/i);
-  const savedSettings = await auth.saveSignInSettings('org-1', 'u-admin', ['@ClearEnergy.ai', 'partner.clearenergy.ai'], 120);
-  assert.deepEqual(savedSettings, { allowedDomains: ['clearenergy.ai', 'partner.clearenergy.ai'], webIdleMinutes: 120 });
+  await assert.rejects(() => auth.saveSignInSettings('org-1', 'u-admin', ['@ClearEnergy.ai', 'partner.clearenergy.ai'], 120), /clearenergy\.ai/i);
+  const savedSettings = await auth.saveSignInSettings('org-1', 'u-admin', ['@ClearEnergy.ai'], 120);
+  assert.deepEqual(savedSettings, { allowedDomains: ['clearenergy.ai'], webIdleMinutes: 120 });
 
   delete process.env.ZOHO_CLIENT_ID;
   delete process.env.ZOHO_CLIENT_SECRET;
@@ -334,24 +336,22 @@ test('Userinfo email must belong to the verified ID-token subject; token errors 
   await assert.rejects(()=>oidc.identityFromCode('code','nonce','verifier',cfg),(error:Error)=>error.message==='Zoho token exchange failed');
 });
 
-test('Password login still establishes the existing scoped session, bootstraps CSRF and logs out', async (t) => {
+test('Zoho-only mode rejects password login while existing sessions still bootstrap CSRF and log out', async (t) => {
   withEnv(t,{GRID_AUTH_MODE:'hybrid',NODE_ENV:'production',COOKIE_DOMAIN:'.clearenergy.ai'});
   const {db,users,sessions}=makeMockDb(); const auth=new AuthService(db);
   users[1].passwordHash=passwordHash('test-password-123');
-  const cookies:any[]=[]; const cleared:any[]=[];
-  const res:any={cookie:(...args:any[])=>cookies.push(args),clearCookie:(...args:any[])=>cleared.push(args)};
-  const result=await auth.handle('/auth/login','POST',{body:{email:'EMP@clearenergy.ai',password:'test-password-123'}},res);
-  assert.ok(result && 'user' in result && result.user);
-  assert.equal(result.user.id,'u-emp'); assert.equal(result.user.roleCode,'Member');
-  assert.equal(cookies[0][0],'grid_session'); assert.equal(cookies[0][2].httpOnly,true); assert.equal(cookies[0][2].secure,true);
-  assert.equal(sessions[0].tokenHash,hashToken(cookies[0][1]));
-  const req:any={cookies:{grid_session:cookies[0][1]},headers:{},method:'GET',query:{bootstrapCsrf:'1'}};
+  const res:any={cookie:()=>{},clearCookie:()=>{}};
+  await assert.rejects(()=>auth.handle('/auth/login','POST',{body:{email:'EMP@clearenergy.ai',password:'test-password-123'}},res),/zoho/i);
+  const rawToken='existing-zoho-session-token';
+  await db.session.create({data:{userId:'u-emp',tokenHash:hashToken(rawToken),csrfHash:hashToken('initial-csrf'),expiresAt:new Date(Date.now()+60_000)}});
+  const cleared:any[]=[];
+  const req:any={cookies:{grid_session:rawToken},headers:{},method:'GET',query:{bootstrapCsrf:'1'}};
   await auth.authenticate(req, false);
-  const current=await auth.handle('/auth/me','GET',req,res);
+  const current=await auth.handle('/auth/me','GET',req,{clearCookie:(...args:any[])=>cleared.push(args)});
   assert.ok(current && 'id' in current && 'csrfToken' in current && typeof current.csrfToken === 'string');
   assert.equal(current.id,'u-emp'); assert.ok(current.csrfToken);
   assert.equal(sessions[0].csrfHash,hashToken(current.csrfToken));
-  await auth.handle('/auth/logout','POST',{...req,method:'POST',headers:{'x-csrf-token':current.csrfToken}},res);
+  await auth.handle('/auth/logout','POST',{...req,method:'POST',headers:{'x-csrf-token':current.csrfToken}},{clearCookie:(...args:any[])=>cleared.push(args)});
   assert.equal(sessions.length,0); assert.equal(cleared[0][1].domain,'.clearenergy.ai');
   await assert.rejects(()=>auth.authenticate(req,false));
 });

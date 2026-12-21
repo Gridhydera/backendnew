@@ -8,7 +8,8 @@ import {randomUUID} from 'node:crypto';
 import catalogue from '../docs/Grid-Backend-API-Catalog.json';
 import {AppModule} from '../src/app.module';
 import {PrismaService} from '../src/database/prisma.service';
-import {passwordHash} from '../src/modules/auth/auth.service';
+import {hashToken,passwordHash} from '../src/modules/auth/auth.service';
+import {randomBytes} from 'node:crypto';
 import {SwaggerModule,DocumentBuilder} from '@nestjs/swagger';
 function matches(row:any,where:any):boolean{
  return Object.entries(where||{}).every(([key,value]:any)=>{
@@ -22,7 +23,7 @@ function matches(row:any,where:any):boolean{
  });
 }
 function fakePrisma(){
- const tables:Record<string,any[]>={organization:[{id:'org',name:'Test',timezone:'Asia/Kolkata'}],user:[{id:'admin',email:'admin@example.test',fullName:'Admin',organizationId:'org',employeeId:'employee-admin',passwordHash:passwordHash('test-password-123'),roleCode:'Admin',active:true,failedAttempts:0},{id:'member',email:'member@example.test',fullName:'Member',organizationId:'org',employeeId:'employee-member',passwordHash:passwordHash('member-password-123'),roleCode:'Member',active:true,failedAttempts:0}],session:[],passwordResetToken:[],resource:[{id:'role-admin',organizationId:'org',kind:'roles',name:'Admin',code:'Admin',parentId:null,ownerId:null,version:1,active:true,deletedAt:null,data:{name:'Admin',code:'Admin',permissions:[]}},{id:'role-member',organizationId:'org',kind:'roles',name:'Member',code:'Member',parentId:null,ownerId:null,version:1,active:true,deletedAt:null,data:{name:'Member',code:'Member',permissions:[]}},{id:'employee-admin',organizationId:'org',kind:'employees',parentId:null,ownerId:'employee-admin',version:1,active:true,deletedAt:null,data:{fullName:'Admin',workEmail:'admin@example.test',roleId:'role-admin'}},{id:'employee-member',organizationId:'org',kind:'employees',parentId:null,ownerId:'employee-member',version:1,active:true,deletedAt:null,data:{fullName:'Member',workEmail:'member@example.test',roleId:'role-member'}},{id:'employee-invite',organizationId:'org',kind:'employees',parentId:null,ownerId:'employee-invite',version:1,active:true,deletedAt:null,data:{fullName:'Invitee',workEmail:'invitee@example.test',roleId:'role-member'}}],auditEvent:[]};
+ const tables:Record<string,any[]>={organization:[{id:'org',name:'Test',timezone:'Asia/Kolkata'}],user:[{id:'admin',email:'admin@clearenergy.ai',fullName:'Admin',organizationId:'org',employeeId:'employee-admin',passwordHash:passwordHash('test-password-123'),roleCode:'Admin',active:true,failedAttempts:0},{id:'member',email:'member@clearenergy.ai',fullName:'Member',organizationId:'org',employeeId:'employee-member',passwordHash:passwordHash('member-password-123'),roleCode:'Member',active:true,failedAttempts:0}],session:[],passwordResetToken:[],resource:[{id:'role-admin',organizationId:'org',kind:'roles',name:'Admin',code:'Admin',parentId:null,ownerId:null,version:1,active:true,deletedAt:null,data:{name:'Admin',code:'Admin',permissions:[]}},{id:'role-member',organizationId:'org',kind:'roles',name:'Member',code:'Member',parentId:null,ownerId:null,version:1,active:true,deletedAt:null,data:{name:'Member',code:'Member',permissions:[]}},{id:'employee-admin',organizationId:'org',kind:'employees',parentId:null,ownerId:'employee-admin',version:1,active:true,deletedAt:null,data:{fullName:'Admin',workEmail:'admin@clearenergy.ai',roleId:'role-admin'}},{id:'employee-member',organizationId:'org',kind:'employees',parentId:null,ownerId:'employee-member',version:1,active:true,deletedAt:null,data:{fullName:'Member',workEmail:'member@clearenergy.ai',roleId:'role-member'}},{id:'employee-invite',organizationId:'org',kind:'employees',parentId:null,ownerId:'employee-invite',version:1,active:true,deletedAt:null,data:{fullName:'Invitee',workEmail:'invitee@clearenergy.ai',roleId:'role-member'}}],auditEvent:[]};
  const db:any={};
  for(const [name,rows] of Object.entries(tables)){
   const find=(arg:any)=>rows.find(row=>matches(row,arg?.where));
@@ -59,9 +60,16 @@ test('Nest HTTP integration with an in-memory Prisma test double',async t=>{
     await (request(app.getHttpServer()) as any)[op.method.toLowerCase()](url).expect(401);
    });
   });
-  await t.test('login issues a session and CSRF token',async()=>{
-   const response=await agent.post('/api/v1/auth/login').send({email:'admin@example.test',password:'test-password-123'}).expect(200);
-   csrf=response.body.data.csrfToken;assert.ok(csrf);assert.ok(response.headers['set-cookie']);assert.equal(response.body.data.user.roleCode,'Admin');
+  const createCookieSession=async(userId:string)=>{const token=randomBytes(24).toString('hex'),csrfToken=randomBytes(24).toString('hex');await mock.session.create({data:{userId,tokenHash:hashToken(token),csrfHash:hashToken(csrfToken),expiresAt:new Date(Date.now()+3600_000)}});return {cookie:`grid_session=${token}`,csrfToken};};
+  await t.test('password auth endpoints are disabled in Zoho-only mode and existing sessions still bootstrap CSRF',async()=>{
+   await agent.post('/api/v1/auth/login').send({email:'admin@clearenergy.ai',password:'test-password-123'}).expect(403);
+   await agent.post('/api/v1/auth/password/forgot').send({email:'admin@clearenergy.ai'}).expect(403);
+   await agent.post('/api/v1/auth/password/reset').send({resetToken:'x',newPassword:'new-password-123'}).expect(403);
+   const sess=await createCookieSession('admin');
+   csrf=sess.csrfToken;
+   const me=await agent.get('/api/v1/auth/me?bootstrapCsrf=1').set('Cookie',sess.cookie).expect(200);
+   csrf=me.body.data.csrfToken;assert.ok(csrf);assert.equal(me.body.data.roleCode,'Admin');
+   (agent as any).jar.setCookie(sess.cookie+'; Path=/');
   });
   await t.test('writes require CSRF protection',async()=>{await agent.post('/api/v1/masters/lead-sources').send({code:'inbound',name:'Inbound'}).expect(401);});
   await t.test('every protected mutation requires CSRF before validation or side effects',async sub=>{
@@ -105,30 +113,29 @@ test('Nest HTTP integration with an in-memory Prisma test double',async t=>{
    await agent.put('/api/v1/reporting-timings').set('x-csrf-token',csrf).send({effectiveFrom:'2026-12-14',updates:[{employeeId:'employee-member',version:0,changes:{graceMinutes:181}}]}).expect(400);
    await agent.put('/api/v1/reporting-timings').set('x-csrf-token',csrf).send({effectiveFrom:'2026-12-14',updates:[{employeeId:'employee-member',version:1,changes:{graceMinutes:20}},{employeeId:'missing-employee',version:0,changes:{startTime:'07:00'}}]}).expect(404);
    const afterFailedBulk=await agent.get('/api/v1/reporting-timings?page=1&pageSize=200&effectiveOn=2026-12-14').expect(200);assert.equal(afterFailedBulk.body.data.find((row:any)=>row.employeeId==='employee-member').graceMinutes,15);
-   const created=await agent.post('/api/v1/employees').set('x-csrf-token',csrf).send({fullName:'New Starter',workEmail:'new-starter@example.test',roleId:'role-member',officeId:'office-main'}).expect(201);
+   const created=await agent.post('/api/v1/employees').set('x-csrf-token',csrf).send({fullName:'New Starter',workEmail:'new-starter@clearenergy.ai',roleId:'role-member',officeId:'office-main'}).expect(201);
    const createdTiming=await agent.get('/api/v1/reporting-timings?page=1&pageSize=200&effectiveOn=2026-12-14').expect(200);
    const defaultSchedule=createdTiming.body.data.find((row:any)=>row.employeeId===created.body.data.id);assert.equal(defaultSchedule.startTime,'09:30');assert.equal(defaultSchedule.endTime,'18:30');assert.equal(defaultSchedule.graceMinutes,15);
   });
   await t.test('non-admin timing writes are rejected by the server',async()=>{
-   const memberAgent=request.agent(app.getHttpServer());const login=await memberAgent.post('/api/v1/auth/login').send({email:'member@example.test',password:'member-password-123'}).expect(200);
-   await memberAgent.post('/api/v1/masters/lead-sources').set('x-csrf-token',login.body.data.csrfToken).send({code:'forbidden-master-write',name:'Forbidden'}).expect(403);
-   await memberAgent.put('/api/v1/reporting-timings').set('x-csrf-token',login.body.data.csrfToken).send({effectiveFrom:'2026-12-14',updates:[{employeeId:'employee-member',version:0,changes:{startTime:'08:30'}}]}).expect(403);
-   await memberAgent.post('/api/v1/auth/logout').set('x-csrf-token',login.body.data.csrfToken).send({}).expect(200);
+   const memberSession=await createCookieSession('member');
+   await request(app.getHttpServer()).post('/api/v1/masters/lead-sources').set('Cookie',memberSession.cookie).set('x-csrf-token',memberSession.csrfToken).send({code:'forbidden-master-write',name:'Forbidden'}).expect(403);
+   await request(app.getHttpServer()).put('/api/v1/reporting-timings').set('Cookie',memberSession.cookie).set('x-csrf-token',memberSession.csrfToken).send({effectiveFrom:'2026-12-14',updates:[{employeeId:'employee-member',version:0,changes:{startTime:'08:30'}}]}).expect(403);
+   await request(app.getHttpServer()).post('/api/v1/auth/logout').set('Cookie',memberSession.cookie).set('x-csrf-token',memberSession.csrfToken).send({}).expect(200);
   });
   await t.test('non-admin sessions cannot list user accounts or edit role grants',async()=>{
-   const memberAgent=request.agent(app.getHttpServer());
-   await memberAgent.post('/api/v1/auth/login').send({email:'member@example.test',password:'member-password-123'}).expect(200);
-   await memberAgent.get('/api/v1/users').expect(403);
-   await memberAgent.get('/api/v1/roles').expect(403);
+   const memberSession=await createCookieSession('member');
+   await request(app.getHttpServer()).get('/api/v1/users').set('Cookie',memberSession.cookie).expect(403);
+   await request(app.getHttpServer()).get('/api/v1/roles').set('Cookie',memberSession.cookie).expect(403);
    await agent.patch('/api/v1/employees/employee-admin/access').set('x-csrf-token',csrf).send({roleId:'role-member',active:false,version:1}).expect(400);
    await agent.patch('/api/v1/employees/employee-member/access').set('x-csrf-token',csrf).send({roleId:'role-admin',version:1}).expect(200);
-   assert.equal((await memberAgent.get('/api/v1/auth/me').expect(200)).body.data.roleCode,'Admin');
-   await memberAgent.get('/api/v1/users').expect(200);
+   assert.equal((await request(app.getHttpServer()).get('/api/v1/auth/me').set('Cookie',memberSession.cookie).expect(200)).body.data.roleCode,'Admin');
+   await request(app.getHttpServer()).get('/api/v1/users').set('Cookie',memberSession.cookie).expect(200);
    await agent.post('/api/v1/employees/employee-invite/invite').set('x-csrf-token',csrf).send({}).expect(202);
    const invitee=(await agent.get('/api/v1/users?page=1&pageSize=20').expect(200)).body.data.find((row:any)=>row.employeeId==='employee-invite');
    assert.equal(invitee.roleCode,'Member');assert.equal(invitee.accountStatus,'active');
    const revoked=await agent.post('/api/v1/employees/employee-member/revoke-sessions').set('x-csrf-token',csrf).send({reason:'test'}).expect(200);
-   assert.equal(revoked.body.data.revoked,1);await memberAgent.get('/api/v1/auth/me').expect(401);
+   assert.equal(revoked.body.data.revoked,1);await request(app.getHttpServer()).get('/api/v1/auth/me').set('Cookie',memberSession.cookie).expect(401);
   });
   await t.test('static lead URLs are not swallowed by the dynamic ID route',async()=>{
    await agent.get('/api/v1/leads/summary').expect(200);
