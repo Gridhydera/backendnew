@@ -275,4 +275,111 @@ test('Add Member with canSignIn=true provisions linked Employee + Zoho User, pre
   const zohoCheck = await auth.checkZohoAccount({ email: 'priya.nair@clearenergy.ai', emailVerified: true, sub: 'z-123' }, 'WEB', {});
   assert.equal(zohoCheck.ok, true);
   assert.equal((zohoCheck as any).user.id, linkedUser.id);
+  assert.equal(created.data.userId, linkedUser.id);
+  assert.equal(created.data.roleCode, 'Member');
+  assert.equal(created.data.accountActive, true);
+  assert.equal(created.data.accountStatus, 'active');
+});
+
+test('Add Member ALWAYS creates active linked User even when canSignIn is omitted or false, and rolls back atomically on failure', async () => {
+  const { dispatcher, auth, users, resources, makeSession, makeRes } = makeEnv();
+  const admin = await makeSession('u-admin');
+  resources.push({
+    id: 'r-manager',
+    organizationId: 'org-1',
+    kind: 'roles',
+    code: 'Manager',
+    version: 1,
+    active: true,
+    deletedAt: null,
+    parentId: null,
+    ownerId: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    data: { name: 'Manager', code: 'Manager', permissions: [] },
+  });
+
+  // 1. canSignIn omitted -> creates active Member User + Employee
+  const omittedRes: any = await dispatcher.handle(
+    op('POST', '/employees'),
+    {
+      method: 'POST',
+      params: {},
+      query: {},
+      headers: { 'x-csrf-token': admin.csrf },
+      cookies: { grid_session: admin.token },
+      body: {
+        fullName: 'Omitted Flag Member',
+        workEmail: 'omitted.member@clearenergy.ai',
+        roleId: 'r-member',
+        officeId: 'o-hq',
+      },
+    },
+    makeRes(),
+  );
+  const omittedUser = users.find((u) => u.email === 'omitted.member@clearenergy.ai');
+  assert.ok(omittedUser);
+  assert.equal(omittedUser.active, true);
+  assert.equal(omittedUser.employeeId, omittedRes.data.id);
+  assert.equal(omittedUser.roleCode, 'Member');
+  assert.equal(omittedRes.data.userId, omittedUser.id);
+  const omittedLogin = await auth.checkZohoAccount({ email: 'Omitted.Member@ClearEnergy.AI', emailVerified: true, sub: 'z-omit' }, 'WEB', {});
+  assert.equal(omittedLogin.ok, true);
+  assert.equal((omittedLogin as any).user.roleCode, 'Member');
+
+  // 2. canSignIn: false -> STILL creates active Manager User + Employee
+  const falseRes: any = await dispatcher.handle(
+    op('POST', '/employees'),
+    {
+      method: 'POST',
+      params: {},
+      query: {},
+      headers: { 'x-csrf-token': admin.csrf },
+      cookies: { grid_session: admin.token },
+      body: {
+        fullName: 'False Flag Manager',
+        workEmail: 'false.manager@clearenergy.ai',
+        roleId: 'r-manager',
+        officeId: 'o-hq',
+        canSignIn: false,
+      },
+    },
+    makeRes(),
+  );
+  const falseUser = users.find((u) => u.email === 'false.manager@clearenergy.ai');
+  assert.ok(falseUser);
+  assert.equal(falseUser.active, true);
+  assert.equal(falseUser.employeeId, falseRes.data.id);
+  assert.equal(falseUser.roleCode, 'Manager');
+  const mgrLogin = await auth.checkZohoAccount({ email: 'false.manager@clearenergy.ai', emailVerified: true, sub: 'z-mgr2' }, 'WEB', {});
+  assert.equal(mgrLogin.ok, true);
+  assert.equal((mgrLogin as any).user.roleCode, 'Manager');
+
+  // 3. Atomic rollback when User creation fails -> neither Employee nor User persisted
+  const beforeResources = resources.length;
+  const beforeUsers = users.length;
+  const origCreate = (dispatcher as any).db.user.create;
+  (dispatcher as any).db.user.create = async () => { throw new Error('Simulated DB error'); };
+  try {
+    await assert.rejects(
+      () => dispatcher.handle(
+        op('POST', '/employees'),
+        {
+          method: 'POST',
+          params: {},
+          query: {},
+          headers: { 'x-csrf-token': admin.csrf },
+          cookies: { grid_session: admin.token },
+          body: { fullName: 'Rollback Member', workEmail: 'rollback@clearenergy.ai', roleId: 'r-member', officeId: 'o-hq' },
+        },
+        makeRes(),
+      ),
+      /Simulated DB error/,
+    );
+  } finally {
+    (dispatcher as any).db.user.create = origCreate;
+  }
+  assert.equal(users.length, beforeUsers);
+  assert.equal(resources.filter((r) => r.data?.workEmail === 'rollback@clearenergy.ai').length, 0);
+  assert.equal(resources.length, beforeResources);
 });

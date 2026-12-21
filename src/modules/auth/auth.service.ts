@@ -170,9 +170,12 @@ export class AuthService{
  async checkZohoAccount(identity:ZohoIdentity,platform:'WEB'|'APP',meta:{ip?:string;userAgent?:string}){
   const email=String(identity.email||'').trim().toLowerCase();
   const org=this.db?.organization?.findFirst?await this.db.organization.findFirst({select:{id:true}}):null;
-  const user=typeof (this.db as any).$queryRaw==='function'
+  let user=typeof (this.db as any).$queryRaw==='function'
    ?(await (this.db as any).$queryRaw`SELECT * FROM User WHERE LOWER(email)=LOWER(${email}) LIMIT 1`)[0]||null
    :await this.db.user.findUnique({where:{email}});
+  if(!user&&typeof (this.db as any).$queryRaw==='function'){
+   user=(await (this.db as any).$queryRaw`SELECT * FROM User WHERE LOWER(TRIM(email))=LOWER(${email}) LIMIT 1`)[0]||null;
+  }
   const orgId=user?.organizationId||org?.id||'';
   const settings=await this.getSignInSettings(orgId);
   const refuse=async(reason:'unverified'|'wrong_domain'|'not_added'|'turned_off',userId?:string|null)=>{

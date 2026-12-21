@@ -101,6 +101,10 @@ async function findExistingUserByEmail(tx:any,email:string,organizationId?:strin
   const exact=await tx.user.findUnique({where:{email:normalized}});
   if(exact)return exact;
  }
+ if(typeof tx.$queryRaw==='function'&&!organizationId){
+  const rows=await tx.$queryRaw`SELECT * FROM User WHERE LOWER(TRIM(email))=LOWER(${normalized}) LIMIT 1`;
+  if(Array.isArray(rows)&&rows[0])return rows[0];
+ }
  if(typeof tx.user.findMany==='function'){
   const where=organizationId?{organizationId}:undefined;
   const rows=await tx.user.findMany(where?{where}:{});
@@ -240,7 +244,7 @@ export class DispatcherService{
     result=createTaskOnce(g,b,req.headers?.['idempotency-key'],taskCreate);
    }else if(route==='/employees'&&op.method==='POST'){
     g.admin();
-    const {employeeCode,canSignIn,password,...employeeFields}=b;
+    const {employeeCode,canSignIn:_ignoredCanSignIn,password,...employeeFields}=b;
     const email=normalizeEmail(employeeFields.workEmail);
     const settings=await this.auth.getSignInSettings(g.actor.organizationId);
     assertAllowedWorkEmail(email,settings.allowedDomains);
@@ -251,14 +255,12 @@ export class DispatcherService{
     const existingAccount=await findExistingUserByEmail(g.transaction,email);
     if(existingAccount)throw new BadRequestException('This email already has a Grid account');
     validateEmployeeHierarchy(g,null,employeeFields);
+    const role=g.get('roles',employeeFields.roleId);
     const employee=g.create('employees',{...employeeFields,workEmail:email,code:code||null});
     if(!g.list('reporting-timings').some(t=>t.employeeId===employee.id))g.create('reporting-timings',{employeeId:employee.id,ownerId:employee.id,startTime:'09:30',endTime:'18:30',graceMinutes:15,workingDays:[1,2,3,4,5,6],effectiveFrom:today(g.timezone)});
-    if(canSignIn){
-     const role=g.get('roles',employee.roleId);
-     const effectiveHash=passwordHash(randomBytes(32).toString('hex'));
-     await g.transaction.user.create({data:{email,fullName:employee.fullName,organizationId:g.actor.organizationId,employeeId:employee.id,passwordHash:effectiveHash,roleCode:role.code||role.name,active:true}});
-    }
-    result=employee;
+    const effectiveHash=passwordHash(randomBytes(32).toString('hex'));
+    const createdUser=await g.transaction.user.create({data:{email,fullName:employee.fullName,organizationId:g.actor.organizationId,employeeId:employee.id,passwordHash:effectiveHash,roleCode:role.code||role.name,active:true}});
+    result={...employee,userId:createdUser.id,roleCode:createdUser.roleCode,accountActive:true,accountStatus:'active'};
    }else if(route==='/employees'&&op.method==='GET'){
     const accounts=g.transaction?.user?.findMany
      ?await g.transaction.user.findMany({where:{organizationId:g.actor.organizationId},select:{id:true,email:true,fullName:true,roleCode:true,employeeId:true,active:true,createdAt:true},orderBy:{fullName:'asc'}})

@@ -298,6 +298,123 @@ test('Zoho provisioning repair and Add Member end-to-end Manager/Member Zoho log
       assert.equal(adminUser.roleCode, 'Admin');
       assert.equal(adminUser.active, true);
     });
+
+    await t.test('provision-zoho preserves existing role, preserves protected Admin, rejects email mismatch, and handles Member sign-in', async () => {
+      // Existing active User with role Manager linked to Employee with stale roleId r-member must keep roleCode Manager
+      db.resources.push({
+        id: 'e-existing-mgr',
+        organizationId: 'org-1',
+        kind: 'employees',
+        code: 'EMP-EMGR',
+        version: 1,
+        active: true,
+        deletedAt: null,
+        ownerId: 'e-existing-mgr',
+        data: { fullName: 'Existing Manager', workEmail: 'existing.mgr@clearenergy.ai', roleId: 'r-member', officeId: 'o-hq' },
+      });
+      db.users.push({
+        id: 'u-existing-mgr',
+        organizationId: 'org-1',
+        email: 'existing.mgr@clearenergy.ai',
+        fullName: 'Existing Manager',
+        roleCode: 'Manager',
+        employeeId: 'e-existing-mgr',
+        active: true,
+        passwordHash: 'x:y',
+        failedAttempts: 0,
+        lockedUntil: null,
+        createdAt: new Date(),
+      });
+
+      const preserveRes = await request(app.getHttpServer())
+        .post('/api/v1/employees/e-existing-mgr/provision-zoho')
+        .set('Cookie', adminCookie)
+        .set('x-csrf-token', csrf)
+        .send({})
+        .expect(200);
+      assert.equal(preserveRes.body.data.status, 'already_provisioned');
+      assert.equal(preserveRes.body.data.roleCode, 'Manager');
+      assert.equal(db.users.find((u: any) => u.id === 'u-existing-mgr').roleCode, 'Manager');
+
+      // Protected Admin employee link attempt must never alter test@clearenergy.ai
+      db.resources.push({
+        id: 'e-protected-link',
+        organizationId: 'org-1',
+        kind: 'employees',
+        code: 'EMP-ADMIN',
+        version: 1,
+        active: true,
+        deletedAt: null,
+        ownerId: 'e-protected-link',
+        data: { fullName: 'Admin Link', workEmail: 'test@clearenergy.ai', roleId: 'r-member', officeId: 'o-hq' },
+      });
+      const adminRepairRes = await request(app.getHttpServer())
+        .post('/api/v1/employees/e-protected-link/provision-zoho')
+        .set('Cookie', adminCookie)
+        .set('x-csrf-token', csrf)
+        .send({})
+        .expect(200);
+      assert.equal(adminRepairRes.body.data.status, 'already_provisioned');
+      assert.equal(adminRepairRes.body.data.roleCode, 'Admin');
+      assert.equal(db.users.find((u: any) => u.email === 'test@clearenergy.ai').roleCode, 'Admin');
+      assert.equal(db.users.find((u: any) => u.email === 'test@clearenergy.ai').employeeId, null);
+
+      // Email mismatch between linked User and Employee returns 409 Conflict
+      db.resources.push({
+        id: 'e-email-mismatch',
+        organizationId: 'org-1',
+        kind: 'employees',
+        code: 'EMP-MISM',
+        version: 1,
+        active: true,
+        deletedAt: null,
+        ownerId: 'e-email-mismatch',
+        data: { fullName: 'Mismatch', workEmail: 'new.alias@clearenergy.ai', roleId: 'r-member', officeId: 'o-hq' },
+      });
+      db.users.push({
+        id: 'u-email-mismatch',
+        organizationId: 'org-1',
+        email: 'old.alias@clearenergy.ai',
+        fullName: 'Mismatch',
+        roleCode: 'Member',
+        employeeId: 'e-email-mismatch',
+        active: true,
+        passwordHash: 'x:y',
+        failedAttempts: 0,
+        lockedUntil: null,
+        createdAt: new Date(),
+      });
+      await request(app.getHttpServer())
+        .post('/api/v1/employees/e-email-mismatch/provision-zoho')
+        .set('Cookie', adminCookie)
+        .set('x-csrf-token', csrf)
+        .send({})
+        .expect(409);
+
+      // Member provisioned via repair endpoint can immediately sign in via Zoho
+      db.resources.push({
+        id: 'e-unprovisioned-mem',
+        organizationId: 'org-1',
+        kind: 'employees',
+        code: 'EMP-MEM',
+        version: 1,
+        active: true,
+        deletedAt: null,
+        ownerId: 'e-unprovisioned-mem',
+        data: { fullName: 'Field Member', workEmail: 'field.member@clearenergy.ai', roleId: 'r-member', officeId: 'o-hq' },
+      });
+      const memProv = await request(app.getHttpServer())
+        .post('/api/v1/employees/e-unprovisioned-mem/provision-zoho')
+        .set('Cookie', adminCookie)
+        .set('x-csrf-token', csrf)
+        .send({})
+        .expect(200);
+      assert.equal(memProv.body.data.status, 'provisioned');
+      assert.equal(memProv.body.data.roleCode, 'Member');
+      const memLogin = await auth.checkZohoAccount({ email: 'field.member@clearenergy.ai', emailVerified: true, sub: 'z-mem' }, 'WEB', {});
+      assert.equal(memLogin.ok, true);
+      assert.equal((memLogin as any).user.roleCode, 'Member');
+    });
   } finally {
     await app.close();
   }

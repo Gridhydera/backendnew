@@ -9,6 +9,7 @@ import {
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from '../../database/prisma.service';
 import { AuthService, isAllowedEmailDomain, passwordHash } from '../auth/auth.service';
+import { PROTECTED_ADMIN_EMAIL } from '../people-delete/people-delete.service';
 import type { Actor } from '../../common/types';
 
 export interface ZohoProvisionResult {
@@ -19,6 +20,8 @@ export interface ZohoProvisionResult {
   roleCode: string;
   active: boolean;
 }
+
+const normalizeEmail = (value: unknown) => String(value || '').trim().toLowerCase();
 
 @Injectable()
 export class ZohoProvisioningService {
@@ -52,7 +55,7 @@ export class ZohoProvisioningService {
       }
 
       const data = (employee.data || {}) as Record<string, any>;
-      const email = String(data.workEmail || '').trim().toLowerCase();
+      const email = normalizeEmail(data.workEmail);
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         throw new BadRequestException('Employee does not have a valid work email.');
       }
@@ -73,10 +76,18 @@ export class ZohoProvisioningService {
         ? await tx.user.findFirst({ where: { organizationId: actor.organizationId, employeeId: employee.id } })
         : null;
 
+      if (user && normalizeEmail(user.email) !== email) {
+        throw new ConflictException('Linked Grid account email does not match this employee work email.');
+      }
+
       if (!user) {
-        const byEmail = typeof tx.$queryRaw === 'function'
+        let byEmail = typeof tx.$queryRaw === 'function'
           ? (await tx.$queryRaw`SELECT * FROM User WHERE LOWER(email)=LOWER(${email}) LIMIT 1`)?.[0] || null
           : await tx.user.findUnique({ where: { email } });
+
+        if (!byEmail && typeof tx.$queryRaw === 'function') {
+          byEmail = (await tx.$queryRaw`SELECT * FROM User WHERE LOWER(TRIM(email))=LOWER(${email}) LIMIT 1`)?.[0] || null;
+        }
 
         if (byEmail) {
           if (byEmail.organizationId !== actor.organizationId) {
@@ -90,14 +101,28 @@ export class ZohoProvisioningService {
       }
 
       if (user) {
-        const needsUpdate = !user.employeeId || !user.active || user.roleCode !== resolvedRoleCode;
+        if (normalizeEmail(user.email) === PROTECTED_ADMIN_EMAIL) {
+          return {
+            status: 'already_provisioned',
+            userId: user.id,
+            employeeId: user.employeeId || employee.id,
+            email: user.email,
+            roleCode: user.roleCode,
+            active: Boolean(user.active),
+          };
+        }
+
+        const existingRoleCode = String(user.roleCode || '').trim();
+        const nextEmployeeId = user.employeeId || employee.id;
+        const nextRoleCode = existingRoleCode || resolvedRoleCode;
+        const needsUpdate = !user.employeeId || !user.active || !existingRoleCode;
         if (needsUpdate) {
           user = await tx.user.update({
             where: { id: user.id },
             data: {
-              employeeId: employee.id,
+              employeeId: nextEmployeeId,
               active: true,
-              roleCode: resolvedRoleCode,
+              roleCode: nextRoleCode,
             },
           });
         }
@@ -110,17 +135,17 @@ export class ZohoProvisioningService {
               moduleCode: 'employees',
               actionCode: 'PROVISION_ZOHO_SIGNIN',
               entityId: employee.id,
-              changes: { status, userId: user.id, email, roleCode: resolvedRoleCode },
+              changes: { status, userId: user.id, email, roleCode: nextRoleCode },
             },
           });
         }
         return {
           status,
           userId: user.id,
-          employeeId: employee.id,
+          employeeId: nextEmployeeId,
           email: user.email,
           roleCode: user.roleCode,
-          active: true,
+          active: Boolean(user.active),
         };
       }
 
