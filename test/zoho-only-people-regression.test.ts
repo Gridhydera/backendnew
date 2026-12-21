@@ -587,3 +587,75 @@ test('bootstrapAdmin supports passwordless Zoho-only Admin creation and preserve
     active: true,
   });
 });
+
+test('Bootstrapped Admin appears exactly once in People alongside a separate seeded Administrator', async () => {
+  const { dispatcher, users, resources, makeSession, makeRes } = makeInMemoryEnv();
+  // Simulate seeded Administrator linked to its own Employee record (distinct email from test@clearenergy.ai)
+  resources.push({
+    id: 'e-seeded-admin',
+    organizationId: 'org-1',
+    kind: 'employees',
+    code: 'ADMIN',
+    parentId: null,
+    ownerId: 'e-seeded-admin',
+    version: 1,
+    active: true,
+    deletedAt: null,
+    createdBy: 'u-seeded-admin',
+    updatedBy: 'u-seeded-admin',
+    createdAt: new Date('2026-11-01T00:00:00.000Z'),
+    updatedAt: new Date('2026-11-01T00:00:00.000Z'),
+    data: {
+      fullName: 'Administrator',
+      workEmail: 'admin@clearenergy.ai',
+      roleId: 'r-admin',
+      officeId: 'o-hq',
+      roleCode: 'Admin',
+    },
+  });
+  users.push({
+    id: 'u-seeded-admin',
+    organizationId: 'org-1',
+    email: 'admin@clearenergy.ai',
+    fullName: 'Administrator',
+    passwordHash: passwordHash(randomBytes(16).toString('hex')),
+    roleCode: 'Admin',
+    employeeId: 'e-seeded-admin',
+    active: true,
+    failedAttempts: 0,
+    lockedUntil: null,
+    createdAt: new Date('2026-11-01T00:00:00.000Z'),
+  });
+
+  const adminSession = await makeSession('u-admin-only');
+  const allPeople: any = await dispatcher.handle(
+    op('GET', '/employees'),
+    { method: 'GET', params: {}, query: { page: 1, pageSize: 200, sortBy: 'fullName', sortOrder: 'asc' }, headers: {}, cookies: { grid_session: adminSession.token } },
+    makeRes(),
+  );
+
+  const bootstrappedRows = allPeople.data.filter((r: any) => r.email === 'test@clearenergy.ai' || r.workEmail === 'test@clearenergy.ai');
+  const seededRows = allPeople.data.filter((r: any) => r.email === 'admin@clearenergy.ai' || r.workEmail === 'admin@clearenergy.ai');
+  assert.equal(bootstrappedRows.length, 1);
+  assert.equal(seededRows.length, 1);
+  assert.notEqual(bootstrappedRows[0].id, seededRows[0].id);
+  assert.equal(bootstrappedRows[0].isUserOnly, true);
+  assert.equal(bootstrappedRows[0].hasEmployeeRecord, false);
+  assert.equal(bootstrappedRows[0].roleCode, 'Admin');
+  assert.equal(bootstrappedRows[0].roleId, 'r-admin');
+  assert.equal(bootstrappedRows[0].active, true);
+  assert.equal(seededRows[0].isUserOnly, false);
+  assert.equal(seededRows[0].hasEmployeeRecord, true);
+
+  // Case-insensitive roleCode matching & duplicate user guard in buildCombinedEmployeeRows
+  const deduped = buildCombinedEmployeeRows(
+    [],
+    [
+      { id: 'u-boot', email: 'test@clearenergy.ai', fullName: 'Grid Administrator', roleCode: 'admin', employeeId: null, active: true },
+      { id: 'u-boot', email: 'test@clearenergy.ai', fullName: 'Grid Administrator', roleCode: 'admin', employeeId: null, active: true },
+    ],
+    [{ id: 'r-admin', code: 'Admin', name: 'Admin' }],
+  );
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].roleId, 'r-admin');
+});

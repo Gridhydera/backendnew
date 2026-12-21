@@ -160,9 +160,12 @@ export function buildCombinedEmployeeRows(employees:any[],accounts:any[],roles:a
   return {...employee,userId:user?.id||null,employeeId:employee.id,email:user?.email||employee.workEmail||'',workEmail:employee.workEmail||user?.email||'',roleCode:user?.roleCode||employee.roleCode||null,accountActive:user?Boolean(user.active):false,accountStatus:user?(user.active?'active':'inactive'):'not_invited',hasEmployeeRecord:true,isUserOnly:false};
  });
  for(const user of userOnly){
-  const matchedRole=roles.find((r:any)=>(r.code||r.name)===user.roleCode||r.name===user.roleCode);
+  const roleKey=String(user.roleCode||'').trim().toLowerCase();
+  const matchedRole=roleKey?roles.find((r:any)=>[r.code,r.name].some((val:any)=>String(val||'').trim().toLowerCase()===roleKey)):undefined;
   const createdAt=user.createdAt instanceof Date?user.createdAt.toISOString():(user.createdAt||new Date().toISOString());
-  rows.push({id:user.id,kind:'employees',userId:user.id,employeeId:null,hasEmployeeRecord:false,isUserOnly:true,code:'',fullName:user.fullName||user.email,name:user.fullName||user.email,workEmail:user.email,email:user.email,roleId:matchedRole?.id||null,roleCode:user.roleCode||null,officeId:null,reportingManagerId:null,active:Boolean(user.active),accountActive:Boolean(user.active),accountStatus:user.active?'active':'inactive',version:1,createdAt,updatedAt:createdAt,deletedAt:null});
+  if(!rows.some((row:any)=>row.id===user.id||row.userId===user.id)){
+   rows.push({id:user.id,kind:'employees',userId:user.id,employeeId:null,hasEmployeeRecord:false,isUserOnly:true,code:'',fullName:user.fullName||user.email,name:user.fullName||user.email,workEmail:user.email,email:user.email,roleId:matchedRole?.id||null,roleCode:user.roleCode||null,officeId:null,reportingManagerId:null,active:Boolean(user.active),accountActive:Boolean(user.active),accountStatus:user.active?'active':'inactive',version:1,createdAt,updatedAt:createdAt,deletedAt:null});
+  }
  }
  return rows;
 }
