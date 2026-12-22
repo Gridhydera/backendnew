@@ -241,6 +241,9 @@ test('DB backup endpoints enforce flag, authentication, Admin role, CSRF, confir
       .expect(200);
 
     assert.match(dlRes.headers['content-disposition'], /^attachment; filename="grid_crm_backup_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.sql"$/);
+    assert.match(dlRes.headers['cache-control'], /no-store/);
+    assert.equal(dlRes.headers['pragma'], 'no-cache');
+    assert.equal(dlRes.headers['x-content-type-options'], 'nosniff');
     assert.equal(dlRes.text, '-- MySQL dump\nSELECT 1;\n');
 
     // Wait a tick for stream finish listener cleanup

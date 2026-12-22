@@ -56,6 +56,8 @@ export class DbBackupController {
     res.setHeader('Content-Length', String(backup.sizeBytes));
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
 
     const stream = fs.createReadStream(backup.filePath);
     let completed = false;
