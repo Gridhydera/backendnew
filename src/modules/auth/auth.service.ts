@@ -178,13 +178,40 @@ export class AuthService{
   }
   const orgId=user?.organizationId||org?.id||'';
   const settings=await this.getSignInSettings(orgId);
-  const refuse=async(reason:'unverified'|'wrong_domain'|'not_added'|'turned_off',userId?:string|null)=>{
+  const refuse=async(reason:'unverified'|'wrong_domain'|'turned_off'|'failed',userId?:string|null)=>{
    await this.logAuthEvent(orgId,userId||'anonymous','SIGN_IN_REFUSED',{provider:'zoho',platform,email,reason});
    return {ok:false as const,reason};
   };
   if(!identity.emailVerified)return refuse('unverified',user?.id);
   if(!isAllowedEmailDomain(email,settings.allowedDomains))return refuse('wrong_domain',user?.id);
-  if(!user)return refuse('not_added');
+  const cfg=this.authConfig();
+  if(!cfg.organizationId||identity.organizationId!==cfg.organizationId)return refuse('unverified',user?.id);
+  if(!user){
+   if(!org?.id)return refuse('failed');
+   try{
+    user=await this.db.$transaction(async(tx)=>{
+     const existing=await tx.user.findUnique({where:{email}});
+     if(existing)return existing;
+     const employees=await tx.resource.findMany({where:{organizationId:org.id,kind:'employees',deletedAt:null},select:{id:true,active:true,data:true}});
+     const matching=employees.filter((row)=>String((row.data as any)?.workEmail||'').trim().toLowerCase()===email);
+     if(matching.length>1)throw new Error('Duplicate employee email');
+     if(matching[0]?.active===false)throw new Error('Inactive employee');
+     const roles=await tx.resource.findMany({where:{organizationId:org.id,kind:'roles',deletedAt:null}});
+     const existingRole=matching[0] && roles.find((row)=>row.id===(matching[0].data as any)?.roleId);
+     const roleCode=existingRole?.code || (existingRole?.data as any)?.name || cfg.defaultRoleCode;
+     const role=roles.find((row)=>row.code===roleCode||(row.data as any)?.name===roleCode);
+     if(!role)throw new Error('Default role is not configured');
+     const fullName=String(identity.name||email).trim().slice(0,191);
+     const employee=matching[0]||await tx.resource.create({data:{organizationId:org.id,kind:'employees',active:true,createdBy:'zoho-jit',updatedBy:'zoho-jit',data:{fullName,workEmail:email,roleId:role.id,roleCode,canSignIn:true}}});
+     const created=await tx.user.create({data:{organizationId:org.id,email,fullName,passwordHash:passwordHash(randomBytes(32).toString('hex')),roleCode,employeeId:employee.id,active:true}});
+     await tx.auditEvent.create({data:{organizationId:org.id,actorId:created.id,moduleCode:'auth',actionCode:'ZOHO_JIT_PROVISIONED',entityId:employee.id,changes:{email,roleCode}}});
+     return created;
+    });
+   }catch{
+    user=await this.db.user.findUnique({where:{email}});
+    if(!user)return refuse('failed');
+   }
+  }
   if(!user.active||(user.lockedUntil&&user.lockedUntil>new Date()))return refuse('turned_off',user.id);
   if(user.employeeId&&this.db?.resource?.findFirst){
    const emp=await this.db.resource.findFirst({where:{id:user.employeeId,organizationId:user.organizationId,kind:'employees',deletedAt:null},select:{active:true}});

@@ -6,6 +6,7 @@ import { AuthService, hashToken } from '../src/modules/auth/auth.service';
 import { StoreService } from '../src/database/store.service';
 import { DispatcherService } from '../src/common/dispatcher.service';
 import catalogue from '../docs/Grid-Backend-API-Catalog.json';
+process.env.ZOHO_ORGANIZATION_ID = 'zoho-org-1';
 
 const op = (method: string, route: string) =>
   (catalogue.endpoints as any[]).find((e) => e.method === method && e.path === `/api/v1${route}`)!;
@@ -272,7 +273,7 @@ test('Add Member with canSignIn=true provisions linked Employee + Zoho User, pre
   assert.equal(usersRes.data.find((r: any) => r.email === 'priya.nair@clearenergy.ai').accountStatus, 'active');
 
   // Immediately eligible for Zoho login
-  const zohoCheck = await auth.checkZohoAccount({ email: 'priya.nair@clearenergy.ai', emailVerified: true, sub: 'z-123' }, 'WEB', {});
+  const zohoCheck = await auth.checkZohoAccount({ email: 'priya.nair@clearenergy.ai', emailVerified: true, sub: 'z-123', organizationId:'zoho-org-1' }, 'WEB', {});
   assert.equal(zohoCheck.ok, true);
   assert.equal((zohoCheck as any).user.id, linkedUser.id);
   assert.equal(created.data.userId, linkedUser.id);
@@ -323,7 +324,7 @@ test('Add Member ALWAYS creates active linked User even when canSignIn is omitte
   assert.equal(omittedUser.employeeId, omittedRes.data.id);
   assert.equal(omittedUser.roleCode, 'Member');
   assert.equal(omittedRes.data.userId, omittedUser.id);
-  const omittedLogin = await auth.checkZohoAccount({ email: 'Omitted.Member@ClearEnergy.AI', emailVerified: true, sub: 'z-omit' }, 'WEB', {});
+  const omittedLogin = await auth.checkZohoAccount({ email: 'Omitted.Member@ClearEnergy.AI', emailVerified: true, sub: 'z-omit', organizationId:'zoho-org-1' }, 'WEB', {});
   assert.equal(omittedLogin.ok, true);
   assert.equal((omittedLogin as any).user.roleCode, 'Member');
 
@@ -351,7 +352,7 @@ test('Add Member ALWAYS creates active linked User even when canSignIn is omitte
   assert.equal(falseUser.active, true);
   assert.equal(falseUser.employeeId, falseRes.data.id);
   assert.equal(falseUser.roleCode, 'Manager');
-  const mgrLogin = await auth.checkZohoAccount({ email: 'false.manager@clearenergy.ai', emailVerified: true, sub: 'z-mgr2' }, 'WEB', {});
+  const mgrLogin = await auth.checkZohoAccount({ email: 'false.manager@clearenergy.ai', emailVerified: true, sub: 'z-mgr2', organizationId:'zoho-org-1' }, 'WEB', {});
   assert.equal(mgrLogin.ok, true);
   assert.equal((mgrLogin as any).user.roleCode, 'Manager');
 

@@ -8,6 +8,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/database/prisma.service';
 import { AuthService, hashToken } from '../src/modules/auth/auth.service';
+process.env.ZOHO_ORGANIZATION_ID = 'zoho-org-1';
 
 function match(row: any, where: any): boolean {
   return Object.entries(where || {}).every(([k, v]: any) => {
@@ -228,11 +229,11 @@ test('Zoho provisioning repair and Add Member end-to-end Manager/Member Zoho log
   const auth = moduleRef.get(AuthService);
 
   try {
-    await t.test('unprovisioned employee fails Zoho login with not_added and is NOT auto-created', async () => {
+    await t.test('unverified organization membership cannot provision an employee', async () => {
       const beforeUsers = db.users.length;
       const res = await auth.checkZohoAccount({ email: 'test.manager@clearenergy.ai', emailVerified: true, sub: 'z-mgr' }, 'WEB', {});
       assert.equal(res.ok, false);
-      assert.equal((res as any).reason, 'not_added');
+      assert.equal((res as any).reason, 'unverified');
       assert.equal(db.users.length, beforeUsers);
     });
 
@@ -259,7 +260,7 @@ test('Zoho provisioning repair and Add Member end-to-end Manager/Member Zoho log
       assert.equal(second.body.data.status, 'already_provisioned');
 
       // Zoho login now succeeds (case-insensitive) and keeps Manager role
-      const zohoRes = await auth.checkZohoAccount({ email: 'Test.Manager@ClearEnergy.AI', emailVerified: true, sub: 'z-mgr' }, 'WEB', {});
+      const zohoRes = await auth.checkZohoAccount({ email: 'Test.Manager@ClearEnergy.AI', emailVerified: true, sub: 'z-mgr', organizationId:'zoho-org-1' }, 'WEB', {});
       assert.equal(zohoRes.ok, true);
       assert.equal((zohoRes as any).user.roleCode, 'Manager');
     });
@@ -267,9 +268,9 @@ test('Zoho provisioning repair and Add Member end-to-end Manager/Member Zoho log
     await t.test('mismatched email, inactive user, and cross-org duplicate email are rejected cleanly', async () => {
       const mismatched = await auth.checkZohoAccount({ email: 'wrong.alias@clearenergy.ai', emailVerified: true, sub: 'z-x' }, 'WEB', {});
       assert.equal(mismatched.ok, false);
-      assert.equal((mismatched as any).reason, 'not_added');
+      assert.equal((mismatched as any).reason, 'unverified');
 
-      const inactive = await auth.checkZohoAccount({ email: 'inactive.user@clearenergy.ai', emailVerified: true, sub: 'z-inact' }, 'WEB', {});
+      const inactive = await auth.checkZohoAccount({ email: 'inactive.user@clearenergy.ai', emailVerified: true, sub: 'z-inact', organizationId:'zoho-org-1' }, 'WEB', {});
       assert.equal(inactive.ok, false);
       assert.equal((inactive as any).reason, 'turned_off');
 
@@ -411,7 +412,7 @@ test('Zoho provisioning repair and Add Member end-to-end Manager/Member Zoho log
         .expect(200);
       assert.equal(memProv.body.data.status, 'provisioned');
       assert.equal(memProv.body.data.roleCode, 'Member');
-      const memLogin = await auth.checkZohoAccount({ email: 'field.member@clearenergy.ai', emailVerified: true, sub: 'z-mem' }, 'WEB', {});
+      const memLogin = await auth.checkZohoAccount({ email: 'field.member@clearenergy.ai', emailVerified: true, sub: 'z-mem', organizationId:'zoho-org-1' }, 'WEB', {});
       assert.equal(memLogin.ok, true);
       assert.equal((memLogin as any).user.roleCode, 'Member');
     });

@@ -30,6 +30,7 @@ function makeMockDb() {
   ];
   const sessions: any[] = [];
   const resources: any[] = [...employees];
+  resources.push({id:'r-member',organizationId:'org-1',kind:'roles',code:'Member',data:{name:'Member',permissions:[]},deletedAt:null});
   const audits: any[] = [];
   const rawQueries: any[] = [];
 
@@ -41,9 +42,11 @@ function makeMockDb() {
       return users.filter((user) => user.email.toLowerCase() === email).slice(0, 1);
     },
     organization: { findFirst: async () => org },
+    $transaction: async (work: any) => work(db),
     user: {
       findFirst: async ({ where }: any) => users.find((u) => u.email.toLowerCase() === String(where.email.equals).toLowerCase()) || null,
       findUnique: async ({ where }: any) => users.find((u) => (where.email ? u.email === where.email : u.id === where.id)) || null,
+      create: async ({data}: any) => { const row={id:`u-${users.length+1}`, ...data}; users.push(row); return row; },
       update: async ({ where, data }: any) => {
         const u = users.find((x) => x.id === where.id);
         if (u) Object.assign(u, data);
@@ -111,7 +114,7 @@ function makeMockDb() {
       },
     },
   };
-  return { db, sessions, audits, users, rawQueries };
+  return { db, sessions, audits, users, resources, rawQueries };
 }
 
 test('Phase 5: Zoho OIDC PKCE flow, exact domain check, account checks, and audit logging', async () => {
@@ -123,6 +126,7 @@ test('Phase 5: Zoho OIDC PKCE flow, exact domain check, account checks, and audi
   let nextVerified = true;
   let nextNonce = '';
   let failToken = false;
+  let member = true;
 
   const mockFetch: typeof fetch = (async (url: string | URL) => {
     const u = String(url);
@@ -149,6 +153,7 @@ test('Phase 5: Zoho OIDC PKCE flow, exact domain check, account checks, and audi
       });
       return new Response(JSON.stringify({ id_token: idToken, access_token: 'tok' }), { status: 200 });
     }
+    if (u.endsWith('/directory/api/v2/orgs')) return new Response(JSON.stringify({status_code:200,orgs:member?[{org_id:'zoho-org-1',is_active:true}]:[]}),{status:200});
     throw new Error(`Unexpected URL ${u}`);
   }) as any;
 
@@ -157,8 +162,9 @@ test('Phase 5: Zoho OIDC PKCE flow, exact domain check, account checks, and audi
   process.env.ZOHO_REDIRECT_URI = 'http://localhost:4001/api/v1/auth/zoho/callback';
   process.env.AUTH_STATE_SECRET = 'test-state-secret-32-chars-minimum-length';
   process.env.GRID_AUTH_MODE = 'hybrid';
+  process.env.ZOHO_ORGANIZATION_ID = 'zoho-org-1';
 
-  const { db, sessions, audits, rawQueries } = makeMockDb();
+  const { db, sessions, audits, users, resources, rawQueries } = makeMockDb();
   const auth = new AuthService(db);
   const oidc = new ZohoOidcService(mockFetch);
 
@@ -180,6 +186,7 @@ test('Phase 5: Zoho OIDC PKCE flow, exact domain check, account checks, and audi
   assert.equal(okRes.ok, true);
   assert.equal(sessions.length, 1);
   assert.equal(audits.some((a) => a.actionCode === 'SIGN_IN'), true);
+  assert.equal(users.find((row)=>row.id==='u-admin')?.roleCode,'Admin');
 
   nextEmail = 'EMP@ClearEnergy.AI';
   const caseMatch = await auth.completeZohoCallback({ code: 'auth-code-1', state }, start.cookieValue, {}, oidc);
@@ -208,17 +215,29 @@ test('Phase 5: Zoho OIDC PKCE flow, exact domain check, account checks, and audi
   assert.equal(wrongDom.ok, false);
   assert.equal((wrongDom as any).reason, 'wrong_domain');
 
-  // 6. Unknown employee rejected (no auto-provisioning)
+  // 6. First login creates a linked Member and subsequent login reuses it.
   nextEmail = 'stranger@clearenergy.ai';
-  const notAdded = await auth.completeZohoCallback({ code: 'c', state }, start.cookieValue, {}, oidc);
-  assert.equal(notAdded.ok, false);
-  assert.equal((notAdded as any).reason, 'not_added');
+  const firstLogin = await auth.completeZohoCallback({ code: 'c', state }, start.cookieValue, {}, oidc);
+  assert.equal(firstLogin.ok, true);
+  const newUser=users.find((row)=>row.email===nextEmail);
+  assert.equal(newUser?.roleCode,'Member');
+  assert.ok(resources.some((row)=>row.id===newUser.employeeId&&row.kind==='employees'&&(row.data as any).workEmail===nextEmail));
+  const employeeCount=resources.filter((row)=>row.kind==='employees').length;
+  const secondLogin = await auth.completeZohoCallback({ code: 'c', state }, start.cookieValue, {}, oidc);
+  assert.equal(secondLogin.ok, true);
+  assert.equal(resources.filter((row)=>row.kind==='employees').length,employeeCount);
+  assert.equal(users.filter((row)=>row.email===nextEmail).length,1);
+  member=false;
+  const outside=await auth.completeZohoCallback({code:'c',state},start.cookieValue,{},oidc);
+  assert.equal(outside.ok,false);
+  member=true;
 
   // 7. Disabled user and inactive employee rejected
   nextEmail = 'off@clearenergy.ai';
   const turnedOff = await auth.completeZohoCallback({ code: 'c', state }, start.cookieValue, {}, oidc);
   assert.equal(turnedOff.ok, false);
   assert.equal((turnedOff as any).reason, 'turned_off');
+  assert.equal(users.find((row)=>row.id==='u-off')?.active,false);
 
   nextEmail = 'inactive@clearenergy.ai';
   const inactEmp = await auth.completeZohoCallback({ code: 'c', state }, start.cookieValue, {}, oidc);
@@ -260,6 +279,7 @@ test('Phase 5: Zoho OIDC PKCE flow, exact domain check, account checks, and audi
   delete process.env.ZOHO_REDIRECT_URI;
   delete process.env.AUTH_STATE_SECRET;
   delete process.env.GRID_AUTH_MODE;
+  delete process.env.ZOHO_ORGANIZATION_ID;
   assert.ok(generatePkcePair().codeChallenge);
   assert.ok(hashToken('x'));
 });
@@ -271,7 +291,7 @@ function withEnv(t: any, values: Record<string, string | undefined>) {
 }
 
 test('OAuth configuration supports canonical aliases without exposing secrets and requires production state signing', (t) => {
-  withEnv(t, { NODE_ENV:'production', FRONTEND_URL:'https://gridv2.clearenergy.ai', WEB_URL:'http://legacy.invalid', ZOHO_ACCOUNTS_URL:'https://accounts.zoho.in', ZOHO_ACCOUNTS_BASE_URL:'https://accounts.zoho.com', ZOHO_CLIENT_ID:'test-client', ZOHO_CLIENT_SECRET:'test-secret', ZOHO_REDIRECT_URI:'https://gridv2api.clearenergy.ai/api/v1/auth/zoho/callback', AUTH_STATE_SECRET:undefined });
+  withEnv(t, { NODE_ENV:'production', FRONTEND_URL:'https://gridv2.clearenergy.ai', WEB_URL:'http://legacy.invalid', ZOHO_ACCOUNTS_URL:'https://accounts.zoho.in', ZOHO_ACCOUNTS_BASE_URL:'https://accounts.zoho.com', ZOHO_CLIENT_ID:'test-client', ZOHO_CLIENT_SECRET:'test-secret', ZOHO_REDIRECT_URI:'https://gridv2api.clearenergy.ai/api/v1/auth/zoho/callback', ZOHO_ORGANIZATION_ID:'zoho-org-1', AUTH_STATE_SECRET:undefined });
   assert.equal(readZohoConfig().webUrl, 'https://gridv2.clearenergy.ai');
   assert.equal(readZohoConfig().accountsBaseUrl, 'https://accounts.zoho.in');
   assert.equal(isZohoConfigured(), false);
@@ -318,7 +338,7 @@ test('Discovery cannot redirect token exchange or JWKS to another origin', async
 test('Userinfo email must belong to the verified ID-token subject; token errors stay sanitized', async () => {
   const {publicKey,privateKey}=generateKeyPairSync('rsa',{modulusLength:2048});
   const issuer='https://accounts.zoho.in'; let tokenFailure=false;
-  const cfg={...readZohoConfig(),accountsBaseUrl:issuer,clientId:'client',clientSecret:'NEVER_RETURN_SECRET',redirectUri:'http://localhost:4001/api/v1/auth/zoho/callback'};
+  const cfg={...readZohoConfig(),accountsBaseUrl:issuer,clientId:'client',clientSecret:'NEVER_RETURN_SECRET',redirectUri:'http://localhost:4001/api/v1/auth/zoho/callback',organizationId:'zoho-org-1'};
   const oidc=new ZohoOidcService((async(url:any,init:any)=>{
     if(String(url).endsWith('openid-configuration'))return new Response(JSON.stringify({issuer,authorization_endpoint:issuer+'/oauth/v2/auth',token_endpoint:issuer+'/oauth/v2/token',jwks_uri:issuer+'/oauth/v2/keys',userinfo_endpoint:issuer+'/oauth/v2/userinfo'}));
     if(String(url).endsWith('/keys'))return new Response(JSON.stringify({keys:[{...publicKey.export({format:'jwk'}),kid:'k',alg:'RS256'}]}));
@@ -367,6 +387,7 @@ test('Mobile Zoho OAuth resolves platform=APP from server-side state store when 
     ZOHO_CLIENT_ID: clientId,
     ZOHO_CLIENT_SECRET: 'zoho-secret',
     ZOHO_REDIRECT_URI: 'https://gridv2api.clearenergy.ai/api/v1/auth/zoho/callback',
+    ZOHO_ORGANIZATION_ID: 'zoho-org-1',
     AUTH_STATE_SECRET: 'test-state-secret-32-chars-minimum-length',
   });
 
@@ -392,6 +413,7 @@ test('Mobile Zoho OAuth resolves platform=APP from server-side state store when 
       });
       return new Response(JSON.stringify({ id_token: idToken, access_token: 'tok' }), { status: 200 });
     }
+    if (u.endsWith('/directory/api/v2/orgs')) return new Response(JSON.stringify({status_code:200,orgs:[{org_id:'zoho-org-1',is_active:true}]}),{status:200});
     throw new Error(`Unexpected URL ${u}`);
   }) as any;
 

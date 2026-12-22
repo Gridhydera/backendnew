@@ -13,6 +13,7 @@ export type ZohoIdentity = {
   emailVerified: boolean;
   name?: string;
   sub?: string;
+  organizationId?: string;
 };
 
 export const REQUIRED_EMAIL_DOMAIN = 'clearenergy.ai';
@@ -29,6 +30,9 @@ export type ZohoConfig = {
   authMode: 'zoho_only';
   defaultAllowedDomains: string[];
   defaultWebIdleMinutes: number;
+  organizationId: string;
+  directoryApiUrl: string;
+  defaultRoleCode: string;
 };
 
 const fallbackStateSecret = 'grid-v2-development-oauth-state-secret-change-me';
@@ -48,11 +52,14 @@ export function readZohoConfig(): ZohoConfig {
     authMode,
     defaultAllowedDomains: [REQUIRED_EMAIL_DOMAIN],
     defaultWebIdleMinutes: Math.max(5, Number(process.env.WEB_IDLE_MINUTES || 480) || 480),
+    organizationId: (process.env.ZOHO_ORGANIZATION_ID || '').trim(),
+    directoryApiUrl: (process.env.ZOHO_DIRECTORY_API_URL || 'https://zohoapis.in').trim().replace(/\/+$/, ''),
+    defaultRoleCode: (process.env.ZOHO_JIT_DEFAULT_ROLE || 'Member').trim(),
   };
 }
 
 export function isZohoConfigured(cfg: ZohoConfig = readZohoConfig()): boolean {
-  return Boolean(cfg.clientId && cfg.clientSecret && cfg.redirectUri && (process.env.NODE_ENV !== 'production' || (cfg.stateSecret !== fallbackStateSecret && cfg.stateSecret.length >= 32)));
+  return Boolean(cfg.clientId && cfg.clientSecret && cfg.redirectUri && cfg.organizationId && (process.env.NODE_ENV !== 'production' || (cfg.stateSecret !== fallbackStateSecret && cfg.stateSecret.length >= 32)));
 }
 
 export function generatePkcePair(): { codeVerifier: string; codeChallenge: string } {
@@ -150,7 +157,7 @@ export class ZohoOidcService {
       response_type: 'code',
       client_id: cfg.clientId,
       redirect_uri: cfg.redirectUri,
-      scope: 'openid email profile',
+      scope: 'openid email profile ZohoDirectory.Orgs.READ',
       access_type: 'online',
       state,
       nonce,
@@ -202,11 +209,20 @@ export class ZohoOidcService {
       }
     }
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Zoho did not return an email address');
+    if (!tok.access_token) throw new Error('Zoho access token missing');
+    const api = new URL(cfg.directoryApiUrl);
+    const allowedApiHosts = ['zohoapis.com', 'zohoapis.eu', 'zohoapis.in', 'zohoapis.com.au', 'zohoapis.jp', 'zohoapis.ca', 'zohoapis.com.cn', 'zohoapis.sa'];
+    if (api.protocol !== 'https:' || !allowedApiHosts.includes(api.hostname) || api.pathname !== '/' || api.port || api.username || api.password || api.search || api.hash) throw new Error('Invalid Zoho Directory API origin');
+    const orgResponse = await this.request(`${api.origin}/directory/api/v2/orgs`, { headers: { Authorization: `Zoho-oauthtoken ${tok.access_token}` } });
+    if (!orgResponse.ok) throw new Error('Zoho organization verification failed');
+    const orgBody = (await orgResponse.json()) as { status_code?: number; orgs?: Array<{ org_id?: string | number; is_active?: boolean }> };
+    if (orgBody.status_code !== 200 || !Array.isArray(orgBody.orgs) || !orgBody.orgs.some((org) => String(org.org_id) === cfg.organizationId && org.is_active === true)) throw new Error('Zoho organization membership not verified');
     return {
       email: email.trim().toLowerCase(),
       emailVerified,
       name,
       sub: typeof payload.sub === 'string' ? payload.sub : undefined,
+      organizationId: cfg.organizationId,
     };
   }
 }
