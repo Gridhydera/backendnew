@@ -22,6 +22,8 @@ function createFakeDb() {
   const adminCsrf = randomBytes(16).toString('hex');
   const salesToken = randomBytes(16).toString('hex');
   const salesCsrf = randomBytes(16).toString('hex');
+  const managerToken = randomBytes(16).toString('hex');
+  const managerCsrf = randomBytes(16).toString('hex');
 
   const users = [
     {
@@ -42,6 +44,15 @@ function createFakeDb() {
       roleCode: 'Sales',
       active: true,
     },
+    {
+      id: 'user-manager',
+      organizationId: 'org-1',
+      employeeId: 'emp-manager',
+      email: 'manager@clearenergy.ai',
+      fullName: 'Manager User',
+      roleCode: 'Manager',
+      active: true,
+    },
   ];
 
   const sessions = [
@@ -60,6 +71,14 @@ function createFakeDb() {
       csrfHash: hashToken(salesCsrf),
       expiresAt: new Date(Date.now() + 60 * 60 * 1000),
       user: users[1],
+    },
+    {
+      id: 'sess-manager',
+      userId: 'user-manager',
+      tokenHash: hashToken(managerToken),
+      csrfHash: hashToken(managerCsrf),
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      user: users[2],
     },
   ];
 
@@ -87,7 +106,7 @@ function createFakeDb() {
     },
   };
 
-  return { db, adminToken, adminCsrf, salesToken, salesCsrf, auditEvents };
+  return { db, adminToken, adminCsrf, salesToken, salesCsrf, managerToken, managerCsrf, auditEvents };
 }
 
 async function createTestApp(db: any) {
@@ -132,7 +151,7 @@ test('DB backup endpoints enforce flag, authentication, Admin role, CSRF, confir
   process.env.DATABASE_URL = 'mysql://grid_user:superSecret@127.0.0.1:3306/grid_crm';
   delete process.env.ENABLE_DB_BACKUP_DOWNLOAD;
 
-  const { db, adminToken, adminCsrf, salesToken, salesCsrf, auditEvents } = createFakeDb();
+  const { db, adminToken, adminCsrf, salesToken, salesCsrf, managerToken, managerCsrf, auditEvents } = createFakeDb();
   const app = await createTestApp(db);
   const service = app.get(DbBackupService);
   const beforeFiles = new Set(tempBackupFiles());
@@ -154,6 +173,21 @@ test('DB backup endpoints enforce flag, authentication, Admin role, CSRF, confir
       .set('X-CSRF-Token', salesCsrf)
       .send({ confirm: 'DOWNLOAD' })
       .expect(403);
+
+    // 2b. Manager -> 403 even if flag is enabled
+    process.env.ENABLE_DB_BACKUP_DOWNLOAD = 'true';
+    await request(app.getHttpServer())
+      .get('/api/v1/admin/db-backup/status')
+      .set('Cookie', [`grid_session=${managerToken}`])
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/db-backup/download')
+      .set('Cookie', [`grid_session=${managerToken}`])
+      .set('X-CSRF-Token', managerCsrf)
+      .send({ confirm: 'DOWNLOAD' })
+      .expect(403);
+    delete process.env.ENABLE_DB_BACKUP_DOWNLOAD;
 
     // 3. Flag disabled by default -> status false, download 403
     const disabledStatus = await request(app.getHttpServer())
