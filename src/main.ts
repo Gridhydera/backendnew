@@ -26,7 +26,13 @@ class Errors implements ExceptionFilter{
  }
 }
 export async function bootstrap(){
- try { const {readZohoConfig}=await import('./modules/auth/zoho-oidc.service'); readZohoConfig(); }
+ try {
+  const {readZohoConfig,getZohoConfigDiagnostics}=await import('./modules/auth/zoho-oidc.service');
+  const diag=getZohoConfigDiagnostics(readZohoConfig());
+  const modeLabel=diag.mode==='organization_jit'?'organization-verified JIT':'legacy login';
+  console.info(`[startup] Zoho OAuth mode: ${modeLabel} (configured=${diag.configured})`);
+  if(!diag.configured)console.warn('[startup] Zoho OAuth is not fully configured:',JSON.stringify({mode:diag.mode,missing:diag.missing,invalid:diag.invalid}));
+ }
  catch(error:any){ throw new Error(error?.message||'Authentication configuration is invalid'); }
  const app=await NestFactory.create(AppModule,{logger:['error','warn'],rawBody:true});
  app.use('/api/v1',preventPublicApiCaching);

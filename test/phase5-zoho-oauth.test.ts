@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSign, generateKeyPairSync } from 'node:crypto';
 import { AuthService, hashToken, isAllowedEmailDomain, passwordHash } from '../src/modules/auth/auth.service';
-import { ZohoOidcService, generatePkcePair, readZohoConfig, isZohoConfigured } from '../src/modules/auth/zoho-oidc.service';
+import { ZohoOidcService, generatePkcePair, getZohoConfigDiagnostics, readZohoConfig, isZohoConfigured } from '../src/modules/auth/zoho-oidc.service';
 
 function makeSignedIdToken(privateKey: any, kid: string, payload: Record<string, any>) {
   const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid })).toString('base64url');
@@ -435,4 +435,204 @@ test('Mobile Zoho OAuth resolves platform=APP from server-side state store when 
   const replay = await auth.completeZohoCallback({ code: 'mob-code', state }, undefined, {}, oidc);
   assert.equal(replay.ok, false);
   assert.equal((replay as any).reason, 'expired');
+});
+
+test('Missing or invalid Zoho configuration is reported safely without exposing secrets', async (t) => {
+  withEnv(t, {
+    NODE_ENV: 'production',
+    ZOHO_CLIENT_ID: 'client-id',
+    ZOHO_CLIENT_SECRET: 'super-secret-value',
+    ZOHO_REDIRECT_URI: 'https://gridv2api.clearenergy.ai/api/v1/auth/zoho/callback',
+    ZOHO_ORGANIZATION_ID: undefined,
+    AUTH_STATE_SECRET: 'short',
+  });
+
+  const diag = getZohoConfigDiagnostics();
+  assert.equal(diag.configured, false);
+  assert.equal(diag.mode, 'legacy');
+  assert.deepEqual(diag.missing, []);
+  assert.equal(diag.invalid.length, 1);
+  assert.match(diag.invalid[0], /AUTH_STATE_SECRET/);
+  const serialized = JSON.stringify(diag);
+  assert.equal(serialized.includes('super-secret-value'), false);
+  assert.equal(serialized.includes('short'), false);
+
+  const { db } = makeMockDb();
+  const auth = new AuthService(db);
+  await assert.rejects(() => auth.startZohoAuth('web', '/today'), /Zoho OAuth is not configured/);
+});
+
+test('Blank ZOHO_ORGANIZATION_ID uses legacy Zoho login mode without org scopes or JIT provisioning', async (t) => {
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k-legacy', use: 'sig', alg: 'RS256' };
+  const issuer = 'https://accounts.zoho.in';
+  const clientId = 'zoho-legacy-client';
+  let nextEmail = 'admin@clearenergy.ai';
+  let nextNonce = '';
+  let orgApiCalled = false;
+
+  withEnv(t, {
+    NODE_ENV: 'production',
+    ZOHO_CLIENT_ID: clientId,
+    ZOHO_CLIENT_SECRET: 'zoho-secret',
+    ZOHO_REDIRECT_URI: 'https://gridv2api.clearenergy.ai/api/v1/auth/zoho/callback',
+    ZOHO_ORGANIZATION_ID: '',
+    AUTH_STATE_SECRET: 'test-state-secret-32-chars-minimum-length',
+  });
+
+  const diag = getZohoConfigDiagnostics();
+  assert.equal(diag.configured, true);
+  assert.equal(diag.mode, 'legacy');
+  assert.equal(isZohoConfigured(), true);
+
+  const mockFetch: typeof fetch = (async (url: string | URL) => {
+    const u = String(url);
+    if (u.endsWith('/.well-known/openid-configuration')) {
+      return new Response(JSON.stringify({
+        issuer,
+        authorization_endpoint: `${issuer}/oauth/v2/auth`,
+        token_endpoint: `${issuer}/oauth/v2/token`,
+        jwks_uri: `${issuer}/oauth/v2/keys`,
+      }), { status: 200 });
+    }
+    if (u.endsWith('/oauth/v2/keys')) return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    if (u.endsWith('/oauth/v2/token')) {
+      const idToken = makeSignedIdToken(privateKey, 'k-legacy', {
+        iss: issuer,
+        aud: clientId,
+        nonce: nextNonce,
+        email: nextEmail,
+        email_verified: true,
+        exp: Math.floor(Date.now() / 1000) + 300,
+      });
+      return new Response(JSON.stringify({ id_token: idToken, access_token: 'tok' }), { status: 200 });
+    }
+    if (u.includes('/directory/api/v2/orgs')) {
+      orgApiCalled = true;
+      return new Response(JSON.stringify({ status_code: 200, orgs: [] }), { status: 200 });
+    }
+    throw new Error(`Unexpected URL ${u}`);
+  }) as any;
+
+  const { db, users, resources, sessions } = makeMockDb();
+  const auth = new AuthService(db);
+  const oidc = new ZohoOidcService(mockFetch);
+
+  // Scope must not include ZohoDirectory.Orgs.READ
+  const start = await auth.startZohoAuth('web', '/today', oidc);
+  const authUrl = new URL(start.url);
+  assert.equal(authUrl.searchParams.get('scope'), 'openid email profile');
+  const state = authUrl.searchParams.get('state')!;
+  nextNonce = auth.verifyOAuthCookie(start.cookieValue)!.nonce;
+
+  // Existing active user succeeds and preserves role
+  const existingOk = await auth.completeZohoCallback({ code: 'c1', state }, start.cookieValue, {}, oidc);
+  assert.equal(existingOk.ok, true);
+  assert.equal((existingOk as any).user.roleCode, 'Admin');
+  assert.equal(sessions.length, 1);
+  assert.equal(orgApiCalled, false);
+
+  // Unknown user with allowed domain is rejected with not_added and no User/Employee is created
+  const beforeUsers = users.length;
+  const beforeEmployees = resources.filter((r) => r.kind === 'employees').length;
+  nextEmail = 'new.person@clearenergy.ai';
+  const unknownRes = await auth.completeZohoCallback({ code: 'c2', state }, start.cookieValue, {}, oidc);
+  assert.equal(unknownRes.ok, false);
+  assert.equal((unknownRes as any).reason, 'not_added');
+  assert.equal(users.length, beforeUsers);
+  assert.equal(resources.filter((r) => r.kind === 'employees').length, beforeEmployees);
+
+  // Disallowed domain is rejected
+  nextEmail = 'outsider@gmail.com';
+  const badDomain = await auth.completeZohoCallback({ code: 'c3', state }, start.cookieValue, {}, oidc);
+  assert.equal(badDomain.ok, false);
+  assert.equal((badDomain as any).reason, 'wrong_domain');
+
+  // Inactive user and inactive employee are rejected
+  nextEmail = 'off@clearenergy.ai';
+  const inactiveUser = await auth.completeZohoCallback({ code: 'c4', state }, start.cookieValue, {}, oidc);
+  assert.equal(inactiveUser.ok, false);
+  assert.equal((inactiveUser as any).reason, 'turned_off');
+
+  nextEmail = 'inactive@clearenergy.ai';
+  const inactiveEmp = await auth.completeZohoCallback({ code: 'c5', state }, start.cookieValue, {}, oidc);
+  assert.equal(inactiveEmp.ok, false);
+  assert.equal((inactiveEmp as any).reason, 'turned_off');
+});
+
+test('Configured ZOHO_ORGANIZATION_ID enforces org verification, never falls back to legacy, and rejects invalid org config', async (t) => {
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k-org', use: 'sig', alg: 'RS256' };
+  const issuer = 'https://accounts.zoho.in';
+  const clientId = 'zoho-org-client';
+  let nextNonce = '';
+  let orgIdsInZoho = ['zoho-org-1'];
+
+  withEnv(t, {
+    NODE_ENV: 'production',
+    ZOHO_CLIENT_ID: clientId,
+    ZOHO_CLIENT_SECRET: 'zoho-secret',
+    ZOHO_REDIRECT_URI: 'https://gridv2api.clearenergy.ai/api/v1/auth/zoho/callback',
+    ZOHO_ORGANIZATION_ID: 'zoho-org-1',
+    ZOHO_DIRECTORY_API_URL: 'https://zohoapis.in',
+    AUTH_STATE_SECRET: 'test-state-secret-32-chars-minimum-length',
+  });
+
+  assert.equal(getZohoConfigDiagnostics().mode, 'organization_jit');
+  assert.equal(isZohoConfigured(), true);
+
+  const mockFetch: typeof fetch = (async (url: string | URL) => {
+    const u = String(url);
+    if (u.endsWith('/.well-known/openid-configuration')) {
+      return new Response(JSON.stringify({
+        issuer,
+        authorization_endpoint: `${issuer}/oauth/v2/auth`,
+        token_endpoint: `${issuer}/oauth/v2/token`,
+        jwks_uri: `${issuer}/oauth/v2/keys`,
+      }), { status: 200 });
+    }
+    if (u.endsWith('/oauth/v2/keys')) return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    if (u.endsWith('/oauth/v2/token')) {
+      const idToken = makeSignedIdToken(privateKey, 'k-org', {
+        iss: issuer,
+        aud: clientId,
+        nonce: nextNonce,
+        email: 'emp@clearenergy.ai',
+        email_verified: true,
+        exp: Math.floor(Date.now() / 1000) + 300,
+      });
+      return new Response(JSON.stringify({ id_token: idToken, access_token: 'tok' }), { status: 200 });
+    }
+    if (u.endsWith('/directory/api/v2/orgs')) {
+      return new Response(JSON.stringify({
+        status_code: 200,
+        orgs: orgIdsInZoho.map((id) => ({ org_id: id, is_active: true })),
+      }), { status: 200 });
+    }
+    throw new Error(`Unexpected URL ${u}`);
+  }) as any;
+
+  const { db } = makeMockDb();
+  const auth = new AuthService(db);
+  const oidc = new ZohoOidcService(mockFetch);
+
+  const start = await auth.startZohoAuth('web', '/today', oidc);
+  const authUrl = new URL(start.url);
+  assert.equal(authUrl.searchParams.get('scope'), 'openid email profile ZohoDirectory.Orgs.READ');
+  const state = authUrl.searchParams.get('state')!;
+  nextNonce = auth.verifyOAuthCookie(start.cookieValue)!.nonce;
+
+  // Even for an existing Grid user, failing org verification must NOT fall back to legacy login
+  orgIdsInZoho = ['some-other-org'];
+  const failedOrg = await auth.completeZohoCallback({ code: 'c1', state }, start.cookieValue, {}, oidc);
+  assert.equal(failedOrg.ok, false);
+  assert.equal((failedOrg as any).reason, 'failed');
+
+  // Invalid ZOHO_DIRECTORY_API_URL must be caught by diagnostics and must not bypass verification
+  process.env.ZOHO_DIRECTORY_API_URL = 'http://127.0.0.1:8080';
+  const badDiag = getZohoConfigDiagnostics();
+  assert.equal(badDiag.configured, false);
+  assert.match(badDiag.invalid[0], /ZOHO_DIRECTORY_API_URL/);
+  assert.equal(isZohoConfigured(), false);
+  await assert.rejects(() => auth.startZohoAuth('web', '/today', oidc), /Zoho OAuth is not configured/);
 });

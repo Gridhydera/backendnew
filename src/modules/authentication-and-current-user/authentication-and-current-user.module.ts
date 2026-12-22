@@ -3,7 +3,7 @@ import {FileInterceptor} from '@nestjs/platform-express';
 import {ApiTags,ApiOperation,ApiBody,ApiParam,ApiQuery,ApiResponse,ApiConsumes} from '@nestjs/swagger';
 import {DispatcherService} from '../../common/dispatcher.service';
 import {AuthService} from '../auth/auth.service';
-import {readZohoConfig} from '../auth/zoho-oidc.service';
+import {getZohoConfigDiagnostics,readZohoConfig} from '../auth/zoho-oidc.service';
 @ApiTags("Authentication and current user")
 @Controller('api/v1')
 export class AuthenticationAndCurrentUserController {
@@ -61,7 +61,8 @@ export class AuthenticationAndCurrentUserController {
    const {url,cookieValue}=await this.auth.startZohoAuth(platform,returnTo);
    res.cookie('grid_oauth',cookieValue,{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'lax',path:'/api/v1/auth/zoho',maxAge:10*60_000});
    return res.redirect(302,url);
-  }catch{
+  }catch(error:any){
+   console.error('[zoho:start] Failed to initiate Zoho OAuth:',JSON.stringify({message:error?.message||'Unknown error',diagnostics:getZohoConfigDiagnostics()}));
    res.clearCookie('grid_oauth',{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'lax',path:'/api/v1/auth/zoho'});
    return res.redirect(302,`${readZohoConfig().webUrl}/login?error=failed`);
   }
@@ -73,7 +74,8 @@ export class AuthenticationAndCurrentUserController {
   let result;
   try{
    result=await this.auth.completeZohoCallback(query,req.cookies?.grid_oauth,{ip:req.ip,userAgent:req.headers?.['user-agent']});
-  }catch{
+  }catch(error:any){
+   console.error('[zoho:callback] Unexpected Zoho OAuth callback error:',JSON.stringify({message:error?.message||'Unknown error'}));
    res.clearCookie('grid_oauth',{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'lax',path:'/api/v1/auth/zoho'});
    return res.redirect(302,`${readZohoConfig().webUrl}/login?error=failed`);
   }

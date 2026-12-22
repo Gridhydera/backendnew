@@ -36,6 +36,40 @@ export type ZohoConfig = {
 };
 
 const fallbackStateSecret = 'grid-v2-development-oauth-state-secret-change-me';
+const ALLOWED_DIRECTORY_API_HOSTS = [
+  'zohoapis.com',
+  'zohoapis.eu',
+  'zohoapis.in',
+  'zohoapis.com.au',
+  'zohoapis.jp',
+  'zohoapis.ca',
+  'zohoapis.com.cn',
+  'zohoapis.sa',
+];
+
+function isValidDirectoryApiUrl(raw: string): boolean {
+  try {
+    const api = new URL(raw);
+    return (
+      api.protocol === 'https:' &&
+      ALLOWED_DIRECTORY_API_HOSTS.includes(api.hostname) &&
+      api.pathname === '/' &&
+      !api.port &&
+      !api.username &&
+      !api.password &&
+      !api.search &&
+      !api.hash
+    );
+  } catch {
+    return false;
+  }
+}
+
+export type ZohoAuthMode = 'legacy' | 'organization_jit';
+
+export function getZohoAuthMode(cfg: ZohoConfig = readZohoConfig()): ZohoAuthMode {
+  return cfg.organizationId ? 'organization_jit' : 'legacy';
+}
 
 export function readZohoConfig(): ZohoConfig {
   const stateSecret = (process.env.AUTH_STATE_SECRET || fallbackStateSecret).trim();
@@ -59,7 +93,42 @@ export function readZohoConfig(): ZohoConfig {
 }
 
 export function isZohoConfigured(cfg: ZohoConfig = readZohoConfig()): boolean {
-  return Boolean(cfg.clientId && cfg.clientSecret && cfg.redirectUri && cfg.organizationId && (process.env.NODE_ENV !== 'production' || (cfg.stateSecret !== fallbackStateSecret && cfg.stateSecret.length >= 32)));
+  return Boolean(
+    cfg.clientId &&
+      cfg.clientSecret &&
+      cfg.redirectUri &&
+      (!cfg.organizationId || isValidDirectoryApiUrl(cfg.directoryApiUrl)) &&
+      (process.env.NODE_ENV !== 'production' || (cfg.stateSecret !== fallbackStateSecret && cfg.stateSecret.length >= 32)),
+  );
+}
+
+export function getZohoConfigDiagnostics(cfg: ZohoConfig = readZohoConfig()): {
+  configured: boolean;
+  mode: ZohoAuthMode;
+  missing: string[];
+  invalid: string[];
+} {
+  const missing: string[] = [];
+  const invalid: string[] = [];
+  if (!cfg.clientId) missing.push('ZOHO_CLIENT_ID');
+  if (!cfg.clientSecret) missing.push('ZOHO_CLIENT_SECRET');
+  if (!cfg.redirectUri) missing.push('ZOHO_REDIRECT_URI');
+  if (cfg.organizationId && !isValidDirectoryApiUrl(cfg.directoryApiUrl)) {
+    invalid.push('ZOHO_DIRECTORY_API_URL (must be a valid HTTPS Zoho Directory API origin)');
+  }
+  if (process.env.NODE_ENV === 'production') {
+    if (!process.env.AUTH_STATE_SECRET?.trim()) {
+      missing.push('AUTH_STATE_SECRET');
+    } else if (cfg.stateSecret === fallbackStateSecret || cfg.stateSecret.length < 32) {
+      invalid.push('AUTH_STATE_SECRET (must be at least 32 characters and not the fallback secret)');
+    }
+  }
+  return {
+    configured: missing.length === 0 && invalid.length === 0,
+    mode: getZohoAuthMode(cfg),
+    missing,
+    invalid,
+  };
 }
 
 export function generatePkcePair(): { codeVerifier: string; codeChallenge: string } {
@@ -153,11 +222,12 @@ export class ZohoOidcService {
     if (!isZohoConfigured(cfg)) throw new Error('Zoho OAuth is not configured');
     const d = await this.discovery(cfg);
     const url = new URL(d.authorization_endpoint);
+    const scope = cfg.organizationId ? 'openid email profile ZohoDirectory.Orgs.READ' : 'openid email profile';
     url.search = new URLSearchParams({
       response_type: 'code',
       client_id: cfg.clientId,
       redirect_uri: cfg.redirectUri,
-      scope: 'openid email profile ZohoDirectory.Orgs.READ',
+      scope,
       access_type: 'online',
       state,
       nonce,
@@ -209,20 +279,27 @@ export class ZohoOidcService {
       }
     }
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Zoho did not return an email address');
-    if (!tok.access_token) throw new Error('Zoho access token missing');
-    const api = new URL(cfg.directoryApiUrl);
-    const allowedApiHosts = ['zohoapis.com', 'zohoapis.eu', 'zohoapis.in', 'zohoapis.com.au', 'zohoapis.jp', 'zohoapis.ca', 'zohoapis.com.cn', 'zohoapis.sa'];
-    if (api.protocol !== 'https:' || !allowedApiHosts.includes(api.hostname) || api.pathname !== '/' || api.port || api.username || api.password || api.search || api.hash) throw new Error('Invalid Zoho Directory API origin');
-    const orgResponse = await this.request(`${api.origin}/directory/api/v2/orgs`, { headers: { Authorization: `Zoho-oauthtoken ${tok.access_token}` } });
-    if (!orgResponse.ok) throw new Error('Zoho organization verification failed');
-    const orgBody = (await orgResponse.json()) as { status_code?: number; orgs?: Array<{ org_id?: string | number; is_active?: boolean }> };
-    if (orgBody.status_code !== 200 || !Array.isArray(orgBody.orgs) || !orgBody.orgs.some((org) => String(org.org_id) === cfg.organizationId && org.is_active === true)) throw new Error('Zoho organization membership not verified');
+    if (cfg.organizationId) {
+      if (!tok.access_token) throw new Error('Zoho access token missing');
+      if (!isValidDirectoryApiUrl(cfg.directoryApiUrl)) throw new Error('Invalid Zoho Directory API origin');
+      const api = new URL(cfg.directoryApiUrl);
+      const orgResponse = await this.request(`${api.origin}/directory/api/v2/orgs`, { headers: { Authorization: `Zoho-oauthtoken ${tok.access_token}` } });
+      if (!orgResponse.ok) throw new Error('Zoho organization verification failed');
+      const orgBody = (await orgResponse.json()) as { status_code?: number; orgs?: Array<{ org_id?: string | number; is_active?: boolean }> };
+      if (orgBody.status_code !== 200 || !Array.isArray(orgBody.orgs) || !orgBody.orgs.some((org) => String(org.org_id) === cfg.organizationId && org.is_active === true)) throw new Error('Zoho organization membership not verified');
+      return {
+        email: email.trim().toLowerCase(),
+        emailVerified,
+        name,
+        sub: typeof payload.sub === 'string' ? payload.sub : undefined,
+        organizationId: cfg.organizationId,
+      };
+    }
     return {
       email: email.trim().toLowerCase(),
       emailVerified,
       name,
       sub: typeof payload.sub === 'string' ? payload.sub : undefined,
-      organizationId: cfg.organizationId,
     };
   }
 }
