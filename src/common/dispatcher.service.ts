@@ -38,7 +38,7 @@ function kindsForOperation(route:string,method:string,masterType?:string):string
  if((route==='/tasks'||route==='/tasks/calendar'||route==='/tasks/timeline')&&method==='GET')return ['roles','employees','tasks','leads','master:task-statuses','master:task-priorities'];
  if(route==='/tasks/summary'&&method==='GET')return ['roles','employees','tasks','leads','master:task-statuses'];
  if((route==='/tasks/{id}'&&method==='GET')||(route==='/tasks/{id}/read'&&method==='POST'))return ['roles','employees','tasks','leads'];
- if((route==='/comments'||route==='/reminders')&&method==='GET')return ['roles','employees','comments','reminders','tasks','leads','vendors','proposals'];
+ if((route==='/comments'||route==='/reminders')&&method==='GET')return ['roles','employees','comments','reminders','tasks','leads','vendors','proposals','leave-requests'];
  if(['/employees','/users'].includes(route)&&method==='GET')return ['roles','employees','offices'];
  if(route==='/offices'&&method==='GET')return ['roles','offices'];
  if(route==='/roles'&&method==='GET')return ['roles'];
