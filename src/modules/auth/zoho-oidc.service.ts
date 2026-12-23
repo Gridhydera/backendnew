@@ -222,7 +222,7 @@ export class ZohoOidcService {
     if (!isZohoConfigured(cfg)) throw new Error('Zoho OAuth is not configured');
     const d = await this.discovery(cfg);
     const url = new URL(d.authorization_endpoint);
-    const scope = cfg.organizationId ? 'openid email profile ZohoDirectory.Orgs.READ' : 'openid email profile';
+    const scope = cfg.organizationId ? 'openid,email,profile,ZohoDirectory.Orgs.READ' : 'openid email profile';
     url.search = new URLSearchParams({
       response_type: 'code',
       client_id: cfg.clientId,
@@ -284,9 +284,30 @@ export class ZohoOidcService {
       if (!isValidDirectoryApiUrl(cfg.directoryApiUrl)) throw new Error('Invalid Zoho Directory API origin');
       const api = new URL(cfg.directoryApiUrl);
       const orgResponse = await this.request(`${api.origin}/directory/api/v2/orgs`, { headers: { Authorization: `Zoho-oauthtoken ${tok.access_token}` } });
-      if (!orgResponse.ok) throw new Error('Zoho organization verification failed');
-      const orgBody = (await orgResponse.json()) as { status_code?: number; orgs?: Array<{ org_id?: string | number; is_active?: boolean }> };
-      if (orgBody.status_code !== 200 || !Array.isArray(orgBody.orgs) || !orgBody.orgs.some((org) => String(org.org_id) === cfg.organizationId && org.is_active === true)) throw new Error('Zoho organization membership not verified');
+      if (!orgResponse.ok) {
+        const errBody = (await orgResponse.json().catch(() => ({}))) as { status_code?: unknown; error_code?: unknown; code?: unknown; error?: unknown };
+        const rawCode = errBody?.error_code ?? errBody?.code ?? errBody?.error;
+        const errorCode = typeof rawCode === 'string' ? rawCode.slice(0, 64) : undefined;
+        const statusCode = typeof errBody?.status_code === 'number' ? errBody.status_code : undefined;
+        console.warn('[zoho:directory] Organization verification request failed:', JSON.stringify({
+          status: orgResponse.status,
+          statusCode,
+          errorCode,
+          apiOrigin: api.origin,
+        }));
+        throw new Error('Zoho organization verification failed');
+      }
+      const orgBody = (await orgResponse.json()) as { status_code?: number; error_code?: string; orgs?: Array<{ org_id?: string | number; is_active?: boolean }> };
+      if (orgBody.status_code !== 200 || !Array.isArray(orgBody.orgs) || !orgBody.orgs.some((org) => String(org.org_id) === cfg.organizationId && org.is_active === true)) {
+        console.warn('[zoho:directory] Organization membership not verified:', JSON.stringify({
+          httpStatus: orgResponse.status,
+          statusCode: typeof orgBody?.status_code === 'number' ? orgBody.status_code : undefined,
+          errorCode: typeof orgBody?.error_code === 'string' ? orgBody.error_code.slice(0, 64) : undefined,
+          expectedOrgId: cfg.organizationId,
+          returnedOrgCount: Array.isArray(orgBody?.orgs) ? orgBody.orgs.length : 0,
+        }));
+        throw new Error('Zoho organization membership not verified');
+      }
       return {
         email: email.trim().toLowerCase(),
         emailVerified,

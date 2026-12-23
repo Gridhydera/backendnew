@@ -618,7 +618,7 @@ test('Configured ZOHO_ORGANIZATION_ID enforces org verification, never falls bac
 
   const start = await auth.startZohoAuth('web', '/today', oidc);
   const authUrl = new URL(start.url);
-  assert.equal(authUrl.searchParams.get('scope'), 'openid email profile ZohoDirectory.Orgs.READ');
+  assert.equal(authUrl.searchParams.get('scope'), 'openid,email,profile,ZohoDirectory.Orgs.READ');
   const state = authUrl.searchParams.get('state')!;
   nextNonce = auth.verifyOAuthCookie(start.cookieValue)!.nonce;
 
@@ -635,4 +635,82 @@ test('Configured ZOHO_ORGANIZATION_ID enforces org verification, never falls bac
   assert.match(badDiag.invalid[0], /ZOHO_DIRECTORY_API_URL/);
   assert.equal(isZohoConfigured(), false);
   await assert.rejects(() => auth.startZohoAuth('web', '/today', oidc), /Zoho OAuth is not configured/);
+});
+
+test('Directory API non-OK response logs sanitized status/errorCode without leaking tokens and rejects login', async (t) => {
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k-dir-err', use: 'sig', alg: 'RS256' };
+  const issuer = 'https://accounts.zoho.in';
+  const clientId = 'zoho-dir-err-client';
+  const secretToken = '1000.secret-access-token-value';
+  let nextNonce = '';
+
+  withEnv(t, {
+    NODE_ENV: 'production',
+    ZOHO_CLIENT_ID: clientId,
+    ZOHO_CLIENT_SECRET: 'zoho-secret',
+    ZOHO_REDIRECT_URI: 'https://gridv2api.clearenergy.ai/api/v1/auth/zoho/callback',
+    ZOHO_ORGANIZATION_ID: '60038496060',
+    ZOHO_DIRECTORY_API_URL: 'https://zohoapis.in',
+    AUTH_STATE_SECRET: 'test-state-secret-32-chars-minimum-length',
+  });
+
+  const mockFetch: typeof fetch = (async (url: string | URL) => {
+    const u = String(url);
+    if (u.endsWith('/.well-known/openid-configuration')) {
+      return new Response(JSON.stringify({
+        issuer,
+        authorization_endpoint: `${issuer}/oauth/v2/auth`,
+        token_endpoint: `${issuer}/oauth/v2/token`,
+        jwks_uri: `${issuer}/oauth/v2/keys`,
+      }), { status: 200 });
+    }
+    if (u.endsWith('/oauth/v2/keys')) return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    if (u.endsWith('/oauth/v2/token')) {
+      const idToken = makeSignedIdToken(privateKey, 'k-dir-err', {
+        iss: issuer,
+        aud: clientId,
+        nonce: nextNonce,
+        email: 'admin@clearenergy.ai',
+        email_verified: true,
+        exp: Math.floor(Date.now() / 1000) + 300,
+      });
+      return new Response(JSON.stringify({ id_token: idToken, access_token: secretToken }), { status: 200 });
+    }
+    if (u.endsWith('/directory/api/v2/orgs')) {
+      return new Response(JSON.stringify({
+        status_code: 403,
+        error_code: 'INVALID_OAUTHSCOPE',
+        message: 'Token does not have required scope',
+      }), { status: 403 });
+    }
+    throw new Error(`Unexpected URL ${u}`);
+  }) as any;
+
+  const warnings: string[] = [];
+  const origWarn = console.warn;
+  console.warn = (...args: any[]) => {
+    warnings.push(args.map(String).join(' '));
+  };
+  t.after(() => { console.warn = origWarn; });
+
+  const { db, sessions } = makeMockDb();
+  const auth = new AuthService(db);
+  const oidc = new ZohoOidcService(mockFetch);
+
+  const start = await auth.startZohoAuth('web', '/today', oidc);
+  const state = new URL(start.url).searchParams.get('state')!;
+  nextNonce = auth.verifyOAuthCookie(start.cookieValue)!.nonce;
+
+  // Existing Admin must NOT bypass verification when Directory API returns 403
+  const res = await auth.completeZohoCallback({ code: 'c1', state }, start.cookieValue, {}, oidc);
+  assert.equal(res.ok, false);
+  assert.equal((res as any).reason, 'failed');
+  assert.equal(sessions.length, 0);
+
+  const dirLog = warnings.find((w) => w.includes('[zoho:directory]'));
+  assert.ok(dirLog);
+  assert.match(dirLog, /"status":403/);
+  assert.match(dirLog, /"errorCode":"INVALID_OAUTHSCOPE"/);
+  assert.equal(warnings.join('\n').includes(secretToken), false);
 });
