@@ -41,7 +41,7 @@ export class LeaveAndCompensatoryOffController {
  async operation3(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Leave and compensatory off","method":"GET","path":"/api/v1/leave/requests","fields":"Query: PageQuery, employeeId, typeId, status, fromDate, toDate","response":"Leave requests","access":"Own/team scope; decisions by permitted approver"},req,res);}
  @ApiOperation({"summary":"/api/v1/leave/requests","description":"LeaveRequest | Own/team scope; decisions by permitted approver"})
  @ApiResponse({"status":200,"description":"Leave request"})
- @ApiBody({"schema":{"type":"object","description":"LeaveRequest","properties":{"leaveTypeId":{"type":"string"},"fromDate":{"type":"string"},"toDate":{"type":"string"},"halfDay":{"type":"boolean"},"halfDaySession":{"type":"string"},"reason":{"type":"string"},"attachmentIds":{"type":"array","items":{"type":"string"}}},"required":["leaveTypeId","fromDate","toDate","reason"],"additionalProperties":false}})
+ @ApiBody({"schema":{"type":"object","description":"LeaveRequest","properties":{"employeeId":{"type":"string"},"leaveTypeId":{"type":"string"},"fromDate":{"type":"string"},"toDate":{"type":"string"},"halfDay":{"type":"boolean"},"halfDaySession":{"type":"string"},"reason":{"type":"string"},"attachmentIds":{"type":"array","items":{"type":"string"}}},"required":["leaveTypeId","fromDate","toDate","reason"],"additionalProperties":false}})
  @Post("leave/requests")
  @HttpCode(200)
  async operation4(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Leave and compensatory off","method":"POST","path":"/api/v1/leave/requests","fields":"LeaveRequest","response":"Leave request","access":"Own/team scope; decisions by permitted approver"},req,res);}
@@ -133,6 +133,19 @@ export class LeaveAndCompensatoryOffController {
  @Post("leave/requests/:id/appeal")
  @HttpCode(200)
  async operation16(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Leave and compensatory off","method":"POST","path":"/api/v1/leave/requests/{id}/appeal","fields":"reason*, attachmentIds[], version*","response":"Appealed request","access":"Own/team scope; decisions by permitted approver"},req,res);}
+ @ApiOperation({"summary":"/api/v1/leave/requests/{id}/cancel","description":"reason, version* | Own/team scope; applicant or permitted approver"})
+ @ApiParam({"name":"id","required":true})
+ @ApiResponse({"status":200,"description":"Cancelled request"})
+ @ApiBody({"schema":{"type":"object","description":"reason, version*","properties":{"reason":{"type":"string"},"note":{"type":"string"},"version":{"type":"integer"}},"required":["version"],"additionalProperties":false}})
+ @Post("leave/requests/:id/cancel")
+ @HttpCode(200)
+ async operationCancel(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Leave and compensatory off","method":"POST","path":"/api/v1/leave/requests/{id}/cancel","fields":"reason, version*","response":"Cancelled request","access":"Own/team scope; applicant or permitted approver"},req,res);}
+ @ApiOperation({"summary":"/api/v1/leave/requests/{id}","description":"Path: id; Body: editable leave fields + version* | Applicant for pending request"})
+ @ApiParam({"name":"id","required":true})
+ @ApiResponse({"status":200,"description":"Updated leave request"})
+ @ApiBody({"schema":{"type":"object","description":"LeaveRequest update","properties":{"leaveTypeId":{"type":"string"},"fromDate":{"type":"string"},"toDate":{"type":"string"},"halfDay":{"type":"boolean"},"halfDaySession":{"type":"string"},"reason":{"type":"string"},"version":{"type":"integer"}},"required":["version"],"additionalProperties":false}})
+ @Patch("leave/requests/:id")
+ async operationUpdate(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Leave and compensatory off","method":"PATCH","path":"/api/v1/leave/requests/{id}","fields":"LeaveRequest update","response":"Updated leave request","access":"Own/team scope; applicant for pending request"},req,res);}
  @ApiOperation({"summary":"/api/v1/leave/requests/{id}","description":"Path: id | Own/team scope; decisions by permitted approver"})
  @ApiParam({"name":"id","required":true})
  @ApiResponse({"status":200,"description":"Leave with balance, approval journey and comments"})
@@ -159,6 +172,11 @@ export class LeaveAndCompensatoryOffController {
  @ApiBody({"schema":{"type":"object","description":"Path: id; Body: editable date*, name*, officeIds[]*, optional fields + version*","properties":{"date":{"type":"string"},"name":{"type":"string"},"officeIds":{"type":"array","items":{"type":"string"}},"optional":{"type":"boolean"},"version":{"type":"integer"}},"required":["version"],"additionalProperties":false}})
  @Patch("holidays/:id")
  async operation19(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Leave and compensatory off","method":"PATCH","path":"/api/v1/holidays/{id}","fields":"Path: id; Body: editable date*, name*, officeIds[]*, optional fields + version*","response":"Holiday","access":"Admin"},req,res);}
+ @ApiOperation({"summary":"/api/v1/holidays/{id}","description":"Path: id | Admin"})
+ @ApiParam({"name":"id","required":true})
+ @ApiResponse({"status":200,"description":"Deleted holiday"})
+ @Delete("holidays/:id")
+ async operationDeleteHoliday(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Leave and compensatory off","method":"DELETE","path":"/api/v1/holidays/{id}","fields":"Path: id","response":"Deleted holiday","access":"Admin"},req,res);}
 }
 @Module({controllers:[LeaveAndCompensatoryOffController]})
 export class LeaveAndCompensatoryOffModule {}

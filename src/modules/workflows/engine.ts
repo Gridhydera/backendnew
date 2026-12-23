@@ -8,7 +8,7 @@ import {masterRequest} from '../masters/masters.service';
 import {projectLeadCalculation,saveLead,syncFollowUp,stageOf,cadence} from '../leads/leads.service';
 import {calculate,calculateProposal,effectivePrice,proposalSizing} from '../leads/calculations';
 import {stock,createMovement,inventoryAction} from '../inventory/inventory.service';
-import {createLeave,leaveAction,balance,recordAttendance,attendance,visitAction,queue,reminder,publish} from './workflow.service';
+import {createLeave,updateLeave,leaveAction,balance,monthlyLeaveReport,recordAttendance,attendance,visitAction,queue,reminder,publish} from './workflow.service';
 import {changeReportingTimings,resolveSchedule,timingResult,validTimingDate} from './reporting-timings';
 import {zonedTime} from '../../common/clock';
 import {dashboardData} from './dashboard';
@@ -214,16 +214,26 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  }
  if(root==='leave'){
   if(path==='/leave/requests')return read?list('leave-requests'):createLeave(g,b);
-  if(path==='/leave/requests/{id}')return get(g,'leave-requests',p.id);
+  if(path==='/leave/requests/{id}')return read?get(g,'leave-requests',p.id):(get(g,'leave-requests',p.id),updateLeave(g,p.id,b));
   if(path.startsWith('/leave/requests/')&&method==='POST'){get(g,'leave-requests',p.id);return leaveAction(g,p.id,action,b);}
-  if(action==='balances')return balance(g,q.employeeId||g.actor.employeeId,q.asOfDate);
-  if(action==='calendar'||action==='monthly-report')return list('leave-requests');
+  if(action==='balances'){
+   if(q.scope==='all'){
+    const asOfDate=q.asOfDate||(q.year&&q.year!==today(g.timezone).slice(0,4)?`${q.year}-12-31`:today(g.timezone));
+    const emps=permitted(g,'employees').filter(e=>!q.officeId||String(e.officeId)===String(q.officeId));
+    return emps.map(e=>({employeeId:e.id,balances:balance(g,e.id,asOfDate)}));
+   }
+   return balance(g,q.employeeId||g.actor.employeeId,q.asOfDate);
+  }
+  if(action==='monthly-report')return monthlyLeaveReport(g,Number(q.year),Number(q.month),q.officeId);
+  if(action==='calendar')return list('leave-requests');
  }
  if(path==='/comp-off/claims'){
   if(read)return list('comp-off-claims');
   required(b,'workedDate','reason');const employeeId=g.actor.employeeId;if(!employeeId)throw new BadRequestException('Employee profile required');
   if(g.list('comp-off-claims').some(c=>c.employeeId===employeeId&&c.workedDate===b.workedDate&&c.status!=='Rejected'))throw new ConflictException('Worked day already claimed');
-  return g.create('comp-off-claims',{...b,status:'Pending',employeeId,ownerId:employeeId});
+  const hrs=b.hoursWorked!=null&&b.hoursWorked!==''?Number(b.hoursWorked):undefined;
+  const creditDays=hrs!=null&&Number.isFinite(hrs)?(hrs>=4.5?1:0.5):undefined;
+  return g.create('comp-off-claims',{...b,...(hrs!=null&&Number.isFinite(hrs)?{hoursWorked:hrs,creditDays}:{}),status:'Pending',employeeId,ownerId:employeeId});
  }
  if(root==='comp-off'&&p.id){g.approval('comp-off');const r=g.get('comp-off-claims',p.id);if(r.status!=='Pending')throw new ConflictException('Already decided');if(action==='approve')positive(b.creditDays);else required(b,'reason');return g.update(r,{...b,status:action==='approve'?'Approved':'Rejected'});}
  if(root==='employees'&&p.id){
