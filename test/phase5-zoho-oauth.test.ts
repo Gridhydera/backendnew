@@ -852,3 +852,106 @@ test('Zoho Directory OIDC custom endpoints: discovery, JWKS, UserInfo, unregiste
   }))) as typeof fetch);
   await assert.rejects(() => mismatchOidc.discovery(readZohoConfig()), /token_endpoint mismatch/);
 });
+
+
+test('Zoho Directory actual discovery response: accounts.zoho.in/oauthapp issuer with directory.zoho.in endpoints', async (t) => {
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'dir-actual-k1', use: 'sig', alg: 'RS256' };
+  const ssoBase = 'https://directory.zoho.in/p/60102007276/app/678469000000004002/sso';
+  const expectedIssuer = 'https://accounts.zoho.in/oauthapp/1002-60102007276';
+  const clientId = '1002-60102007276.TMZEPLSORAK8DDWUD5FYZAYM0EC45V';
+  let discoveredIssuer = expectedIssuer;
+  let idTokenIssuer = expectedIssuer;
+  let nextNonce = '';
+
+  withEnv(t, {
+    NODE_ENV: 'production',
+    ZOHO_CLIENT_ID: clientId,
+    ZOHO_CLIENT_SECRET: 'test-directory-secret',
+    ZOHO_AUTHORIZATION_URL: `${ssoBase}/authorize`,
+    ZOHO_TOKEN_URL: `${ssoBase}/token`,
+    ZOHO_USERINFO_URL: `${ssoBase}/userinfo`,
+    ZOHO_DISCOVERY_URL: `${ssoBase}/.well-known/openid-configuration`,
+    ZOHO_ISSUER: expectedIssuer,
+    ZOHO_JWKS_URL: `${ssoBase}/keys`,
+    ZOHO_REDIRECT_URI: 'https://gridv2api.clearenergy.ai/api/v1/auth/zoho/callback',
+    ZOHO_SCOPES: '"openid profile email"',
+    ZOHO_ORGANIZATION_ID: '',
+    AUTH_STATE_SECRET: 'test-state-secret-32-chars-minimum-length',
+  });
+
+  const mockFetch: typeof fetch = (async (url: string | URL) => {
+    const u = String(url);
+    if (u === `${ssoBase}/.well-known/openid-configuration`) {
+      return new Response(JSON.stringify({
+        issuer: discoveredIssuer,
+        authorization_endpoint: `${ssoBase}/authorize`,
+        token_endpoint: `${ssoBase}/token`,
+        userinfo_endpoint: `${ssoBase}/userinfo`,
+        jwks_uri: `${ssoBase}/keys`,
+      }), { status: 200 });
+    }
+    if (u === `${ssoBase}/keys`) {
+      return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    }
+    if (u === `${ssoBase}/token`) {
+      const idToken = makeSignedIdToken(privateKey, 'dir-actual-k1', {
+        iss: idTokenIssuer,
+        aud: clientId,
+        sub: 'dir-actual-sub-1',
+        nonce: nextNonce,
+        exp: Math.floor(Date.now() / 1000) + 300,
+      });
+      return new Response(JSON.stringify({ id_token: idToken, access_token: 'dir-access-token' }), { status: 200 });
+    }
+    if (u === `${ssoBase}/userinfo`) {
+      return new Response(JSON.stringify({
+        sub: 'dir-actual-sub-1',
+        email: 'emp@clearenergy.ai',
+        email_verified: true,
+        name: 'Actual Directory User',
+      }), { status: 200 });
+    }
+    throw new Error(`Unexpected URL ${u}`);
+  }) as any;
+
+  const { db, sessions } = makeMockDb();
+  const auth = new AuthService(db);
+  const oidc = new ZohoOidcService(mockFetch);
+
+  // 1. Works with exact ZOHO_ISSUER configured
+  const start = await auth.startZohoAuth('web', '/today', oidc);
+  const state = new URL(start.url).searchParams.get('state')!;
+  nextNonce = auth.verifyOAuthCookie(start.cookieValue)!.nonce;
+  const okRes = await auth.completeZohoCallback({ code: 'actual-code-1', state }, start.cookieValue, { ip: '127.0.0.1' }, oidc);
+  assert.equal(okRes.ok, true);
+  assert.equal(sessions.length, 1);
+
+  // 2. Works without ZOHO_ISSUER set when discovery returns matching-DC accounts.zoho.in/oauthapp/...
+  process.env.ZOHO_ISSUER = '';
+  const oidcNoExplicitIssuer = new ZohoOidcService(mockFetch);
+  const disc = await oidcNoExplicitIssuer.discovery(readZohoConfig());
+  assert.equal(disc.issuer, expectedIssuer);
+
+  // 3. Rejects wrong-DC accounts.zoho.com/oauthapp/... or arbitrary paths when ZOHO_ISSUER is unset
+  discoveredIssuer = 'https://accounts.zoho.com/oauthapp/1002-60102007276';
+  await assert.rejects(() => new ZohoOidcService(mockFetch).discovery(readZohoConfig()), /Untrusted Zoho issuer/);
+  discoveredIssuer = 'https://accounts.zoho.in/other/path';
+  await assert.rejects(() => new ZohoOidcService(mockFetch).discovery(readZohoConfig()), /Untrusted Zoho issuer/);
+  discoveredIssuer = expectedIssuer;
+
+  // 4. Rejects discovered issuer mismatch against explicit ZOHO_ISSUER
+  process.env.ZOHO_ISSUER = expectedIssuer;
+  discoveredIssuer = 'https://accounts.zoho.in/oauthapp/other-app';
+  await assert.rejects(() => new ZohoOidcService(mockFetch).discovery(readZohoConfig()), /Untrusted Zoho issuer/);
+  discoveredIssuer = expectedIssuer;
+
+  // 5. Rejects ID token whose iss claim does not match discovered accounts.zoho.in/oauthapp issuer
+  idTokenIssuer = 'https://directory.zoho.in';
+  const startBadIss = await auth.startZohoAuth('web', '/today', oidc);
+  const stateBadIss = new URL(startBadIss.url).searchParams.get('state')!;
+  nextNonce = auth.verifyOAuthCookie(startBadIss.cookieValue)!.nonce;
+  const badIssRes = await auth.completeZohoCallback({ code: 'actual-code-2', state: stateBadIss }, startBadIss.cookieValue, {}, oidc);
+  assert.equal(badIssRes.ok, false);
+  assert.equal((badIssRes as any).reason, 'failed');
+});

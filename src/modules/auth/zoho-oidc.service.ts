@@ -20,6 +20,7 @@ export const REQUIRED_EMAIL_DOMAIN = 'clearenergy.ai';
 
 export type ZohoConfig = {
   accountsBaseUrl: string;
+  issuer: string;
   authorizationUrl: string;
   tokenUrl: string;
   userinfoUrl: string;
@@ -129,6 +130,7 @@ export function readZohoConfig(): ZohoConfig {
   const stateSecret = (process.env.AUTH_STATE_SECRET || fallbackStateSecret).trim();
   const authMode: ZohoConfig['authMode'] = 'zoho_only';
   const discoveryUrl = normalizeEndpointUrl(process.env.ZOHO_DISCOVERY_URL || '');
+  const issuer = normalizeEndpointUrl(process.env.ZOHO_ISSUER || '');
   const authorizationUrl = normalizeEndpointUrl(process.env.ZOHO_AUTHORIZATION_URL || '');
   const tokenUrl = normalizeEndpointUrl(process.env.ZOHO_TOKEN_URL || '');
   const userinfoUrl = normalizeEndpointUrl(process.env.ZOHO_USERINFO_URL || '');
@@ -149,6 +151,7 @@ export function readZohoConfig(): ZohoConfig {
   const scopes = rawScopes || 'openid email profile';
   return {
     accountsBaseUrl,
+    issuer,
     authorizationUrl,
     tokenUrl,
     userinfoUrl,
@@ -188,6 +191,9 @@ export function getZohoConfigDiagnostics(cfg: ZohoConfig = readZohoConfig()): {
   if (!cfg.redirectUri) missing.push('ZOHO_REDIRECT_URI');
   if (cfg.discoveryUrl && !isValidZohoOidcUrl(cfg.discoveryUrl)) {
     invalid.push('ZOHO_DISCOVERY_URL (must be a valid HTTPS Zoho OIDC discovery URL)');
+  }
+  if (cfg.issuer && !isValidZohoOidcUrl(cfg.issuer)) {
+    invalid.push('ZOHO_ISSUER (must be a valid HTTPS Zoho OIDC issuer URL)');
   }
   if (cfg.authorizationUrl && !isValidZohoOidcUrl(cfg.authorizationUrl)) {
     invalid.push('ZOHO_AUTHORIZATION_URL (must be a valid HTTPS Zoho OIDC URL)');
@@ -237,7 +243,7 @@ export class ZohoOidcService {
 
   async discovery(cfg: ZohoConfig = readZohoConfig()): Promise<ZohoDiscovery> {
     const discoveryUrl = cfg.discoveryUrl || `${cfg.accountsBaseUrl}/.well-known/openid-configuration`;
-    const cacheKey = [discoveryUrl, cfg.authorizationUrl, cfg.tokenUrl, cfg.jwksUrl, cfg.userinfoUrl].join('|');
+    const cacheKey = [discoveryUrl, cfg.issuer, cfg.authorizationUrl, cfg.tokenUrl, cfg.jwksUrl, cfg.userinfoUrl].join('|');
     if (this.disc && this.disc.key === cacheKey && Date.now() - this.disc.at < 3600_000) return this.disc.data;
     if (!cfg.discoveryUrl && !isValidZohoOidcUrl(cfg.accountsBaseUrl, true)) {
       throw new Error('Invalid Zoho accounts origin');
@@ -259,15 +265,25 @@ export class ZohoOidcService {
       ? `${discUrl.origin}${discUrl.pathname.slice(0, -'/.well-known/openid-configuration'.length)}`.replace(/\/+$/, '')
       : discUrl.origin;
     const normalizedIssuer = normalizeEndpointUrl(data.issuer);
-    if (
-      issuerUrl.protocol !== 'https:' ||
-      issuerUrl.origin !== discUrl.origin ||
-      issuerUrl.username ||
-      issuerUrl.password ||
-      issuerUrl.search ||
-      issuerUrl.hash ||
-      (normalizedIssuer !== discUrl.origin && normalizedIssuer !== expectedPrefix)
-    ) {
+    const isValidIssuerUrl =
+      issuerUrl.protocol === 'https:' &&
+      ALLOWED_ZOHO_OIDC_HOSTS.includes(issuerUrl.hostname) &&
+      !issuerUrl.port &&
+      !issuerUrl.username &&
+      !issuerUrl.password &&
+      !issuerUrl.search &&
+      !issuerUrl.hash;
+    const matchesSameOriginIssuer =
+      issuerUrl.origin === discUrl.origin &&
+      (normalizedIssuer === discUrl.origin || normalizedIssuer === expectedPrefix);
+    const matchesDirectoryOAuthAppIssuer =
+      discUrl.hostname.startsWith('directory.') &&
+      issuerUrl.hostname === discUrl.hostname.replace(/^directory\./, 'accounts.') &&
+      /^\/oauthapp\/[A-Za-z0-9_-]+$/.test(issuerUrl.pathname.replace(/\/+$/, ''));
+    const issuerTrusted = cfg.issuer
+      ? normalizedIssuer === cfg.issuer
+      : matchesSameOriginIssuer || matchesDirectoryOAuthAppIssuer;
+    if (!isValidIssuerUrl || !issuerTrusted) {
       throw new Error('Untrusted Zoho issuer');
     }
     for (const endpoint of [data.authorization_endpoint, data.token_endpoint, data.jwks_uri, data.userinfo_endpoint].filter(Boolean)) {
