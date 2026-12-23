@@ -36,7 +36,9 @@ export function monthlyLeaveReport(g:Graph,year:number,month:number,officeId?:st
    if(l.employeeId!==emp.id)continue;
    const start=l.fromDate>mStart?l.fromDate:mStart;
    const end=l.toDate<mEnd?l.toDate:mEnd;
-   const days=workingDays(g,emp.id,start,end,Boolean(l.halfDay&&l.fromDate===l.toDate));
+   const days=l.fromDate>=mStart&&l.toDate<=mEnd&&Number.isFinite(Number(l.days))
+    ?Number(l.days)
+    :workingDays(g,emp.id,start,end,Boolean(l.halfDay&&l.fromDate===l.toDate));
    byType[l.leaveTypeId]=(byType[l.leaveTypeId]||0)+days;
    total+=days;
   }

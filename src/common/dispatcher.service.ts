@@ -38,7 +38,7 @@ function kindsForOperation(route:string,method:string,masterType?:string):string
  if((route==='/tasks'||route==='/tasks/calendar'||route==='/tasks/timeline')&&method==='GET')return ['roles','employees','tasks','leads','master:task-statuses','master:task-priorities'];
  if(route==='/tasks/summary'&&method==='GET')return ['roles','employees','tasks','leads','master:task-statuses'];
  if((route==='/tasks/{id}'&&method==='GET')||(route==='/tasks/{id}/read'&&method==='POST'))return ['roles','employees','tasks','leads'];
- if((route==='/comments'||route==='/reminders')&&method==='GET')return ['roles','employees','comments','reminders','tasks','leads','vendors','proposals'];
+ if((route==='/comments'||route==='/reminders')&&method==='GET')return ['roles','employees','comments','reminders','tasks','leads','vendors','proposals','leave-requests'];
  if(['/employees','/users'].includes(route)&&method==='GET')return ['roles','employees','offices'];
  if(route==='/offices'&&method==='GET')return ['roles','offices'];
  if(route==='/roles'&&method==='GET')return ['roles'];
@@ -78,7 +78,7 @@ function kindsForOperation(route:string,method:string,masterType?:string):string
  if(['/settings/channels','/settings/leave-policy','/settings/notifications','/settings/numbering','/settings/organisation'].includes(route)&&method==='GET')return ['roles','settings','leave-policies'];
  if((route==='/leads/{id}'||route==='/leads/{id}/estimate'||route==='/leads/{id}/score'||route==='/leads/{id}/timeline'||route==='/leads/{id}/tasks'||route==='/leads/{id}/follow-ups'||route==='/leads/{id}/contact-logs')&&method==='GET')return ['roles','employees','leads','tasks','follow-ups','contact-logs','price-bases','priority-rules','master:lead-types','master:lead-stages','master:fuels','master:units','master:equipment-types','master:cylinder-types','master:biomass-types','master:lead-types'];
  if(route==='/proposals'&&method==='GET')return ['roles','employees','leads','proposals','proposal-versions','proposal-templates'];
- if((route==='/leave/requests'||route==='/leave/appeals'||route==='/leave/requests/{id}'||route==='/leave/balances'||route==='/leave/calendar'||route==='/leave/monthly-report')&&method==='GET')return ['roles','employees','leave-requests','holidays','leave-policies','comp-off-claims','master:leave-types'];
+ if((route==='/leave/requests'||route==='/leave/appeals'||route==='/leave/requests/{id}'||route==='/leave/balances'||route==='/leave/calendar'||route==='/leave/monthly-report')&&method==='GET')return ['roles','employees','leave-requests','holidays','leave-policies','comp-off-claims','reporting-timings','master:leave-types'];
  if(route==='/announcements'&&method==='GET')return ['roles','employees','announcements','announcement-recipients'];
  if(route==='/notifications'&&method==='GET')return ['roles','employees','notifications'];
  if(route==='/holidays'&&method==='GET')return ['roles','holidays'];
