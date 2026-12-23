@@ -21,6 +21,7 @@ export function bodyDefinition(op:Operation,masterType?:string){
  }
  let text=op.fields;
  if(op.path==='/api/v1/employees'&&op.method==='POST'&&!/\bemployeeCode\b/.test(text))text+=', employeeCode, canSignIn, password';
+ if(op.path==='/api/v1/leave/requests'&&op.method==='POST')text+=', employeeId';
  if(op.path.endsWith('/contacts/{contactId}')&&op.method==='PATCH')text='name, designation, phone, email, primary, version*';
  if(op.path==='/api/v1/proposal-templates/{id}'&&op.method==='PATCH')text='name, leadTypeId, sections[], terms, branding, version*';
  if(op.path==='/api/v1/reporting-timings/{employeeId}')text=groups.Timing.replace('employeeId*,','')+', version';
