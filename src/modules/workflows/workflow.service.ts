@@ -19,6 +19,30 @@ function workingDays(g:Graph,employeeId:string,from:string,to:string,half=false)
  }
  if(half){if(from!==to)throw new BadRequestException('Half day must be a single day');return count?0.5:0;}return count;
 }
+export function monthlyLeaveReport(g:Graph,year:number,month:number,officeId?:string){
+ const y=Number.isFinite(year)&&year>=2020&&year<=2035?year:Number(today(g.timezone).slice(0,4));
+ const m=Number.isFinite(month)&&month>=1&&month<=12?month:Number(today(g.timezone).slice(5,7));
+ const mStr=String(m).padStart(2,'0');
+ const lastDay=new Date(Date.UTC(y,m,0)).getUTCDate();
+ const mStart=`${y}-${mStr}-01`,mEnd=`${y}-${mStr}-${String(lastDay).padStart(2,'0')}`;
+ const types=g.list('master:leave-types');
+ const emps=g.list('employees').filter(e=>!officeId||String(e.officeId)===String(officeId));
+ const approved=g.list('leave-requests').filter(l=>['Approved','Re-approved'].includes(l.status)&&l.fromDate<=mEnd&&l.toDate>=mStart);
+ return emps.map(emp=>{
+  const byType:Record<string,number>={};
+  for(const t of types)byType[t.id]=0;
+  let total=0;
+  for(const l of approved){
+   if(l.employeeId!==emp.id)continue;
+   const start=l.fromDate>mStart?l.fromDate:mStart;
+   const end=l.toDate<mEnd?l.toDate:mEnd;
+   const days=workingDays(g,emp.id,start,end,Boolean(l.halfDay&&l.fromDate===l.toDate));
+   byType[l.leaveTypeId]=(byType[l.leaveTypeId]||0)+days;
+   total+=days;
+  }
+  return {employeeId:emp.id,employeeName:emp.fullName,officeId:emp.officeId||null,year:y,month:m,byType,total};
+ });
+}
 export function balance(g:Graph,employeeId:string,date=today(g.timezone)){
  const year=date.slice(0,4);
  return g.list('master:leave-types').map(type=>{
@@ -35,15 +59,42 @@ export function balance(g:Graph,employeeId:string,date=today(g.timezone)){
 }
 export function createLeave(g:Graph,b:Data){
  required(b,'leaveTypeId','fromDate','toDate','reason');
- const employeeId=g.actor.employeeId;if(!employeeId)throw new BadRequestException('Link this account to an employee');
+ let employeeId=g.actor.employeeId;
+ if(b.employeeId&&String(b.employeeId)!==String(employeeId||'')){
+  g.approval('leave');
+  employeeId=String(b.employeeId);
+ }
+ if(!employeeId)throw new BadRequestException('Link this account to an employee');
  g.get('master:leave-types',b.leaveTypeId);
  if(g.list('leave-requests').some(l=>l.employeeId===employeeId&&!['Rejected','Cancelled'].includes(l.status)&&l.fromDate<=b.toDate&&l.toDate>=b.fromDate))throw new ConflictException('Leave overlaps an existing request');
  const days=workingDays(g,employeeId,b.fromDate,b.toDate,b.halfDay);
  if(!days)throw new BadRequestException('No working days selected');
  return g.create('leave-requests',{...b,employeeId,ownerId:employeeId,days,status:'Pending',journey:[]});
 }
+export function updateLeave(g:Graph,id:string,b:Data){
+ const r=g.get('leave-requests',id);changedVersion(r,b);
+ if(r.employeeId!==g.actor.employeeId)throw new BadRequestException('Only applicant can edit a leave request');
+ if(r.status!=='Pending')throw new ConflictException('Only pending leave requests can be edited');
+ const leaveTypeId=b.leaveTypeId||r.leaveTypeId;
+ const fromDate=b.fromDate||r.fromDate;
+ const toDate=b.toDate||r.toDate;
+ const halfDay=b.halfDay!==undefined?Boolean(b.halfDay):Boolean(r.halfDay);
+ const reason=b.reason!==undefined?String(b.reason).trim():r.reason;
+ if(!reason)throw new BadRequestException('reason required');
+ g.get('master:leave-types',leaveTypeId);
+ if(g.list('leave-requests').some(l=>l.id!==r.id&&l.employeeId===r.employeeId&&!['Rejected','Cancelled'].includes(l.status)&&l.fromDate<=toDate&&l.toDate>=fromDate))throw new ConflictException('Leave overlaps an existing request');
+ const days=workingDays(g,r.employeeId,fromDate,toDate,halfDay);
+ if(!days)throw new BadRequestException('No working days selected');
+ return g.update(r,{leaveTypeId,fromDate,toDate,halfDay,halfDaySession:b.halfDaySession!==undefined?b.halfDaySession:r.halfDaySession,reason,days},false);
+}
 export function leaveAction(g:Graph,id:string,action:string,b:Data){
  const r=g.get('leave-requests',id);changedVersion(r,b);
+ if(action==='cancel'){
+  if(r.employeeId!==g.actor.employeeId)g.approval('leave');
+  const canCancelApproved=['Approved','Re-approved'].includes(r.status)&&r.fromDate>today(g.timezone);
+  if(!['Pending','Appealed'].includes(r.status)&&!canCancelApproved)throw new ConflictException('Leave request cannot be cancelled');
+  return g.update(r,{status:'Cancelled',cancelledBy:g.actor.id,cancelledAt:new Date().toISOString(),journey:[...(r.journey||[]),{action:'cancel',by:g.actor.id,at:new Date().toISOString(),reason:b.reason||b.note||''}]},false);
+ }
  if(action==='appeal'){
   if(r.employeeId!==g.actor.employeeId)throw new BadRequestException('Only applicant can appeal');
   required(b,'reason');
