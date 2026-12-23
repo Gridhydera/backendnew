@@ -4,7 +4,7 @@ import {promisify} from 'node:util';
 import {PrismaService} from '../../database/prisma.service';
 import {encrypt} from '../workflows/secrets';
 import {Actor} from '../../common/types';
-import {ZohoIdentity,ZohoOidcService,REQUIRED_EMAIL_DOMAIN,generatePkcePair,isZohoConfigured,readZohoConfig} from './zoho-oidc.service';
+import {ZohoIdentity,ZohoOidcService,REQUIRED_EMAIL_DOMAIN,generatePkcePair,isCustomDirectoryOidc,isZohoConfigured,readZohoConfig} from './zoho-oidc.service';
 const scryptAsync=promisify(scrypt);
 export const hashToken=(s:string)=>createHash('sha256').update(s).digest('hex');
 export function passwordHash(password:string){if(password.length<8)throw new BadRequestException('Password needs at least 8 characters');const salt=randomBytes(16).toString('hex');return salt+':'+scryptSync(password,salt,64).toString('hex');}
@@ -189,6 +189,7 @@ export class AuthService{
   if(cfg.organizationId){
    if(identity.organizationId!==cfg.organizationId)return refuse('unverified',user?.id);
    if(!user){
+    if(isCustomDirectoryOidc(cfg))return refuse('not_added');
     if(!org?.id)return refuse('failed');
     try{
      user=await this.db.$transaction(async(tx)=>{

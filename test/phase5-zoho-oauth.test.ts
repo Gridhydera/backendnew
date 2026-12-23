@@ -955,3 +955,114 @@ test('Zoho Directory actual discovery response: accounts.zoho.in/oauthapp issuer
   assert.equal(badIssRes.ok, false);
   assert.equal((badIssRes as any).reason, 'failed');
 });
+
+
+test('Zoho Directory OIDC with ZOHO_ORGANIZATION_ID uses space-separated scopes, skips legacy org API, and prevents unauthorized JIT', async (t) => {
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'dir-org-k1', use: 'sig', alg: 'RS256' };
+  const ssoBase = 'https://directory.zoho.in/p/60102007276/app/678469000000004002/sso';
+  const expectedIssuer = 'https://accounts.zoho.in/oauthapp/1002-60102007276';
+  const clientId = '1002-60102007276.TMZEPLSORAK8DDWUD5FYZAYM0EC45V';
+  let nextEmail = 'emp@clearenergy.ai';
+  let nextNonce = '';
+  let legacyOrgApiCalled = false;
+
+  withEnv(t, {
+    NODE_ENV: 'production',
+    ZOHO_CLIENT_ID: clientId,
+    ZOHO_CLIENT_SECRET: 'test-directory-secret',
+    ZOHO_AUTHORIZATION_URL: `${ssoBase}/authorize`,
+    ZOHO_TOKEN_URL: `${ssoBase}/token`,
+    ZOHO_USERINFO_URL: `${ssoBase}/userinfo`,
+    ZOHO_DISCOVERY_URL: `${ssoBase}/.well-known/openid-configuration`,
+    ZOHO_ISSUER: expectedIssuer,
+    ZOHO_JWKS_URL: `${ssoBase}/keys`,
+    ZOHO_REDIRECT_URI: 'https://gridv2api.clearenergy.ai/api/v1/auth/zoho/callback',
+    ZOHO_SCOPES: '"openid profile email"',
+    ZOHO_ORGANIZATION_ID: '60102007276',
+    AUTH_STATE_SECRET: 'test-state-secret-32-chars-minimum-length',
+  });
+
+  const mockFetch: typeof fetch = (async (url: string | URL) => {
+    const u = String(url);
+    if (u === `${ssoBase}/.well-known/openid-configuration`) {
+      return new Response(JSON.stringify({
+        issuer: expectedIssuer,
+        authorization_endpoint: `${ssoBase}/authorize`,
+        token_endpoint: `${ssoBase}/token`,
+        userinfo_endpoint: `${ssoBase}/userinfo`,
+        jwks_uri: `${ssoBase}/keys`,
+        scopes_supported: ['openid', 'profile', 'email'],
+      }), { status: 200 });
+    }
+    if (u === `${ssoBase}/keys`) {
+      return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    }
+    if (u === `${ssoBase}/token`) {
+      const idToken = makeSignedIdToken(privateKey, 'dir-org-k1', {
+        iss: expectedIssuer,
+        aud: clientId,
+        sub: 'dir-org-sub-1',
+        nonce: nextNonce,
+        exp: Math.floor(Date.now() / 1000) + 300,
+      });
+      return new Response(JSON.stringify({ id_token: idToken, access_token: 'dir-access-token' }), { status: 200 });
+    }
+    if (u === `${ssoBase}/userinfo`) {
+      return new Response(JSON.stringify({
+        sub: 'dir-org-sub-1',
+        email: nextEmail,
+        email_verified: true,
+        name: 'Registered Employee',
+      }), { status: 200 });
+    }
+    if (u.includes('/directory/api/v2/orgs')) {
+      legacyOrgApiCalled = true;
+      return new Response(JSON.stringify({ status_code: 403 }), { status: 403 });
+    }
+    throw new Error(`Unexpected URL ${u}`);
+  }) as any;
+
+  const { db, users, sessions } = makeMockDb();
+  const auth = new AuthService(db);
+  const oidc = new ZohoOidcService(mockFetch);
+
+  // 1. Authorization URL uses space-separated OIDC scopes without ZohoDirectory.Orgs.READ
+  const start = await auth.startZohoAuth('web', '/today', oidc);
+  const authUrl = new URL(start.url);
+  assert.equal(authUrl.searchParams.get('scope'), 'openid profile email');
+  assert.equal(authUrl.searchParams.get('scope')!.includes('ZohoDirectory.Orgs.READ'), false);
+  const state = authUrl.searchParams.get('state')!;
+  nextNonce = auth.verifyOAuthCookie(start.cookieValue)!.nonce;
+
+  // 2. Registered active employee succeeds without calling legacy /directory/api/v2/orgs
+  const okRes = await auth.completeZohoCallback({ code: 'dir-org-code-1', state }, start.cookieValue, { ip: '127.0.0.1' }, oidc);
+  assert.equal(okRes.ok, true);
+  assert.equal(legacyOrgApiCalled, false);
+  assert.equal(sessions.length, 1);
+  assert.equal((okRes as any).user.roleCode, 'Member');
+
+  // 3. Unregistered employee is rejected with not_added (no unauthorized JIT provisioning)
+  const usersBefore = users.length;
+  nextEmail = 'unregistered@clearenergy.ai';
+  const startUnreg = await auth.startZohoAuth('web', '/today', oidc);
+  nextNonce = auth.verifyOAuthCookie(startUnreg.cookieValue)!.nonce;
+  const unregRes = await auth.completeZohoCallback({ code: 'dir-org-code-2', state: new URL(startUnreg.url).searchParams.get('state')! }, startUnreg.cookieValue, {}, oidc);
+  assert.equal(unregRes.ok, false);
+  assert.equal((unregRes as any).reason, 'not_added');
+  assert.equal(users.length, usersBefore);
+
+  // 4. Mismatched ZOHO_ORGANIZATION_ID fails closed
+  nextEmail = 'emp@clearenergy.ai';
+  process.env.ZOHO_ORGANIZATION_ID = '99999999999';
+  const startBadOrg = await auth.startZohoAuth('web', '/today', oidc);
+  nextNonce = auth.verifyOAuthCookie(startBadOrg.cookieValue)!.nonce;
+  const badOrgRes = await auth.completeZohoCallback({ code: 'dir-org-code-3', state: new URL(startBadOrg.url).searchParams.get('state')! }, startBadOrg.cookieValue, {}, oidc);
+  assert.equal(badOrgRes.ok, false);
+  assert.equal((badOrgRes as any).reason, 'failed');
+
+  // 5. Unsupported scope in ZOHO_SCOPES is rejected against discovery scopes_supported
+  process.env.ZOHO_ORGANIZATION_ID = '60102007276';
+  process.env.ZOHO_SCOPES = 'openid profile email ZohoDirectory.Orgs.READ';
+  await assert.rejects(() => auth.startZohoAuth('web', '/today', oidc), /Unsupported Zoho OIDC scope/);
+});

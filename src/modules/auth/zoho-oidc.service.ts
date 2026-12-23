@@ -6,6 +6,7 @@ export type ZohoDiscovery = {
   token_endpoint: string;
   jwks_uri: string;
   userinfo_endpoint?: string;
+  scopes_supported?: string[];
 };
 
 export type ZohoIdentity = {
@@ -124,6 +125,17 @@ export type ZohoAuthMode = 'legacy' | 'organization_jit';
 
 export function getZohoAuthMode(cfg: ZohoConfig = readZohoConfig()): ZohoAuthMode {
   return cfg.organizationId ? 'organization_jit' : 'legacy';
+}
+
+export function isCustomDirectoryOidc(cfg: ZohoConfig = readZohoConfig()): boolean {
+  if (cfg.discoveryUrl || cfg.authorizationUrl || cfg.tokenUrl || cfg.userinfoUrl || cfg.jwksUrl || cfg.issuer) {
+    return true;
+  }
+  try {
+    return new URL(cfg.accountsBaseUrl).hostname.startsWith('directory.');
+  } catch {
+    return false;
+  }
 }
 
 export function readZohoConfig(): ZohoConfig {
@@ -370,7 +382,17 @@ export class ZohoOidcService {
     if (!isZohoConfigured(cfg)) throw new Error('Zoho OAuth is not configured');
     const d = await this.discovery(cfg);
     const url = new URL(cfg.authorizationUrl || d.authorization_endpoint);
-    const scope = cfg.organizationId ? 'openid,email,profile,ZohoDirectory.Orgs.READ' : cfg.scopes;
+    const customOidc = isCustomDirectoryOidc(cfg);
+    const scope = customOidc
+      ? cfg.scopes
+      : (cfg.organizationId ? 'openid,email,profile,ZohoDirectory.Orgs.READ' : cfg.scopes);
+    if (customOidc && Array.isArray(d.scopes_supported) && d.scopes_supported.length > 0) {
+      const requested = scope.split(/\s+/).filter(Boolean);
+      const unsupported = requested.filter((s) => !d.scopes_supported!.includes(s));
+      if (unsupported.length > 0) {
+        throw new Error(`Unsupported Zoho OIDC scope: ${unsupported.join(', ')}`);
+      }
+    }
     url.search = new URLSearchParams({
       response_type: 'code',
       client_id: cfg.clientId,
@@ -416,6 +438,7 @@ export class ZohoOidcService {
     let email = typeof payload.email === 'string' ? payload.email : '';
     let emailVerified = payload.email_verified === true;
     let name = typeof payload.name === 'string' ? payload.name : undefined;
+    let userInfoData: Record<string, any> | undefined;
 
     if (userinfoEndpoint && tok.access_token) {
       const ui = await this.request(userinfoEndpoint, {
@@ -424,7 +447,8 @@ export class ZohoOidcService {
       if (!ui.ok) {
         throw new Error('Zoho userinfo request failed');
       }
-      const info = (await ui.json()) as { sub?: string; email?: string; email_verified?: boolean; name?: string };
+      const info = (await ui.json()) as { sub?: string; email?: string; email_verified?: boolean; name?: string; [key: string]: any };
+      userInfoData = info;
       if (info.sub !== payload.sub) throw new Error('Zoho userinfo subject mismatch');
       if (typeof info.email === 'string' && info.email.trim()) {
         email = info.email;
@@ -440,6 +464,28 @@ export class ZohoOidcService {
     }
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Zoho did not return an email address');
     if (cfg.organizationId) {
+      if (isCustomDirectoryOidc(cfg)) {
+        const claimOrgId = userInfoData?.org_id ?? userInfoData?.portal_id ?? payload.org_id ?? payload.portal_id ?? payload.zoho_org_id;
+        if (claimOrgId !== undefined && claimOrgId !== null && String(claimOrgId).trim() !== '') {
+          if (String(claimOrgId).trim() !== cfg.organizationId) {
+            throw new Error('Zoho organization membership not verified');
+          }
+        } else {
+          const portalSource = cfg.discoveryUrl || cfg.authorizationUrl || d.authorization_endpoint;
+          const portalMatch = portalSource.match(/\/p\/([^/]+)\//i)?.[1];
+          const issuerAppMatch = d.issuer.match(/\/oauthapp\/(?:[^/-]+-)?([^/]+)$/i)?.[1];
+          if (portalMatch !== cfg.organizationId && issuerAppMatch !== cfg.organizationId) {
+            throw new Error('Zoho organization membership not verified');
+          }
+        }
+        return {
+          email: email.trim().toLowerCase(),
+          emailVerified,
+          name,
+          sub: typeof payload.sub === 'string' ? payload.sub : undefined,
+          organizationId: cfg.organizationId,
+        };
+      }
       if (!tok.access_token) throw new Error('Zoho access token missing');
       if (!isValidDirectoryApiUrl(cfg.directoryApiUrl)) throw new Error('Invalid Zoho Directory API origin');
       const api = new URL(cfg.directoryApiUrl);
