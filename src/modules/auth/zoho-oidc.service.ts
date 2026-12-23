@@ -174,7 +174,7 @@ export function readZohoConfig(): ZohoConfig {
     clientSecret: (process.env.ZOHO_CLIENT_SECRET || '').trim(),
     redirectUri: (process.env.ZOHO_REDIRECT_URI || '').trim(),
     webUrl: (process.env.FRONTEND_URL || process.env.WEB_URL || process.env.CORS_ORIGINS?.split(',')[0] || 'http://localhost:3000').trim().replace(/\/+$/, ''),
-    appRedirectUri: (process.env.APP_REDIRECT_URI || 'grid://auth/callback').trim(),
+    appRedirectUri: (process.env.APP_REDIRECT_URI || 'gridv2://auth/callback').trim(),
     cookieDomain: (process.env.COOKIE_DOMAIN || '').trim() || undefined,
     stateSecret,
     authMode,
