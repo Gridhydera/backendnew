@@ -231,7 +231,9 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   if(read)return list('comp-off-claims');
   required(b,'workedDate','reason');const employeeId=g.actor.employeeId;if(!employeeId)throw new BadRequestException('Employee profile required');
   if(g.list('comp-off-claims').some(c=>c.employeeId===employeeId&&c.workedDate===b.workedDate&&c.status!=='Rejected'))throw new ConflictException('Worked day already claimed');
-  return g.create('comp-off-claims',{...b,status:'Pending',employeeId,ownerId:employeeId});
+  const hrs=b.hoursWorked!=null&&b.hoursWorked!==''?Number(b.hoursWorked):undefined;
+  const creditDays=hrs!=null&&Number.isFinite(hrs)?(hrs>=4.5?1:0.5):undefined;
+  return g.create('comp-off-claims',{...b,...(hrs!=null&&Number.isFinite(hrs)?{hoursWorked:hrs,creditDays}:{}),status:'Pending',employeeId,ownerId:employeeId});
  }
  if(root==='comp-off'&&p.id){g.approval('comp-off');const r=g.get('comp-off-claims',p.id);if(r.status!=='Pending')throw new ConflictException('Already decided');if(action==='approve')positive(b.creditDays);else required(b,'reason');return g.update(r,{...b,status:action==='approve'?'Approved':'Rejected'});}
  if(root==='employees'&&p.id){
