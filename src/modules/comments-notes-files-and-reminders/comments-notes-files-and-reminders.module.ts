@@ -2,10 +2,17 @@ import {Controller,Inject,Module,Get,Post,Patch,Put,Delete,Req,Res,UseIntercepto
 import {FileInterceptor} from '@nestjs/platform-express';
 import {ApiTags,ApiOperation,ApiBody,ApiParam,ApiQuery,ApiResponse,ApiConsumes} from '@nestjs/swagger';
 import {DispatcherService} from '../../common/dispatcher.service';
+import {AuthService} from '../auth/auth.service';
+import {PrismaService} from '../../database/prisma.service';
+import {registerPushToken,unregisterPushToken} from '../notifications/expo-push.service';
 @ApiTags("Comments, notes, files and reminders")
 @Controller('api/v1')
 export class CommentsNotesFilesAndRemindersController {
- constructor(@Inject(DispatcherService) private dispatcher:DispatcherService){}
+ constructor(
+  @Inject(DispatcherService) private dispatcher:DispatcherService,
+  @Inject(AuthService) private auth:AuthService,
+  @Inject(PrismaService) private db:PrismaService,
+ ){}
  @ApiOperation({"summary":"/api/v1/webhooks/whatsapp","description":"Provider-specific signed payload | Parent-record access; private notes limited; webhooks verify provider signature"})
  @ApiResponse({"status":200,"description":"Acknowledgement"})
  @ApiBody({"schema":{"type":"object","description":"Provider-specific signed payload","properties":{},"required":[],"additionalProperties":false}})
@@ -201,6 +208,17 @@ export class CommentsNotesFilesAndRemindersController {
  @ApiResponse({"status":200,"description":"Own reaction removed"})
  @Delete("comments/:id/reactions/:reactionCode")
  async operation25(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Comments, notes, files and reminders","method":"DELETE","path":"/api/v1/comments/{id}/reactions/{reactionCode}","fields":"Path: id, reactionCode","response":"Own reaction removed","access":"Parent-record access; private notes limited; webhooks verify provider signature"},req,res);}
+ @Post("notifications/push-token")
+ @HttpCode(200)
+ async registerPush(@Req() req:any){
+  await this.auth.authenticate(req,false);
+  return {data:await registerPushToken(this.db,req.actor,req.body||{})};
+ }
+ @Delete("notifications/push-token")
+ async unregisterPush(@Req() req:any){
+  await this.auth.authenticate(req,false);
+  return {data:await unregisterPushToken(this.db,req.actor,req.body?.token||req.query?.token)};
+ }
 }
 @Module({controllers:[CommentsNotesFilesAndRemindersController]})
 export class CommentsNotesFilesAndRemindersModule {}

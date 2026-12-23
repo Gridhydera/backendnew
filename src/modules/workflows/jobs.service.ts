@@ -7,6 +7,7 @@ import {decrypt} from './secrets';
 import {zonedTime} from '../../common/clock';
 import {today,plusDays} from '../../common/graph';
 import {publish} from './workflow.service';
+import {ExpoPushItem,sendExpoPushMessages} from '../notifications/expo-push.service';
 @Injectable()
 export class JobsService implements OnModuleInit,OnModuleDestroy{
  private timer?:NodeJS.Timeout;private busy=false;
@@ -61,6 +62,7 @@ export class JobsService implements OnModuleInit,OnModuleDestroy{
       await this.store.run(actor,true,g=>{const a=g.get('announcements',job.payload.announcementId);if(a.status==='scheduled')publish(g,a.id,{version:a.version});g.update(g.get('jobs',job.id),{status:'completed'},false);});continue;
      }
      if(!['reminder','announcement','remind-unread'].includes(job.type))throw new Error('Job handler not configured: '+job.type);
+     const pushItems:ExpoPushItem[]=[];
      const deliveries=await this.store.run(actor,true,g=>{
       const root=job.type==='reminder'?g.get('reminders',job.payload.reminderId):g.get('announcements',job.payload.announcementId);
       if(root.status==='cancelled'||root.status==='stopped')return [];
@@ -79,11 +81,18 @@ export class JobsService implements OnModuleInit,OnModuleDestroy{
        const employee=g.list('employees').find(x=>x.id===recipientId||x.userId===recipientId);
        const config=g.setting('channel-credentials:'+channel);
        const delivery=previous||g.create('notification-deliveries',{code:key,channel,recipientId,status:'pending',ownerId:recipientId},root.id);
-       if(channel==='App'){g.create('notifications',{title:root.title||'Reminder',message:root.message||root.content,recipientIds:[recipientId],entityId:root.entityId,entityType:root.entityType,ownerId:recipientId});g.update(delivery,{status:'delivered'},false);}
+       if(channel==='App'){
+        const title=root.title||'Reminder';
+        const message=root.message||root.content||'';
+        g.create('notifications',{title,message,recipientIds:[recipientId],entityId:root.entityId,entityType:root.entityType,ownerId:recipientId});
+        g.update(delivery,{status:'delivered'},false);
+        pushItems.push({title,body:String(message).replace(/\*\*/g,'').trim(),recipientIds:[recipientId],data:{entityType:root.entityType,entityId:root.entityId}});
+       }
        else pending.push({id:delivery.id,channel,recipient:channel==='Email'?employee?.workEmail:employee?.phone,message:root.message||root.content,title:root.title||'Grid reminder',config:config.encryptedCredentials?decrypt(config.encryptedCredentials):null,templateCode:root.templateCode});
       }
       return pending;
      });
+     if(pushItems.length){void sendExpoPushMessages(this.db,org.id,pushItems);}
      for(const delivery of deliveries){
       const providerId=await sendProvider(delivery.channel,delivery.recipient,delivery.title,delivery.message,delivery.config);
       await this.store.run(actor,true,g=>g.update(g.get('notification-deliveries',delivery.id),{status:'accepted',providerMessageId:providerId},false));
