@@ -477,6 +477,13 @@ test('Blank ZOHO_ORGANIZATION_ID uses legacy Zoho login mode without org scopes 
     ZOHO_CLIENT_SECRET: 'zoho-secret',
     ZOHO_REDIRECT_URI: 'https://gridv2api.clearenergy.ai/api/v1/auth/zoho/callback',
     ZOHO_ORGANIZATION_ID: '',
+    ZOHO_ACCOUNTS_URL: 'https://accounts.zoho.in',
+    ZOHO_DISCOVERY_URL: undefined,
+    ZOHO_AUTHORIZATION_URL: undefined,
+    ZOHO_TOKEN_URL: undefined,
+    ZOHO_USERINFO_URL: undefined,
+    ZOHO_JWKS_URL: undefined,
+    ZOHO_SCOPES: undefined,
     AUTH_STATE_SECRET: 'test-state-secret-32-chars-minimum-length',
   });
 
@@ -713,4 +720,135 @@ test('Directory API non-OK response logs sanitized status/errorCode without leak
   assert.match(dirLog, /"status":403/);
   assert.match(dirLog, /"errorCode":"INVALID_OAUTHSCOPE"/);
   assert.equal(warnings.join('\n').includes(secretToken), false);
+});
+
+
+test('Zoho Directory OIDC custom endpoints: discovery, JWKS, UserInfo, unregistered rejection, session & logout', async (t) => {
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'dir-key-1', use: 'sig', alg: 'RS256' };
+  const ssoBase = 'https://directory.zoho.in/p/60102007276/app/678469000000004002/sso';
+  const clientId = '1002-60102007276.TESTCLIENTID';
+  let nextEmail = 'emp@clearenergy.ai';
+  let nextName = 'Directory Employee';
+  let nextNonce = '';
+  let userinfoCalled = 0;
+  let userinfoFail = false;
+
+  withEnv(t, {
+    NODE_ENV: 'production',
+    ZOHO_CLIENT_ID: clientId,
+    ZOHO_CLIENT_SECRET: 'test-directory-secret',
+    ZOHO_AUTHORIZATION_URL: `${ssoBase}/authorize`,
+    ZOHO_TOKEN_URL: `${ssoBase}/token`,
+    ZOHO_USERINFO_URL: `${ssoBase}/userinfo`,
+    ZOHO_DISCOVERY_URL: `${ssoBase}/.well-known/openid-configuration`,
+    ZOHO_JWKS_URL: `${ssoBase}/keys`,
+    ZOHO_REDIRECT_URI: 'https://gridv2api.clearenergy.ai/api/v1/auth/zoho/callback',
+    ZOHO_SCOPES: '"openid profile email"',
+    ZOHO_ORGANIZATION_ID: '',
+    AUTH_STATE_SECRET: 'test-state-secret-32-chars-minimum-length',
+  });
+
+  const diag = getZohoConfigDiagnostics();
+  assert.equal(diag.configured, true);
+  assert.equal(readZohoConfig().scopes, 'openid profile email');
+  assert.equal(readZohoConfig().accountsBaseUrl, 'https://directory.zoho.in');
+
+  const mockFetch: typeof fetch = (async (url: string | URL) => {
+    const u = String(url);
+    if (u === `${ssoBase}/.well-known/openid-configuration`) {
+      return new Response(JSON.stringify({
+        issuer: ssoBase,
+        authorization_endpoint: `${ssoBase}/authorize`,
+        token_endpoint: `${ssoBase}/token`,
+        userinfo_endpoint: `${ssoBase}/userinfo`,
+        jwks_uri: `${ssoBase}/keys`,
+      }), { status: 200 });
+    }
+    if (u === `${ssoBase}/keys`) {
+      return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    }
+    if (u === `${ssoBase}/token`) {
+      const idToken = makeSignedIdToken(privateKey, 'dir-key-1', {
+        iss: ssoBase,
+        aud: clientId,
+        sub: 'dir-sub-1',
+        nonce: nextNonce,
+        exp: Math.floor(Date.now() / 1000) + 300,
+      });
+      return new Response(JSON.stringify({ id_token: idToken, access_token: 'dir-access-token' }), { status: 200 });
+    }
+    if (u === `${ssoBase}/userinfo`) {
+      userinfoCalled++;
+      if (userinfoFail) return new Response(JSON.stringify({ error: 'invalid_token' }), { status: 401 });
+      return new Response(JSON.stringify({
+        sub: 'dir-sub-1',
+        email: nextEmail,
+        email_verified: true,
+        name: nextName,
+      }), { status: 200 });
+    }
+    throw new Error(`Unexpected URL ${u}`);
+  }) as any;
+
+  const { db, users, sessions } = makeMockDb();
+  const auth = new AuthService(db);
+  const oidc = new ZohoOidcService(mockFetch);
+
+  // 1. Start auth uses Zoho Directory authorize endpoint & configured scopes
+  const start = await auth.startZohoAuth('web', '/today', oidc);
+  const authUrl = new URL(start.url);
+  assert.equal(`${authUrl.origin}${authUrl.pathname}`, `${ssoBase}/authorize`);
+  assert.equal(authUrl.searchParams.get('scope'), 'openid profile email');
+  const state = authUrl.searchParams.get('state')!;
+  nextNonce = auth.verifyOAuthCookie(start.cookieValue)!.nonce;
+
+  // 2. Callback exchanges code, validates ID token, calls UserInfo, creates session
+  const okRes = await auth.completeZohoCallback({ code: 'dir-code-1', state }, start.cookieValue, { ip: '127.0.0.1' }, oidc);
+  assert.equal(okRes.ok, true);
+  assert.equal(userinfoCalled, 1);
+  assert.equal(sessions.length, 1);
+  assert.equal((okRes as any).user.roleCode, 'Member');
+
+  // 3. Logout invalidates session and clears cookie
+  const rawToken = (okRes as any).token;
+  const req: any = { cookies: { grid_session: rawToken }, headers: {}, method: 'GET', query: { bootstrapCsrf: '1' } };
+  await auth.authenticate(req, false);
+  const me = await auth.handle('/auth/me', 'GET', req, { clearCookie: () => {} });
+  const cleared: any[] = [];
+  await auth.handle('/auth/logout', 'POST', { ...req, method: 'POST', headers: { 'x-csrf-token': (me as any).csrfToken } }, { clearCookie: (...args: any[]) => cleared.push(args) });
+  assert.equal(sessions.length, 0);
+  assert.equal(cleared.length, 1);
+
+  // 4. Unregistered employee is rejected with not_added (no auto-provisioning)
+  const userCountBefore = users.length;
+  nextEmail = 'unregistered@clearenergy.ai';
+  const start2 = await auth.startZohoAuth('web', '/today', oidc);
+  nextNonce = auth.verifyOAuthCookie(start2.cookieValue)!.nonce;
+  const state2 = new URL(start2.url).searchParams.get('state')!;
+  const unregisteredRes = await auth.completeZohoCallback({ code: 'dir-code-2', state: state2 }, start2.cookieValue, {}, oidc);
+  assert.equal(unregisteredRes.ok, false);
+  assert.equal((unregisteredRes as any).reason, 'not_added');
+  assert.equal(users.length, userCountBefore);
+
+  // 5. UserInfo failure rejects login
+  nextEmail = 'emp@clearenergy.ai';
+  userinfoFail = true;
+  const start3 = await auth.startZohoAuth('web', '/today', oidc);
+  nextNonce = auth.verifyOAuthCookie(start3.cookieValue)!.nonce;
+  const state3 = new URL(start3.url).searchParams.get('state')!;
+  const uiFailRes = await auth.completeZohoCallback({ code: 'dir-code-3', state: state3 }, start3.cookieValue, {}, oidc);
+  assert.equal(uiFailRes.ok, false);
+  assert.equal((uiFailRes as any).reason, 'failed');
+  userinfoFail = false;
+
+  // 6. Discovery mismatch with configured endpoint is rejected
+  const mismatchOidc = new ZohoOidcService((async () => new Response(JSON.stringify({
+    issuer: ssoBase,
+    authorization_endpoint: `${ssoBase}/authorize`,
+    token_endpoint: `${ssoBase}/different-token`,
+    userinfo_endpoint: `${ssoBase}/userinfo`,
+    jwks_uri: `${ssoBase}/keys`,
+  }))) as typeof fetch);
+  await assert.rejects(() => mismatchOidc.discovery(readZohoConfig()), /token_endpoint mismatch/);
 });

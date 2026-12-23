@@ -20,6 +20,12 @@ export const REQUIRED_EMAIL_DOMAIN = 'clearenergy.ai';
 
 export type ZohoConfig = {
   accountsBaseUrl: string;
+  authorizationUrl: string;
+  tokenUrl: string;
+  userinfoUrl: string;
+  discoveryUrl: string;
+  jwksUrl: string;
+  scopes: string;
   clientId: string;
   clientSecret: string;
   redirectUri: string;
@@ -46,6 +52,54 @@ const ALLOWED_DIRECTORY_API_HOSTS = [
   'zohoapis.com.cn',
   'zohoapis.sa',
 ];
+const ALLOWED_ZOHO_OIDC_HOSTS = [
+  'directory.zoho.in',
+  'directory.zoho.com',
+  'directory.zoho.eu',
+  'directory.zoho.com.au',
+  'directory.zoho.com.cn',
+  'directory.zohocloud.ca',
+  'directory.zoho.jp',
+  'directory.zoho.sa',
+  'accounts.zoho.in',
+  'accounts.zoho.com',
+  'accounts.zoho.eu',
+  'accounts.zoho.com.au',
+  'accounts.zoho.com.cn',
+  'accounts.zohocloud.ca',
+  'accounts.zoho.jp',
+  'accounts.zoho.sa',
+];
+
+function stripSurroundingQuotes(raw: string): string {
+  const trimmed = raw.trim();
+  if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function normalizeEndpointUrl(raw: string): string {
+  return raw.trim().replace(/\/+$/, '');
+}
+
+function isValidZohoOidcUrl(raw: string, requireRootPath = false): boolean {
+  try {
+    const u = new URL(raw);
+    return (
+      u.protocol === 'https:' &&
+      ALLOWED_ZOHO_OIDC_HOSTS.includes(u.hostname) &&
+      (!requireRootPath || u.pathname === '/') &&
+      !u.port &&
+      !u.username &&
+      !u.password &&
+      !u.search &&
+      !u.hash
+    );
+  } catch {
+    return false;
+  }
+}
 
 function isValidDirectoryApiUrl(raw: string): boolean {
   try {
@@ -74,8 +128,33 @@ export function getZohoAuthMode(cfg: ZohoConfig = readZohoConfig()): ZohoAuthMod
 export function readZohoConfig(): ZohoConfig {
   const stateSecret = (process.env.AUTH_STATE_SECRET || fallbackStateSecret).trim();
   const authMode: ZohoConfig['authMode'] = 'zoho_only';
+  const discoveryUrl = normalizeEndpointUrl(process.env.ZOHO_DISCOVERY_URL || '');
+  const authorizationUrl = normalizeEndpointUrl(process.env.ZOHO_AUTHORIZATION_URL || '');
+  const tokenUrl = normalizeEndpointUrl(process.env.ZOHO_TOKEN_URL || '');
+  const userinfoUrl = normalizeEndpointUrl(process.env.ZOHO_USERINFO_URL || '');
+  const jwksUrl = normalizeEndpointUrl(process.env.ZOHO_JWKS_URL || '');
+  const explicitAccounts = normalizeEndpointUrl(process.env.ZOHO_ACCOUNTS_URL || process.env.ZOHO_ACCOUNTS_BASE_URL || '');
+  let derivedOrigin = '';
+  for (const candidate of [discoveryUrl, authorizationUrl, tokenUrl, jwksUrl, userinfoUrl]) {
+    if (!candidate) continue;
+    try {
+      derivedOrigin = new URL(candidate).origin;
+      break;
+    } catch {
+      // Leave invalid URLs to be reported by diagnostics
+    }
+  }
+  const accountsBaseUrl = explicitAccounts || derivedOrigin || 'https://accounts.zoho.in';
+  const rawScopes = stripSurroundingQuotes(process.env.ZOHO_SCOPES || '');
+  const scopes = rawScopes || 'openid email profile';
   return {
-    accountsBaseUrl: (process.env.ZOHO_ACCOUNTS_URL || process.env.ZOHO_ACCOUNTS_BASE_URL || 'https://accounts.zoho.in').replace(/\/+$/, ''),
+    accountsBaseUrl,
+    authorizationUrl,
+    tokenUrl,
+    userinfoUrl,
+    discoveryUrl,
+    jwksUrl,
+    scopes,
     clientId: (process.env.ZOHO_CLIENT_ID || '').trim(),
     clientSecret: (process.env.ZOHO_CLIENT_SECRET || '').trim(),
     redirectUri: (process.env.ZOHO_REDIRECT_URI || '').trim(),
@@ -93,13 +172,7 @@ export function readZohoConfig(): ZohoConfig {
 }
 
 export function isZohoConfigured(cfg: ZohoConfig = readZohoConfig()): boolean {
-  return Boolean(
-    cfg.clientId &&
-      cfg.clientSecret &&
-      cfg.redirectUri &&
-      (!cfg.organizationId || isValidDirectoryApiUrl(cfg.directoryApiUrl)) &&
-      (process.env.NODE_ENV !== 'production' || (cfg.stateSecret !== fallbackStateSecret && cfg.stateSecret.length >= 32)),
-  );
+  return getZohoConfigDiagnostics(cfg).configured;
 }
 
 export function getZohoConfigDiagnostics(cfg: ZohoConfig = readZohoConfig()): {
@@ -113,6 +186,21 @@ export function getZohoConfigDiagnostics(cfg: ZohoConfig = readZohoConfig()): {
   if (!cfg.clientId) missing.push('ZOHO_CLIENT_ID');
   if (!cfg.clientSecret) missing.push('ZOHO_CLIENT_SECRET');
   if (!cfg.redirectUri) missing.push('ZOHO_REDIRECT_URI');
+  if (cfg.discoveryUrl && !isValidZohoOidcUrl(cfg.discoveryUrl)) {
+    invalid.push('ZOHO_DISCOVERY_URL (must be a valid HTTPS Zoho OIDC discovery URL)');
+  }
+  if (cfg.authorizationUrl && !isValidZohoOidcUrl(cfg.authorizationUrl)) {
+    invalid.push('ZOHO_AUTHORIZATION_URL (must be a valid HTTPS Zoho OIDC URL)');
+  }
+  if (cfg.tokenUrl && !isValidZohoOidcUrl(cfg.tokenUrl)) {
+    invalid.push('ZOHO_TOKEN_URL (must be a valid HTTPS Zoho OIDC URL)');
+  }
+  if (cfg.userinfoUrl && !isValidZohoOidcUrl(cfg.userinfoUrl)) {
+    invalid.push('ZOHO_USERINFO_URL (must be a valid HTTPS Zoho OIDC URL)');
+  }
+  if (cfg.jwksUrl && !isValidZohoOidcUrl(cfg.jwksUrl)) {
+    invalid.push('ZOHO_JWKS_URL (must be a valid HTTPS Zoho OIDC URL)');
+  }
   if (cfg.organizationId && !isValidDirectoryApiUrl(cfg.directoryApiUrl)) {
     invalid.push('ZOHO_DIRECTORY_API_URL (must be a valid HTTPS Zoho Directory API origin)');
   }
@@ -140,7 +228,7 @@ export function generatePkcePair(): { codeVerifier: string; codeChallenge: strin
 type FetchLike = typeof fetch;
 
 export class ZohoOidcService {
-  private disc?: { at: number; base: string; data: ZohoDiscovery };
+  private disc?: { at: number; key: string; data: ZohoDiscovery };
   private async request(url: string, init: RequestInit = {}) {
     return this.fetchImpl(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(10_000) });
   }
@@ -148,20 +236,64 @@ export class ZohoOidcService {
   constructor(private readonly fetchImpl: FetchLike = fetch) {}
 
   async discovery(cfg: ZohoConfig = readZohoConfig()): Promise<ZohoDiscovery> {
-    if (this.disc && this.disc.base === cfg.accountsBaseUrl && Date.now() - this.disc.at < 3600_000) return this.disc.data;
-    const base = new URL(cfg.accountsBaseUrl);
-    const trustedHosts = ['accounts.zoho.in','accounts.zoho.com','accounts.zoho.eu','accounts.zoho.com.au','accounts.zoho.com.cn','accounts.zohocloud.ca','accounts.zoho.jp','accounts.zoho.sa'];
-    if (base.protocol !== 'https:' || !trustedHosts.includes(base.hostname) || base.username || base.password || base.port || base.pathname !== '/' || base.search || base.hash) throw new Error('Invalid Zoho accounts origin');
-    const res = await this.request(`${cfg.accountsBaseUrl}/.well-known/openid-configuration`);
+    const discoveryUrl = cfg.discoveryUrl || `${cfg.accountsBaseUrl}/.well-known/openid-configuration`;
+    const cacheKey = [discoveryUrl, cfg.authorizationUrl, cfg.tokenUrl, cfg.jwksUrl, cfg.userinfoUrl].join('|');
+    if (this.disc && this.disc.key === cacheKey && Date.now() - this.disc.at < 3600_000) return this.disc.data;
+    if (!cfg.discoveryUrl && !isValidZohoOidcUrl(cfg.accountsBaseUrl, true)) {
+      throw new Error('Invalid Zoho accounts origin');
+    }
+    if (!isValidZohoOidcUrl(discoveryUrl)) {
+      throw new Error('Invalid Zoho discovery origin');
+    }
+    const discUrl = new URL(discoveryUrl);
+    const res = await this.request(discoveryUrl);
     if (!res.ok) throw new Error(`Zoho discovery failed: HTTP ${res.status}`);
     const data = (await res.json()) as ZohoDiscovery;
-    if (data.issuer !== base.origin) throw new Error('Untrusted Zoho issuer');
+    let issuerUrl: URL;
+    try {
+      issuerUrl = new URL(data.issuer);
+    } catch {
+      throw new Error('Untrusted Zoho issuer');
+    }
+    const expectedPrefix = discUrl.pathname.endsWith('/.well-known/openid-configuration')
+      ? `${discUrl.origin}${discUrl.pathname.slice(0, -'/.well-known/openid-configuration'.length)}`.replace(/\/+$/, '')
+      : discUrl.origin;
+    const normalizedIssuer = normalizeEndpointUrl(data.issuer);
+    if (
+      issuerUrl.protocol !== 'https:' ||
+      issuerUrl.origin !== discUrl.origin ||
+      issuerUrl.username ||
+      issuerUrl.password ||
+      issuerUrl.search ||
+      issuerUrl.hash ||
+      (normalizedIssuer !== discUrl.origin && normalizedIssuer !== expectedPrefix)
+    ) {
+      throw new Error('Untrusted Zoho issuer');
+    }
     for (const endpoint of [data.authorization_endpoint, data.token_endpoint, data.jwks_uri, data.userinfo_endpoint].filter(Boolean)) {
       const url = new URL(endpoint!);
-      if (url.origin !== base.origin || url.username || url.password || url.hash) throw new Error('Untrusted Zoho endpoint');
+      if (url.protocol !== 'https:' || url.origin !== discUrl.origin || url.username || url.password || url.hash) {
+        throw new Error('Untrusted Zoho endpoint');
+      }
     }
-    this.disc = { at: Date.now(), base: cfg.accountsBaseUrl, data };
-    return data;
+    if (cfg.authorizationUrl && normalizeEndpointUrl(data.authorization_endpoint) !== cfg.authorizationUrl) {
+      throw new Error('Zoho discovery authorization_endpoint mismatch');
+    }
+    if (cfg.tokenUrl && normalizeEndpointUrl(data.token_endpoint) !== cfg.tokenUrl) {
+      throw new Error('Zoho discovery token_endpoint mismatch');
+    }
+    if (cfg.jwksUrl && normalizeEndpointUrl(data.jwks_uri) !== cfg.jwksUrl) {
+      throw new Error('Zoho discovery jwks_uri mismatch');
+    }
+    if (cfg.userinfoUrl && data.userinfo_endpoint && normalizeEndpointUrl(data.userinfo_endpoint) !== cfg.userinfoUrl) {
+      throw new Error('Zoho discovery userinfo_endpoint mismatch');
+    }
+    const resolved: ZohoDiscovery = {
+      ...data,
+      userinfo_endpoint: data.userinfo_endpoint || cfg.userinfoUrl || undefined,
+    };
+    this.disc = { at: Date.now(), key: cacheKey, data: resolved };
+    return resolved;
   }
 
   private async fetchJwks(jwksUri: string, force = false): Promise<any[]> {
@@ -221,8 +353,8 @@ export class ZohoOidcService {
   async authorizeUrl(state: string, nonce: string, codeChallenge: string, cfg: ZohoConfig = readZohoConfig()): Promise<string> {
     if (!isZohoConfigured(cfg)) throw new Error('Zoho OAuth is not configured');
     const d = await this.discovery(cfg);
-    const url = new URL(d.authorization_endpoint);
-    const scope = cfg.organizationId ? 'openid,email,profile,ZohoDirectory.Orgs.READ' : 'openid email profile';
+    const url = new URL(cfg.authorizationUrl || d.authorization_endpoint);
+    const scope = cfg.organizationId ? 'openid,email,profile,ZohoDirectory.Orgs.READ' : cfg.scopes;
     url.search = new URLSearchParams({
       response_type: 'code',
       client_id: cfg.clientId,
@@ -245,7 +377,10 @@ export class ZohoOidcService {
   ): Promise<ZohoIdentity> {
     if (!isZohoConfigured(cfg)) throw new Error('Zoho OAuth is not configured');
     const d = await this.discovery(cfg);
-    const res = await this.request(d.token_endpoint, {
+    const tokenEndpoint = cfg.tokenUrl || d.token_endpoint;
+    const jwksUri = cfg.jwksUrl || d.jwks_uri;
+    const userinfoEndpoint = cfg.userinfoUrl || d.userinfo_endpoint;
+    const res = await this.request(tokenEndpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
@@ -261,21 +396,30 @@ export class ZohoOidcService {
     if (!res.ok || tok.error || !tok.id_token) {
       throw new Error('Zoho token exchange failed');
     }
-    const payload = await this.verifyIdToken(tok.id_token, d.jwks_uri, d.issuer, cfg.clientId, nonce);
+    const payload = await this.verifyIdToken(tok.id_token, jwksUri, d.issuer, cfg.clientId, nonce);
     let email = typeof payload.email === 'string' ? payload.email : '';
     let emailVerified = payload.email_verified === true;
     let name = typeof payload.name === 'string' ? payload.name : undefined;
 
-    if (!email && d.userinfo_endpoint && tok.access_token) {
-      const ui = await this.request(d.userinfo_endpoint, {
+    if (userinfoEndpoint && tok.access_token) {
+      const ui = await this.request(userinfoEndpoint, {
         headers: { Authorization: `Bearer ${tok.access_token}` },
       });
-      if (ui.ok) {
-        const info = (await ui.json()) as { sub?: string; email?: string; email_verified?: boolean; name?: string };
-        if (info.sub !== payload.sub) throw new Error('Zoho userinfo subject mismatch');
-        email = info.email ?? '';
-        emailVerified = info.email_verified === true;
-        name = name ?? info.name;
+      if (!ui.ok) {
+        throw new Error('Zoho userinfo request failed');
+      }
+      const info = (await ui.json()) as { sub?: string; email?: string; email_verified?: boolean; name?: string };
+      if (info.sub !== payload.sub) throw new Error('Zoho userinfo subject mismatch');
+      if (typeof info.email === 'string' && info.email.trim()) {
+        email = info.email;
+      }
+      if (info.email_verified === true) {
+        emailVerified = true;
+      } else if (info.email_verified === false) {
+        emailVerified = false;
+      }
+      if (typeof info.name === 'string' && info.name.trim()) {
+        name = info.name;
       }
     }
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Zoho did not return an email address');
