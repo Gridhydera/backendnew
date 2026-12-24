@@ -280,8 +280,21 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  if(path==='/quote-comparisons'||path==='/quote-comparisons/export'){
   for(const id of b.itemIds) get(g,'items',id);
   for(const id of b.vendorIds||[]) get(g,'vendors',id);
-  const records=permitted(g,'quotes').filter(x=>b.itemIds?.includes(x.itemId)&&(!b.vendorIds?.length||b.vendorIds.includes(x.vendorId))&&(!x.validUntil||x.validUntil>=(b.asOfDate||today(g.timezone))));
-  return b.itemIds.map((id:string)=>{const quotes=records.filter(x=>x.itemId===id).sort((a,b)=>Number(a.unitPrice)-Number(b.unitPrice));return {itemId:id,quotes,lowestQuoteId:quotes[0]?.id||null,basis:'Unit price before tax/freight; unlike terms are retained for review'};});
+  const vendorMap=new Map(g.list('vendors').map(v=>[v.id,v]));
+  const asOf=b.asOfDate||today(g.timezone);
+  const records=permitted(g,'quotes').filter(x=>b.itemIds?.includes(x.itemId)&&(!b.vendorIds?.length||b.vendorIds.includes(x.vendorId||x.parentId)));
+  return b.itemIds.map((id:string)=>{
+   const quotes:Data[]=records.filter(x=>x.itemId===id).map((q:Data)=>{
+    const v=vendorMap.get(q.vendorId||q.parentId);
+    const expired=Boolean(q.validUntil&&q.validUntil<asOf);
+    const blacklisted=String(q.status||v?.status||'Active').toLowerCase()==='blacklisted';
+    return {...q,vendorName:v?.name||'',vendorCity:v?.city||'',expired,blacklisted,eligible:!expired&&!blacklisted&&Number(q.unitPrice)>0};
+   }).sort((a:Data,b:Data)=>(a.eligible===b.eligible?Number(a.unitPrice)-Number(b.unitPrice):a.eligible?-1:1));
+   const eligible=quotes.filter(q=>q.eligible);
+   const l1Price=eligible.length?Number(eligible[0].unitPrice):null;
+   const maxPrice=eligible.length>1?Number(eligible[eligible.length-1].unitPrice):null;
+   return {itemId:id,quotes,lowestQuoteId:eligible[0]?.id||null,l1Price,spread:l1Price!=null&&maxPrice!=null?Number((maxPrice-l1Price).toFixed(2)):0,spreadPct:l1Price&&maxPrice!=null?Number((((maxPrice-l1Price)/l1Price)*100).toFixed(1)):0,basis:'Unit price before tax/freight; blacklisted vendors and expired quotes excluded from L1'};
+  });
  }
  if(root==='vendors'&&p.id){
   const vendor=get(g,'vendors',p.id);
@@ -290,14 +303,39 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
    const childId=p.contactId||p.documentId;
    if(childId){const c=g.get(childKind,childId);if(c.parentId!==vendor.id)throw new BadRequestException('Parent mismatch');return method==='DELETE'?g.remove(c):g.update(c,b);}
    if(read)return list(childKind,q,vendor.id);
+   if(childKind==='vendor-documents'&&b.expiresOn){
+    const remindOn=plusDays(String(b.expiresOn).slice(0,10),-30);
+    const dupTask=g.list('tasks').some(t=>t.vendorId===vendor.id&&t.documentTypeId===b.documentTypeId&&t.status!=='done');
+    if(!dupTask&&remindOn>=today(g.timezone)){
+     g.create('tasks',{title:`Renew vendor document · ${vendor.name}`,dueDate:remindOn,vendorId:vendor.id,documentTypeId:b.documentTypeId,automatic:true,status:'todo',ownerId:g.actor.employeeId||g.actor.id});
+    }
+   }
    return g.create(childKind,{...b,vendorId:vendor.id,ownerId:vendor.ownerId},vendor.id);
   }
   if(action==='bank-details'){g.admin();if(read)return vendor.bankDetails?{...vendor.bankDetails,accountNumber:'****'+vendor.bankDetails.accountNumber?.slice(-4)}:null;return g.update(vendor,{bankDetails:b,version:b.version});}
-  if(action==='status'){if(b.statusId==='Blacklisted')required(b,'reason');return g.update(vendor,b);}
+  if(action==='status'){if(String(b.statusId||'').toLowerCase()==='blacklisted'){g.admin();required(b,'reason');}return g.update(vendor,{...b,status:b.statusId,active:String(b.statusId||'').toLowerCase()!=='blacklisted'});}
   if(action==='performance'){const pos=g.list('purchase-orders').filter(x=>x.vendorId===vendor.id);return {purchaseOrders:pos.length,ratings:pos.flatMap(x=>g.list('po-ratings',x.id))};}
  }
  if(root==='purchase-orders'&&p.id&&action==='ratings'){get(g,'purchase-orders',p.id);const rating=Number(b.rating);if(!(Number.isFinite(rating)&&rating>=1&&rating<=5))throw new BadRequestException('Rating must be 1–5');return g.create('po-ratings',b,p.id);}
- if(root==='purchase-orders'&&method==='POST'&&!p.id){get(g,'vendors',b.vendorId);required(b,'lines');return g.create('purchase-orders',{...b,status:'draft',ownerId:g.actor.employeeId||g.actor.id});}
+ if(root==='purchase-orders'&&method==='POST'&&!p.id){
+  const vendor=get(g,'vendors',b.vendorId);
+  if(String(vendor.status||'Active').toLowerCase()==='blacklisted')throw new BadRequestException('Cannot raise a Purchase Order for a blacklisted vendor');
+  const todayStr=today(g.timezone);
+  const mandatoryTypes=new Set(g.list('master:document-types').filter(dt=>dt.mandatory).map(dt=>dt.id));
+  const expiredMandatory=g.list('vendor-documents',vendor.id).find(doc=>mandatoryTypes.has(doc.documentTypeId)&&doc.expiresOn&&String(doc.expiresOn).slice(0,10)<todayStr);
+  if(expiredMandatory)throw new BadRequestException('Cannot raise PO: vendor has an expired mandatory document');
+  required(b,'lines');
+  const existingPos=g.list('purchase-orders');
+  const year=todayStr.slice(0,4);
+  const poCode=`PO-${year}-${String(existingPos.length+1).padStart(4,'0')}`;
+  const subTotal=(b.lines||[]).reduce((sum:number,l:Data)=>sum+(Number(l.quantity)||0)*(Number(l.unitPrice)||0),0);
+  const gstAmount=Math.round(subTotal*18)/100;
+  const grandTotal=Number((subTotal+gstAmount).toFixed(2));
+  const po=g.create('purchase-orders',{...b,code:poCode,poDate:todayStr,subTotal,gstAmount,grandTotal,status:'draft',ownerId:g.actor.employeeId||g.actor.id});
+  const dueDate=String(b.expectedDeliveryDate||plusDays(todayStr,7)).slice(0,10);
+  const deliveryTask=g.create('tasks',{title:`PO Delivery · ${poCode} · ${vendor.name}`,dueDate,purchaseOrderId:po.id,vendorId:vendor.id,leadId:b.leadId||undefined,automatic:true,status:'todo',ownerId:g.actor.employeeId||g.actor.id});
+  return g.update(po,{deliveryTaskId:deliveryTask.id},false);
+ }
  if(path==='/reminders'&&method==='POST'){get(g,b.entityType,b.entityId);return reminder(g,b);}
  if(path==='/reminders/{id}'&&read){
   const r=get(g,'reminders',p.id);
