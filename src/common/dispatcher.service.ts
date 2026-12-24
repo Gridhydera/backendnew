@@ -11,12 +11,15 @@ import {validateBody,listResult} from './input';
 import {Graph,required,changedVersion,today} from './graph';
 import {execute,taskCreate} from '../modules/workflows/engine';
 import {leadExportRows,LEAD_EXPORT_COLUMNS} from '../modules/workflows/structured-exports';
+import {vendorExportRows,VENDOR_EXPORT_COLUMNS,exportComparativeExcel,exportPurchaseOrderPdf} from '../modules/workflows/vendor-export';
 import {projectLeadCalculation} from '../modules/leads/leads.service';
 import {createTaskOnce} from '../modules/workflows/task-idempotency';
 import {assertAccess,canSee,redact,checkOperation} from '../modules/workflows/access';
 import {storedFile,uploadDirectory,exportFile,importPreview,importCommit} from '../modules/workflows/files';
+import {exportProposalDocument} from '../modules/proposals/proposal-export';
 import {encrypt} from '../modules/workflows/secrets';
 import {runReport} from '../modules/workflows/reports';
+import {exportFormattedReport} from '../modules/workflows/report-export';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import catalogue from '../../docs/Grid-Backend-API-Catalog.json';
@@ -326,7 +329,7 @@ export class DispatcherService{
       auditRows=events.map((e:any,i:number)=>({sno:i+1,ts:e.createdAt.toISOString(),d:e.createdAt.toISOString().slice(0,10),u:e.actorId,mod:e.moduleCode,a:e.actionCode,rec:e.entityId,desc:JSON.stringify(e.changes),dev:'API'}));
      }
      const run=runReport(g,p.reportId,b,auditRows);
-     result=route.endsWith('/export')?await exportFile(g,def.title,run.data,b.format):run;
+     result=route.endsWith('/export')?await exportFormattedReport(g,run,b.format):run;
     }
    }else if(route==='/settings/organisation'&&op.method==='PATCH'){
     g.admin();
@@ -430,18 +433,33 @@ export class DispatcherService{
     result={...r,payload:undefined};
    }else if(route==='/quote-comparisons/export'){
     const rows=execute(g,op,p,b,q);
-    result=await exportFile(g,'Quote comparison',redact(g,rows),b.format);
+    if((b.format||'xlsx')==='xlsx'){
+     result=await exportComparativeExcel(g,rows,b.quantities||{},b.asOfDate||'');
+    }else{
+     result=await exportFile(g,'Quote comparison',redact(g,rows),b.format);
+    }
    }else if(route.endsWith('/export')){
     const root=route.split('/')[1];
     const kind=root==='field'?'visits':root==='leave'?'leave-requests':root==='inventory'?'inventory-movements':root;
     const rows=g.list(kind).filter(r=>canSee(g,r));
-    const collected:Data[]=[];let page=1,total=0;
-    do{const chunk=listResult(rows,{...(b.filters||{}),sortBy:b.sortBy,sortOrder:b.sortOrder,page,pageSize:200});collected.push(...chunk.data);total=chunk.meta.total;page++;}while(collected.length<total);
-    result=await exportFile(g,root,root==='leads'?leadExportRows(g,redact(g,collected.map(lead=>projectLeadCalculation(g,lead)))):collected,b.format,root==='leads'?LEAD_EXPORT_COLUMNS:undefined);
+    if(root==='vendors'){
+     const todayLabel=new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:g.timezone||'Asia/Kolkata'}).format(new Date()).replace(/\s+/g,'-');
+     result=await exportFile(g,`Grid_vendors_and_quotes_${todayLabel}`,vendorExportRows(g),b.format,VENDOR_EXPORT_COLUMNS);
+    }else{
+     const collected:Data[]=[];let page=1,total=0;
+     do{const chunk=listResult(rows,{...(b.filters||{}),sortBy:b.sortBy,sortOrder:b.sortOrder,page,pageSize:200});collected.push(...chunk.data);total=chunk.meta.total;page++;}while(collected.length<total);
+     result=await exportFile(g,root,root==='leads'?leadExportRows(g,redact(g,collected.map(lead=>projectLeadCalculation(g,lead)))):collected,b.format,root==='leads'?LEAD_EXPORT_COLUMNS:undefined);
+    }
    }else if((route.endsWith('/documents')&&(route.startsWith('/proposals/')||route.startsWith('/purchase-orders/')))||route.endsWith('/challan')){
     const kind=route.startsWith('/proposals')?'proposals':route.startsWith('/purchase-orders')?'purchase-orders':'inventory-movements';
     const r=g.get(kind,p.id);assertAccess(g,r);
-    result=await exportFile(g,r.code||r.challanNumber||kind,[redact(Object.assign(Object.create(g),{actor:{...g.actor,roleCode:'Member'}}),r)],b.format||'pdf');
+    if(kind==='proposals'){
+     result=await exportProposalDocument(g,r,b.format||'pdf');
+    }else if(kind==='purchase-orders'&&(b.format||'pdf')==='pdf'){
+     result=await exportPurchaseOrderPdf(g,r);
+    }else{
+     result=await exportFile(g,r.code||r.challanNumber||kind,[redact(Object.assign(Object.create(g),{actor:{...g.actor,roleCode:'Member'}}),r)],b.format||'pdf');
+    }
    }else{
     if(route==='/employees/{id}'&&op.method==='PATCH'){
      const existing=g.get('employees',p.id);assertAccess(g,existing);

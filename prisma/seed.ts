@@ -24,7 +24,10 @@ async function main(){
   const office=await resource('offices','HEAD',{name:'Head office',address:'Configure the office address',timezone:'Asia/Kolkata',geofenceRadiusMetres:120});
   await db.resource.create({data:{id:employeeId,organizationId:org.id,kind:'employees',code:'ADMIN',ownerId:employeeId,data:{fullName:'Administrator',workEmail:process.env.ADMIN_EMAIL,officeId:office,roleCode:'Admin'},createdBy:userId,updatedBy:userId}});
   for(const code of ['Admin','Manager','Member'])await resource('roles',code,{name:code,permissions:[]});
-  for(const code of ['ind','retail','teaas'])await resource('master:lead-types',code,{name:{ind:'Industrial',retail:'Retail Business',teaas:'SAAS / TEaaS'}[code as 'ind'],active:true});
+  const indLeadType=await resource('master:lead-types','ind',{name:'Industrial',active:true});
+  await resource('master:lead-types','retail',{name:'Retail Business',active:true});
+  await resource('master:lead-types','teaas',{name:'SAAS / TEaaS',active:true});
+  await resource('proposal-templates','DEFAULT-IND',{name:'Standard Industrial LPG Conversion Proposal',leadTypeId:indLeadType,sections:[{key:'cover',title:'Cover & Executive Summary',enabled:true},{key:'fuel_savings',title:'Fuel Cost & Savings Analysis',enabled:true},{key:'sizing',title:'LPG Installation Sizing',enabled:true},{key:'boq',title:'Equipment Scope & Commercials',enabled:true},{key:'terms',title:'Terms & Conditions',enabled:true}],terms:'Standard Clear Energy commercial terms apply.',branding:{company:'Clear Energy',tagline:'Clean industrial heating'},active:true});
   for(const name of ['Hotel','Restaurant','Dhaba','Tiffin centre','Bakery','Sweet shop','Hostel','Hospital','Industrial canteen','Caterer','Other','Canteen'])await resource('master:retail-business-types',name.toLowerCase().replace(/[^a-z0-9]+/g,'-'),{name,active:true});
   for(const name of ['Indane','Bharat','Super Gas','Total','Go Gas','Pure','Others'])await resource('master:brands',name.toLowerCase().replace(/[^a-z0-9]+/g,'-'),{name,active:true});
   const source=await resource('master:lead-sources','inbound',{name:'Website / inbound',active:true});
