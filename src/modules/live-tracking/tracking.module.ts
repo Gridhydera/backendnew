@@ -7,7 +7,7 @@ import {TrackingGateway} from './tracking.gateway';
 export class TrackingController{
  constructor(@Inject(AuthService) private auth:AuthService,@Inject(TrackingService) private tracking:TrackingService,@Inject(TrackingGateway) private gateway:TrackingGateway){}
  private async actor(req:any):Promise<TrackingActor>{await this.auth.authenticate(req);return req.actor;}
- @Post('start') async start(@Req() req:any,@Body() body:any){const actor=await this.actor(req),session=await this.tracking.start(actor,body);this.gateway.publishStatus(actor.organizationId,actor.employeeId!,'active');return {data:session};}
+ @Post('start') async start(@Req() req:any,@Body() body:any){const actor=await this.actor(req),session=await this.tracking.start(actor,body);this.gateway.publishStatus(actor.organizationId,actor.employeeId!,'live');return {data:session};}
  @Post('stop') async stop(@Req() req:any){const actor=await this.actor(req),session=await this.tracking.stop(actor);this.gateway.publishStatus(actor.organizationId,actor.employeeId!,'offline');return {data:session};}
  @Get('status') async status(@Req() req:any){return {data:await this.tracking.status(await this.actor(req))};}
  @Post('locations') async location(@Req() req:any,@Body() body:any){return this.ingest(req,body);}

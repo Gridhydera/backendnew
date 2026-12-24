@@ -174,7 +174,7 @@ test('TEaaS explicit zero cost and bill produce zero savings',()=>{
 });
 test('leave rejection needs reason, appeal is once within seven days',()=>{
  const {g}=fixture();const employee=g.create('employees',{fullName:'Person'});const type=g.create('master:leave-types',{code:'Casual',balanceTracked:false});
- g.actor={...actor,employeeId:employee.id};const d=plusDays(today(g.timezone),3);
+ g.actor={...actor,employeeId:employee.id};let d=plusDays(today(g.timezone),3);if(new Date(`${d}T12:00:00Z`).getUTCDay()===0)d=plusDays(d,1);
  const leave=createLeave(g,{leaveTypeId:type.id,fromDate:d,toDate:d,reason:'Personal'});
  assert.throws(()=>leaveAction(g,leave.id,'reject',{version:leave.version}),/required/);
  leaveAction(g,leave.id,'reject',{version:leave.version,reason:'Reason'});
@@ -194,7 +194,7 @@ test('custom role action grants and scopes are enforced and take effect when cha
  const own=g.create('leads',{companyName:'Own',ownerId:g.actor.employeeId});
  const other=g.create('leads',{companyName:'Other',ownerId:'someone-else'});
  other.createdBy='someone-else';
- const op=(path:string,method:string)=>({path:'/api/v1'+path,method,fields:'',response:'',access:'',module:''});
+ const op=(path:string,method:string,mod='')=>({path:'/api/v1'+path,method,fields:'',response:'',access:'',module:mod});
  assert.doesNotThrow(()=>checkOperation(g,op('/leads','GET')));
  assert.throws(()=>checkOperation(g,op('/leads','POST')),/Forbidden/);
  assert.equal(canSee(g,own),true);assert.equal(canSee(g,other),false);
@@ -327,7 +327,7 @@ test('serial uniqueness spans different item types',()=>{
 test('leave appeals respect the configured master policy window and count',()=>{
  const {g}=fixture();const e=g.create('employees',{fullName:'Person'}),type=g.create('master:leave-types',{code:'Casual',balanceTracked:false});
  g.actor={...actor,employeeId:e.id};
- const d=plusDays(today(g.timezone),2);const leave=createLeave(g,{leaveTypeId:type.id,fromDate:d,toDate:d,reason:'Personal'});
+ let d=plusDays(today(g.timezone),2);if(new Date(`${d}T12:00:00Z`).getUTCDay()===0)d=plusDays(d,1);const leave=createLeave(g,{leaveTypeId:type.id,fromDate:d,toDate:d,reason:'Personal'});
  g.create('leave-policies',{leaveTypeId:type.id,effectiveFrom:'2020-01-01',appealDays:14,maxAppeals:2,annualEntitlement:6});
  leaveAction(g,leave.id,'reject',{version:leave.version,reason:'No'});
  leaveAction(g,leave.id,'appeal',{version:leave.version,reason:'First'});
@@ -435,4 +435,216 @@ test('audit Date values remain usable in filtering, sorting and redaction',async
  const rows=[{id:'a',createdAt:new Date('2026-12-01T10:00:00Z')},{id:'b',createdAt:new Date('2026-12-02T10:00:00Z')}];
  assert.equal(filterRows(rows,{fromDate:'2026-12-02'}).length,1);
  assert.equal(listResult(rows,{}).data[0].id,'b');assert.equal(redact(g,rows)[0].createdAt,'2026-12-01T10:00:00.000Z');
+});
+test('TEaaS calculation returns steamKgPerHour, monthlyBill, savings and export columns',async()=>{
+ const {leadExportRows,LEAD_EXPORT_COLUMNS}=await import('../src/modules/workflows/structured-exports');
+ const {g}=fixture();
+ const teaas=g.create('master:lead-types',{code:'teaas',name:'TEaaS'});
+ const boiler=g.create('master:equipment-types',{code:'boiler',name:'Steam Boiler'});
+ const heater=g.create('master:equipment-types',{code:'thermic-fluid-heater',name:'Thermic Fluid Heater'});
+ const biomass=g.create('master:biomass-types',{code:'briquettes',name:'Briquettes'});
+ const input={
+  leadTypeId:teaas.id,
+  steamTariff:'2500',
+  heatTariff:'4.5',
+  currentFuelQuantity:'50000',
+  currentFuelPrice:'80',
+  thermalEquipment:[
+   {equipmentTypeId:boiler.id,steamKgPerHour:'1500',hoursPerDay:'10',workingDaysPerMonth:'26'},
+   {equipmentTypeId:heater.id,heatKcalPerHour:'300000',hoursPerDay:'10',workingDaysPerMonth:'26'}
+  ]
+ };
+ const result=calculate(g,input);
+ assert.equal(result.steamKgPerHour,1500);
+ assert.equal(result.heatKcalPerHour,1500*600+300000);
+ assert.equal(result.monthlyBill,'1326000.00');
+ assert.equal(result.monthlySavings,'2674000.00');
+ assert.ok(result.parts.heatLoad>0);
+ const exported=leadExportRows(g,[{id:'lead-teaas-1',code:'LD-T-1',companyName:'Teaas Plant',leadTypeId:teaas.id,steamTariff:'2500',heatTariff:'4.5',biomassTypeId:biomass.id,tenureYears:'10',calculation:result,score:result.score,priorityBand:result.priorityBand}]);
+ for(const col of ['HeatLoadKcalPerHour','SteamKgPerHour','MonthlyBill','SteamTariff','HeatTariff','BiomassType','TenureYears']){
+  assert.ok(LEAD_EXPORT_COLUMNS.includes(col),`Missing export column ${col}`);
+ }
+ assert.equal(exported[0].SteamKgPerHour,1500);
+ assert.equal(exported[0].HeatLoadKcalPerHour,1200000);
+ assert.equal(exported[0].MonthlyBill,'1326000.00');
+ assert.equal(exported[0].BiomassType,'Briquettes');
+ assert.equal(exported[0].TenureYears,'10');
+});
+test('follow-ups parse overdueOnly booleans, filter by office/employee/date, prevent duplicates and enforce follow-up rules',async()=>{
+ const {execute}=await import('../src/modules/workflows/engine');
+ const {syncFollowUp}=await import('../src/modules/leads/leads.service');
+ const {g,type,source,stage}=fixture();
+ const op=(path:string,method:string,mod='')=>({path:'/api/v1'+path,method,fields:'',response:'',access:'',module:mod});
+ const officeA=g.create('offices',{name:'Office A'});
+ const officeB=g.create('offices',{name:'Office B'});
+ const empA=g.create('employees',{fullName:'Rep A',officeId:officeA.id,roleCode:'Member'});
+ const empB=g.create('employees',{fullName:'Rep B',officeId:officeB.id,roleCode:'Member'});
+ const leadOver=g.create('leads',{companyName:'Overdue Co',leadTypeId:type.id,sourceId:source.id,stageId:stage.id,ownerId:empA.id,officeId:officeA.id,followUpDate:'2020-01-01'});
+ const leadFuture=g.create('leads',{companyName:'Future Co',leadTypeId:type.id,sourceId:source.id,stageId:stage.id,ownerId:empB.id,officeId:officeB.id,followUpDate:'2099-01-01'});
+ // Duplicate prevention in syncFollowUp
+ g.create('tasks',{title:'Dup 1',leadId:leadOver.id,followUpOf:leadOver.id,ownerId:empA.id,assigneeIds:[empA.id],dueDate:'2020-01-01',status:'todo'});
+ g.create('tasks',{title:'Dup 2',leadId:leadOver.id,followUpOf:leadOver.id,ownerId:empA.id,assigneeIds:[empA.id],dueDate:'2020-01-01',status:'todo'});
+ syncFollowUp(g,leadOver);
+ syncFollowUp(g,leadFuture);
+ const openForOver=g.list('tasks').filter(t=>t.followUpOf===leadOver.id&&t.status!=='done');
+ assert.equal(openForOver.length,1);
+ // overdueOnly=false returns both overdue and future; overdueOnly=true returns only overdue; invalid throws
+ const allRes=execute(g,op('/follow-ups','GET'),{},{},{overdueOnly:'false'});
+ assert.equal(allRes.data.filter((x:any)=>[leadOver.id,leadFuture.id].includes(x.leadId)).length,2);
+ const omittedRes=execute(g,op('/follow-ups','GET'),{},{},{});
+ assert.equal(omittedRes.data.filter((x:any)=>[leadOver.id,leadFuture.id].includes(x.leadId)).length,2);
+ const overRes=execute(g,op('/follow-ups','GET'),{},{},{overdueOnly:'true'});
+ assert.ok(overRes.data.some((x:any)=>x.leadId===leadOver.id));
+ assert.ok(!overRes.data.some((x:any)=>x.leadId===leadFuture.id));
+ assert.throws(()=>execute(g,op('/follow-ups','GET'),{},{},{overdueOnly:'maybe'}),/overdueOnly must be true or false/);
+ // officeId and employeeId filters
+ assert.equal(execute(g,op('/follow-ups','GET'),{},{},{overdueOnly:'false',officeId:officeB.id}).data.length,1);
+ assert.equal(execute(g,op('/follow-ups','GET'),{},{},{overdueOnly:'false',employeeId:empA.id}).data.length,1);
+ // PUT /follow-up-rules/:stageId validation and Admin-only check
+ const rule=execute(g,op('/follow-up-rules/{stageId}','PUT'),{stageId:stage.id},{intervalDays:5,effectiveFrom:'2026-12-01'},{});
+ assert.equal(rule.intervalDays,5);
+ assert.throws(()=>execute(g,op('/follow-up-rules/{stageId}','PUT'),{stageId:stage.id},{intervalDays:-1,effectiveFrom:'2026-12-01'},{}),/non-negative integer/);
+ g.actor={id:'member',employeeId:empA.id,organizationId:'org',roleCode:'Member',fullName:'Rep A'};
+ assert.throws(()=>execute(g,op('/follow-up-rules/{stageId}','PUT'),{stageId:stage.id},{intervalDays:4,effectiveFrom:'2026-12-01'},{}),/Admin|Forbidden/);
+});
+test('M09 fuel density conversion, effective price windows and segment-specific priority rule recalculation',async()=>{
+ const {execute}=await import('../src/modules/workflows/engine');
+ const {effectivePrice}=await import('../src/modules/leads/calculations');
+ const {g,type,retail,source,stage,fuel,cylinder}=fixture();
+ const op=(path:string,method:string,mod='')=>({path:'/api/v1'+path,method,fields:'',response:'',access:'',module:mod});
+ const litreUnit=g.create('master:units',{code:'L',name:'Litre',dimension:'volume',baseUnitCode:'L',conversionMultiplier:1,active:true});
+ const kgUnit=g.create('master:units',{code:'kg',name:'Kilogram',dimension:'mass',baseUnitCode:'kg',conversionMultiplier:1,active:true});
+ g.update(fuel,{unitId:litreUnit.id,density:0.8,lpgConversionFactor:0.6,co2Factor:3.1},false);
+ // Effective price windows preserve historical records
+ const pJan=g.create('price-bases',{effectiveFrom:'2026-01-01',effectiveUntil:'2026-01-31',priceMonth:'Jan-2026',lpgPricePerKg:80,internalNetOffPerKg:5,liquidTransportPerUnit:2,maintenancePercent:0.05,fuelPrices:[{fuelId:fuel.id,benchmarkPrice:70,adderPerUnit:2}],cylinderPrices:[{cylinderTypeId:cylinder.id,sellingPrice:1500,marginPerCylinder:200}]});
+ const pFeb=g.create('price-bases',{effectiveFrom:'2026-02-01',priceMonth:'Feb-2026',lpgPricePerKg:85,internalNetOffPerKg:5,liquidTransportPerUnit:2,maintenancePercent:0.05,fuelPrices:[{fuelId:fuel.id,benchmarkPrice:75,adderPerUnit:2}],cylinderPrices:[{cylinderTypeId:cylinder.id,sellingPrice:1600,marginPerCylinder:250}]});
+ assert.equal(effectivePrice([pJan,pFeb],'2026-01-15')?.id,pJan.id);
+ assert.equal(effectivePrice([pJan,pFeb],'2026-02-15')?.id,pFeb.id);
+ // Mass->volume conversion via density (800 kg / 0.8 = 1000 L/day)
+ const indRes=calculate(g,{leadTypeId:type.id,fuelId:fuel.id,dailyConsumption:800,dailyUnitId:kgUnit.id,customerFuelPrice:70,operatingHoursPerDay:10,workingDaysPerMonth:25,asOfDate:'2026-01-15'});
+ assert.equal(indRes.fuelUnitCode,'L');
+ assert.equal(Number(indRes.monthlyConsumptionBase),25000);
+ // Separate Retail priority rule and leadTypeId-filtered recalculation
+ const retailRule=g.create('priority-rules',{leadTypeId:retail.id,effectiveFrom:'2026-01-01',highThreshold:75,mediumThreshold:50,retailMarginZeroPoint:1000,retailMarginFullPoint:10000});
+ const retailLead=g.create('leads',{companyName:'Retail Test',leadTypeId:retail.id,sourceId:source.id,stageId:stage.id,cylinderLines:[{cylinderTypeId:cylinder.id,quantityPerMonth:50}],asOfDate:'2026-02-15'});
+ const rCalc=calculate(g,retailLead);
+ assert.equal(rCalc.thresholds.high,75);
+ assert.equal(rCalc.thresholds.medium,50);
+ assert.equal(retailRule.id.length>0,true);
+ const rec=execute(g,op('/priority-rules/recalculate','POST'),{},{leadTypeId:retail.id},{});
+ assert.ok(rec.results.every((r:any)=>r.id!==undefined));
+});
+test('M05 today officeId filter, dashboard combined filters, annualSaving changePercent and role isolation',async()=>{
+ const {execute}=await import('../src/modules/workflows/engine');
+ const {g,type,retail,source,stage}=fixture();
+ const op=(path:string,method:string,mod='')=>({path:'/api/v1'+path,method,fields:'',response:'',access:'',module:mod});
+ const office1=g.create('offices',{name:'Office 1'});
+ const office2=g.create('offices',{name:'Office 2'});
+ const state1=g.create('master:states',{code:'MH',name:'Maharashtra',active:true});
+ const state2=g.create('master:states',{code:'KA',name:'Karnataka',active:true});
+ const rep1=g.create('employees',{fullName:'Rep 1',officeId:office1.id,stateId:state1.id,roleCode:'Member'});
+ const rep2=g.create('employees',{fullName:'Rep 2',officeId:office2.id,stateId:state2.id,roleCode:'Member'});
+ const lead1=g.create('leads',{companyName:'M05 Co 1',leadTypeId:type.id,sourceId:source.id,stageId:stage.id,ownerId:rep1.id,officeId:office1.id,stateId:state1.id,createdAt:'2026-01-10T10:00:00Z'});
+ g.update(lead1,{calculation:{monthlySavings:'1000'}},false);
+ const lead2=g.create('leads',{companyName:'M05 Co 2',leadTypeId:retail.id,sourceId:source.id,stageId:stage.id,ownerId:rep2.id,officeId:office2.id,stateId:state2.id,createdAt:'2026-12-10T10:00:00Z'});
+ g.update(lead2,{calculation:{monthlySavings:'2000'}},false);
+ // /today respects officeId filter
+ const t1=execute(g,op('/today','GET'),{},{},{officeId:office1.id});
+ assert.ok(t1.employees.every((e:any)=>e.officeId===office1.id));
+ assert.ok(t1.leadRows.some((l:any)=>l.id===lead1.id));
+ assert.ok(!t1.leadRows.some((l:any)=>l.id===lead2.id));
+ // /dashboard combined filters
+ const dFiltered=execute(g,op('/dashboard','GET'),{},{},{range:'12',officeId:office2.id,ownerId:rep2.id,stateId:state2.id,leadTypeId:retail.id});
+ assert.equal(dFiltered.openLeadCount,1);
+ assert.equal(dFiltered.sales.annualSaving.value,24000);
+ assert.equal(dFiltered.sales.annualSaving.changePercent,null);
+ // Role isolation: Member only sees own lead
+ g.create('roles',{name:'Member',code:'Member',permissions:[{moduleCode:'dashboard',actions:['read'],scope:'own'},{moduleCode:'leads',actions:['read'],scope:'own'}]});
+ g.actor={id:'u1',employeeId:rep1.id,organizationId:'org',roleCode:'Member',fullName:'Rep 1'};
+ const dMember=execute(g,op('/dashboard','GET'),{},{},{range:'12'});
+ assert.equal(dMember.openLeadCount,1);
+ assert.equal(dMember.sales.annualSaving.value,12000);
+});
+test('M04 master CRUD, validation, usage, sanitized history, delete protection and Admin permissions',async()=>{
+ const {masterRequest}=await import('../src/modules/masters/masters.service');
+ const {g,fuel,type,source,stage}=fixture();
+ const pt=masterRequest(g,'POST',{masterType:'payment-terms'},{code:'NET30',name:'Net 30',days:30},{},'/masters/payment-terms');
+ assert.equal(pt.days,30);
+ assert.throws(()=>masterRequest(g,'POST',{masterType:'payment-terms'},{code:'BAD',name:'Bad',days:-5},{},'/masters/payment-terms'),/non-negative whole number/);
+ assert.throws(()=>masterRequest(g,'POST',{masterType:'tax-rates'},{code:'GST150',name:'GST 150',percent:150,effectiveFrom:'2026-01-01'},{},'/masters/tax-rates'),/0–100/);
+ // Usage and history on referenced fuel
+ const lead=g.create('leads',{companyName:'Fuel User Co',leadTypeId:type.id,sourceId:source.id,stageId:stage.id,fuelId:fuel.id});
+ const usage=masterRequest(g,'GET',{masterType:'fuels',id:fuel.id},{},{},'/masters/fuels/'+fuel.id+'/usage');
+ assert.ok(usage.count>=1);
+ assert.ok(usage.references.some((r:any)=>r.id===lead.id&&r.label==='Fuel User Co'));
+ const hist=masterRequest(g,'GET',{masterType:'fuels',id:fuel.id},{},{},'/masters/fuels/'+fuel.id+'/history');
+ assert.equal(hist.auditEntityId,fuel.id);
+ assert.ok(Array.isArray(hist.history)&&hist.history.length>=1);
+ // Referenced master cannot be deleted
+ assert.throws(()=>masterRequest(g,'DELETE',{masterType:'fuels',id:fuel.id},{},{version:fuel.version},'/masters/fuels/'+fuel.id),/Referenced master record cannot be deleted/);
+ // Non-admin cannot create masters
+ g.actor={id:'mem',employeeId:'emp-mem',organizationId:'org',roleCode:'Member',fullName:'Member'};
+ assert.throws(()=>masterRequest(g,'POST',{masterType:'brands'},{code:'BR1',name:'Brand 1'},{},'/masters/brands'),/Admin|Forbidden/);
+});
+test('M03 office CRUD/validation, organisation chart, hierarchy cycles and role isolation',async()=>{
+ const {execute}=await import('../src/modules/workflows/engine');
+ const {validateEmployeeHierarchy}=await import('../src/common/dispatcher.service');
+ const {g}=fixture();
+ const op=(path:string,method:string,mod='')=>({path:'/api/v1'+path,method,fields:'',response:'',access:'',module:mod});
+ const st=g.create('master:states',{code:'TS',name:'Telangana',active:true});
+ const desig=g.create('master:designations',{code:'MGR',name:'Area Manager',active:true});
+ const off=execute(g,op('/offices','POST'),{},{name:'Hyderabad HQ',city:'Hyderabad',stateId:st.id,timezone:'Asia/Kolkata'},{});
+ assert.equal(off.city,'Hyderabad');
+ assert.equal(off.stateId,st.id);
+ assert.throws(()=>execute(g,op('/offices','POST'),{},{name:'Hyderabad HQ'},{}),/Office name already exists/);
+ assert.throws(()=>execute(g,op('/offices','POST'),{},{name:'Bad TZ',timezone:'Mars/Olympus'},{}),/Invalid timezone/);
+ // Hierarchy & cycle validation
+ const mgr=g.create('employees',{fullName:'Manager One',officeId:off.id,designationId:desig.id,roleCode:'Manager'});
+ const rep=g.create('employees',{fullName:'Rep One',officeId:off.id,reportingManagerId:mgr.id,roleCode:'Member'});
+ const inactiveMgr=g.create('employees',{fullName:'Inactive Mgr',officeId:off.id,active:false});
+ assert.throws(()=>validateEmployeeHierarchy(g,mgr.id,{reportingManagerId:mgr.id}),/cannot report to themselves/);
+ assert.throws(()=>validateEmployeeHierarchy(g,mgr.id,{reportingManagerId:rep.id}),/Circular reporting/);
+ assert.throws(()=>validateEmployeeHierarchy(g,rep.id,{reportingManagerId:inactiveMgr.id}),/active employee/);
+ // Cannot delete office with assigned employees
+ assert.throws(()=>execute(g,op('/offices/{id}','DELETE'),{id:off.id},{},{version:off.version}),/Move or unlink assigned employees/);
+ // Org chart returns nested fields & filters by officeId / rootEmployeeId / role scope
+ const chart=execute(g,op('/organisation/chart','GET','People and attendance'),{},{},{officeId:off.id,rootEmployeeId:mgr.id});
+ assert.equal(chart.length,2);
+ assert.equal(chart.find((n:any)=>n.id===mgr.id)?.designation,'Area Manager');
+ g.create('roles',{name:'Member',code:'Member',permissions:[{moduleCode:'employees',actions:['read'],scope:'own'}]});
+ g.actor={id:'u-rep',employeeId:rep.id,organizationId:'org',roleCode:'Member',fullName:'Rep One'};
+ const memberChart=execute(g,op('/organisation/chart','GET','People and attendance'),{},{},{});
+ assert.equal(memberChart.length,1);
+ assert.equal(memberChart[0].id,rep.id);
+});
+test('FS01 tasks export/calendar/timeline, historical office delete protection, master usage isolation and dashboard today changePercent',async()=>{
+ const {execute}=await import('../src/modules/workflows/engine');
+ const {masterRequest}=await import('../src/modules/masters/masters.service');
+ const {g,type,source,stage,fuel}=fixture();
+ const op=(path:string,method:string,mod='')=>({path:'/api/v1'+path,method,fields:'',response:'',access:'',module:mod});
+ // Tasks export, calendar, timeline
+ const emp=g.create('employees',{fullName:'Task Owner',roleCode:'Member'});
+ g.create('tasks',{title:'=Task Alpha',ownerId:emp.id,assigneeIds:[emp.id],dueDate:'2026-12-10',status:'todo'});
+ g.create('tasks',{title:'Task Beta',ownerId:emp.id,assigneeIds:[emp.id],dueDate:'2026-12-25',status:'todo'});
+ const cal=execute(g,op('/tasks/calendar','GET'),{},{},{fromDate:'2026-12-01',toDate:'2026-12-15',assigneeId:emp.id});
+ assert.equal(cal.data.length,1);
+ assert.equal(cal.data[0].title,'=Task Alpha');
+ const tl=execute(g,op('/tasks/timeline','GET'),{},{},{fromDate:'2026-12-20',toDate:'2026-12-31'});
+ assert.equal(tl.data.length,1);
+ const exp=execute(g,op('/tasks/export','POST'),{},{dueFrom:'2026-12-01',dueTo:'2026-12-15'},{});
+ assert.equal(exp.data.length,1);
+ assert.ok(exp.csv.includes("'=Task Alpha"));
+ // Historical (inactive) employee blocks office delete
+ const offHist=execute(g,op('/offices','POST'),{},{name:'Legacy Branch'},{});
+ g.create('employees',{fullName:'Former Staff',officeId:offHist.id,active:false});
+ assert.throws(()=>execute(g,op('/offices/{id}','DELETE'),{id:offHist.id},{},{version:offHist.version}),/historical staff/);
+ // Dashboard today returns null changePercent
+ const tDash=execute(g,op('/dashboard','GET'),{},{},{range:'today'});
+ assert.equal(tDash.sales.annualSaving.changePercent,null);
+ // Master usage respects canSee for Member role
+ const otherLead=g.create('leads',{companyName:'Secret Fuel Lead',leadTypeId:type.id,sourceId:source.id,stageId:stage.id,fuelId:fuel.id,ownerId:'other-user'});
+ g.create('roles',{name:'Member',code:'Member',permissions:[{moduleCode:'masters',actions:['read'],scope:'all'},{moduleCode:'leads',actions:['read'],scope:'own'}]});
+ g.actor={id:'u-emp',employeeId:emp.id,organizationId:'org',roleCode:'Member',fullName:'Task Owner'};
+ const mUsage=masterRequest(g,'GET',{masterType:'fuels',id:fuel.id},{},{},'/masters/fuels/'+fuel.id+'/usage');
+ assert.ok(!mUsage.references.some((r:any)=>r.id===otherLead.id));
 });

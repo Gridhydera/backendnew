@@ -8,8 +8,11 @@ import {verifyWebhook} from '../modules/workflows/provider-webhooks';
 import {AuthService} from '../modules/auth/auth.service';
 import {Operation,Data} from './types';
 import {validateBody,listResult} from './input';
-import {Graph,required,changedVersion,today} from './graph';
+import {Graph,required,changedVersion,today,plusDays} from './graph';
+import {zonedTime} from './clock';
 import {execute,taskCreate} from '../modules/workflows/engine';
+import {fieldSummary} from '../modules/workflows/field';
+import {trackingPoint} from '../modules/live-tracking/tracking.service';
 import {leadExportRows,LEAD_EXPORT_COLUMNS} from '../modules/workflows/structured-exports';
 import {projectLeadCalculation} from '../modules/leads/leads.service';
 import {createTaskOnce} from '../modules/workflows/task-idempotency';
@@ -48,6 +51,7 @@ function kindsForOperation(route:string,method:string,masterType?:string):string
  if(route==='/settings/field-policy'&&method==='GET')return ['roles','settings'];
  if((route==='/field/day-report'||route==='/field/performance')&&method==='GET')return FIELD_SUMMARY_KINDS;
  if(route==='/field/live'&&method==='GET')return ['roles','employees','locations'];
+ if(route==='/field/routes/{employeeId}'&&method==='GET')return ['roles','employees','locations','visits'];
  if(route==='/vendors'&&method==='GET')return ['roles','employees','vendors','master:vendor-types','master:vendor-categories'];
  if(route==='/vendors/{id}'&&method==='GET')return ['roles','employees','vendors'];
  if(route==='/vendors/{id}/quotes'&&method==='GET')return ['roles','employees','vendors','quotes'];
@@ -235,6 +239,44 @@ export class DispatcherService{
   const kinds=kindsForOperation(route,op.method,p.masterType);
   return (this.store.run as any)(req.actor,!readOnly,async (g:Graph)=>{
    checkOperation(g,op);
+   if(((readOnly&&kinds?.includes('locations'))||route==='/field/export')&&(this.db as any)?.trackingLocation?.findMany){
+    const trackingRows=await (this.db as any).trackingLocation.findMany({
+     where:{organizationId:g.actor.organizationId},
+     include:{session:{select:{employeeId:true,deviceId:true}}},
+     orderBy:{capturedAt:'asc'},
+    });
+    const seen=new Set(g.rows.filter(r=>r.kind==='locations').map(r=>`${r.employeeId}|${new Date(r.timestamp||r.createdAt).getTime()}`));
+    for(const row of trackingRows){
+     const empId=row.session?.employeeId;
+     if(!empId)continue;
+     const ts=new Date(row.capturedAt);
+     const key=`${empId}|${ts.getTime()}`;
+     if(seen.has(key))continue;
+     seen.add(key);
+     g.rows.push({
+      id:row.id,
+      kind:'locations',
+      parentId:null,
+      ownerId:empId,
+      employeeId:empId,
+      code:null,
+      version:1,
+      active:true,
+      deletedAt:null,
+      timestamp:ts.toISOString(),
+      capturedAt:ts.toISOString(),
+      latitude:Number(row.latitude),
+      longitude:Number(row.longitude),
+      accuracyMetres:row.accuracyMetres??null,
+      speedMetresPerSecond:row.speedMetresPerSecond??null,
+      headingDegrees:row.headingDegrees??null,
+      sessionId:row.sessionId,
+      deviceId:row.session?.deviceId||null,
+      createdAt:(row.createdAt instanceof Date?row.createdAt:ts).toISOString(),
+      updatedAt:(row.createdAt instanceof Date?row.createdAt:ts).toISOString(),
+     } as any);
+    }
+   }
    for(const key of ['fileId','photoFileId','signatureFileId','voiceFileId','avatarFileId','logoFileId']){
     if(b[key]&&route!=='/files')assertAccess(g,g.get('files',b[key]));
    }
@@ -242,6 +284,22 @@ export class DispatcherService{
    let result:any;
    if(route==='/tasks'&&op.method==='POST'){
     result=createTaskOnce(g,b,req.headers?.['idempotency-key'],taskCreate);
+   }else if(route==='/field/location-batches'&&op.method==='POST'){
+    required(b,'points');if(b.points.length>1000)throw new BadRequestException('At most 1000 points');
+    const employeeId=g.actor.employeeId;
+    if(employeeId&&g.transaction?.trackingSession&&g.transaction?.trackingLocation){
+     const parsed=b.points.map((point:Data)=>trackingPoint({...point,capturedAt:point.timestamp||point.capturedAt}));
+     let session=await g.transaction.trackingSession.findFirst({where:{organizationId:g.actor.organizationId,employeeId,status:'active'}});
+     if(!session){
+      const now=new Date();
+      session=await g.transaction.trackingSession.create({data:{organizationId:g.actor.organizationId,employeeId,deviceId:String(b.deviceId||'field-batch').slice(0,191)||null,startedAt:now,endedAt:now,status:'stopped'}});
+     }
+     const created=await g.transaction.trackingLocation.createMany({data:parsed.map((pt:any)=>({...pt,organizationId:g.actor.organizationId,sessionId:session.id})),skipDuplicates:true});
+     result={accepted:created.count,duplicates:parsed.length-created.count};
+    }else{
+     const rows=b.points.map((point:Data)=>g.create('locations',{...point,employeeId:g.actor.employeeId,ownerId:g.actor.employeeId||g.actor.id,deviceId:b.deviceId}));
+     result={accepted:rows.length};
+    }
    }else if(route==='/employees'&&op.method==='POST'){
     g.admin();
     const {employeeCode,canSignIn:_ignoredCanSignIn,password,...employeeFields}=b;
@@ -308,12 +366,43 @@ export class DispatcherService{
     if(route==='/settings/history'){g.admin();where.moduleCode='settings';}
     if(route==='/reporting-timings/history')where.moduleCode='reporting-timings';
     if(route.startsWith('/activity'))g.approval('activity');
-    if(q.actorId||p.employeeId)where.actorId=q.actorId||p.employeeId;
-    if(q.moduleCode)where.moduleCode=q.moduleCode;if(q.actionCode)where.actionCode=q.actionCode;
-    if(q.entityId)where.entityId=q.entityId;if(p.id&&route==='/activity/{id}')where.id=p.id;
-    let rows=await g.transaction.auditEvent.findMany({where,orderBy:{createdAt:'desc'},take:10000});
+    const filterSrc=route.endsWith('/export')?{...q,...(b.filters||{}),fromDate:b.fromDate||b.date||q.fromDate||(b.filters as any)?.fromDate,toDate:b.toDate||b.date||q.toDate||(b.filters as any)?.toDate,officeId:b.officeId||q.officeId||(b.filters as any)?.officeId,actorId:b.actorId||q.actorId||(b.filters as any)?.actorId,moduleCode:b.moduleCode||q.moduleCode||(b.filters as any)?.moduleCode,actionCode:b.actionCode||q.actionCode||(b.filters as any)?.actionCode,entityId:b.entityId||q.entityId||(b.filters as any)?.entityId,sortOrder:b.sortOrder||q.sortOrder}:q;
+    const fromDate=filterSrc.fromDate?String(filterSrc.fromDate):'';
+    const toDate=filterSrc.toDate?String(filterSrc.toDate):'';
+    if(fromDate&&!/^\d{4}-\d{2}-\d{2}$/.test(fromDate))throw new BadRequestException('Invalid fromDate');
+    if(toDate&&!/^\d{4}-\d{2}-\d{2}$/.test(toDate))throw new BadRequestException('Invalid toDate');
+    if(fromDate&&toDate&&fromDate>toDate)throw new BadRequestException('fromDate must be on or before toDate');
+    if(fromDate||toDate){
+     where.createdAt={};
+     if(fromDate)where.createdAt.gte=new Date(zonedTime(fromDate,'00:00',g.timezone));
+     if(toDate)where.createdAt.lt=new Date(zonedTime(plusDays(toDate,1),'00:00',g.timezone));
+    }
+    let allowedActorIds:string[]|null=null;
+    if(filterSrc.officeId){
+     const officeEmpIds=g.list('employees').filter(e=>e.officeId===filterSrc.officeId).map(e=>e.id);
+     const linkedUsers=officeEmpIds.length&&g.transaction?.user?.findMany
+      ?await g.transaction.user.findMany({where:{organizationId:g.actor.organizationId,employeeId:{in:officeEmpIds}},select:{id:true}})
+      :[];
+     allowedActorIds=[...new Set([...officeEmpIds,...linkedUsers.map((u:any)=>u.id)])];
+    }
+    const requestedActor=filterSrc.actorId||p.employeeId;
+    if(allowedActorIds!==null){
+     if(requestedActor){
+      where.actorId=allowedActorIds.includes(requestedActor)?requestedActor:'__no_matching_actor__';
+     }else{
+      where.actorId={in:allowedActorIds.length?allowedActorIds:['__no_matching_actor__']};
+     }
+    }else if(requestedActor){
+     where.actorId=requestedActor;
+    }
+    if(filterSrc.moduleCode)where.moduleCode=filterSrc.moduleCode;
+    if(filterSrc.actionCode)where.actionCode=filterSrc.actionCode;
+    if(filterSrc.entityId)where.entityId=filterSrc.entityId;
+    if(p.id&&route==='/activity/{id}')where.id=p.id;
+    let rows=await g.transaction.auditEvent.findMany({where,orderBy:{createdAt:filterSrc.sortOrder==='asc'?'asc':'desc'},take:10000});
     if(route==='/reporting-timings/history')rows=rows.filter((e:any)=>{const employee=g.list('employees').find(x=>x.id===(e.changes as Data)?.employeeId);return e.actionCode==='timing-change'&&!!employee&&canSee(g,employee);});
-    result=route.endsWith('/export')?await exportFile(g,'Activity',rows,b.format):listResult(rows,q);
+    const sanitizedRows=redact(g,rows);
+    result=route.endsWith('/export')?await exportFile(g,'Activity',sanitizedRows,b.format):listResult(sanitizedRows,{...q,...filterSrc,officeId:undefined});
    }else if(route==='/reports')result=definitions.map(x=>({id:String(x.no),name:x.title,description:x.sub}));
    else if(route.startsWith('/reports/')){
     const def=definitions.find(x=>String(x.no)===p.reportId);if(!def)throw new BadRequestException('Unknown report');
@@ -431,6 +520,63 @@ export class DispatcherService{
    }else if(route==='/quote-comparisons/export'){
     const rows=execute(g,op,p,b,q);
     result=await exportFile(g,'Quote comparison',redact(g,rows),b.format);
+   }else if(route==='/field/export'&&op.method==='POST'){
+    const fromDate=String(b.fromDate||b.date||today(g.timezone));
+    const toDate=String(b.toDate||b.date||fromDate);
+    if(fromDate>toDate)throw new BadRequestException('fromDate must be on or before toDate');
+    const employeeId=b.employeeId||(b.filters as any)?.employeeId;
+    const officeId=b.officeId||(b.filters as any)?.officeId;
+    const managerId=b.managerId||(b.filters as any)?.managerId;
+    if(b.reportType==='check-ins'){
+     const fmt=new Intl.DateTimeFormat('en-CA',{timeZone:g.timezone});
+     const employeesById=new Map(g.list('employees').map(e=>[e.id,e]));
+     const leadsById=new Map(g.list('leads').map(l=>[l.id,l]));
+     const outcomesById=new Map(g.list('master:visit-outcomes').map(o=>[o.id,o]));
+     const nextStepsById=new Map(g.list('master:next-step-types').map(n=>[n.id,n]));
+     const visitRows=g.list('visits')
+      .filter(v=>canSee(g,v)&&v.checkInAt)
+      .filter(v=>{const d=fmt.format(new Date(v.checkInAt));return d>=fromDate&&d<=toDate;})
+      .filter(v=>!employeeId||v.employeeId===employeeId)
+      .filter(v=>!officeId||employeesById.get(v.employeeId)?.officeId===officeId)
+      .filter(v=>!managerId||employeesById.get(v.employeeId)?.reportingManagerId===managerId)
+      .map(v=>{
+       const emp=employeesById.get(v.employeeId);
+       const lead=leadsById.get(v.leadId);
+       const mins=v.checkOutAt?Math.max(0,Math.round((Date.parse(v.checkOutAt)-Date.parse(v.checkInAt))/60000)):null;
+       return {
+        Date:fmt.format(new Date(v.checkInAt)),
+        Member:emp?.fullName||v.employeeId,
+        LeadId:lead?.code||v.leadId,
+        Customer:lead?.companyName||lead?.name||v.leadId,
+        City:lead?.city||'',
+        CheckIn:v.checkInAt,
+        CheckOut:v.checkOutAt||'',
+        MinutesOnSite:mins??'',
+        MetresFromPin:v.distanceMetres!=null?Math.round(Number(v.distanceMetres)):'',
+        Inside200m:v.insideRadius?'Yes':'No',
+        ReasonOutside:v.outsideRadiusReason||'',
+        Outcome:outcomesById.get(v.outcomeId)?.name||v.outcomeId||'',
+        NextStep:nextStepsById.get(v.nextStepTypeId)?.name||v.nextStepText||'',
+       };
+      });
+     result=await exportFile(g,'field-check-ins',visitRows,b.format,['Date','Member','LeadId','Customer','City','CheckIn','CheckOut','MinutesOnSite','MetresFromPin','Inside200m','ReasonOutside','Outcome','NextStep']);
+    }else{
+     const summary=fieldSummary(g,{fromDate,toDate,employeeId,officeId,managerId});
+     const exportRows=summary.map((row:Data)=>({
+      Member:row.name,
+      FromDate:row.fromDate,
+      ToDate:row.toDate,
+      Visits:row.visits,
+      CompletedVisits:row.completedVisits,
+      Inside200m:row.insideRadius,
+      MinutesAtCustomers:Math.round(Number(row.minutesAtCustomers||0)*10)/10,
+      DistanceKm:Math.round(Number(row.recordedDistanceKm||0)*100)/100,
+      UnplannedStops:Array.isArray(row.unplannedStops)?row.unplannedStops.length:0,
+      MissingSignal:row.missingSignal?'Yes':'No',
+      Manager:row.managerName||'',
+     }));
+     result=await exportFile(g,b.reportType==='performance'?'field-performance':'field-day-report',exportRows,b.format,['Member','FromDate','ToDate','Visits','CompletedVisits','Inside200m','MinutesAtCustomers','DistanceKm','UnplannedStops','MissingSignal','Manager']);
+    }
    }else if(route.endsWith('/export')){
     const root=route.split('/')[1];
     const kind=root==='field'?'visits':root==='leave'?'leave-requests':root==='inventory'?'inventory-movements':root;

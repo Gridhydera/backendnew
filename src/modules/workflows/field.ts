@@ -1,7 +1,109 @@
+import {BadRequestException,ForbiddenException} from '@nestjs/common';
 import {Graph,today} from '../../common/graph';
 import {Data} from '../../common/types';
-import {canSee} from './access';
+import {assertAccess,canSee} from './access';
 import {attendance,distance} from './workflow.service';
+
+function isValidIsoDate(value:string){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+ const parsed=new Date(`${value}T00:00:00.000Z`);
+ return Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===value;
+}
+
+function validPointCoords(point:Data){
+ const lat=Number(point.latitude),lon=Number(point.longitude);
+ const ts=String(point.timestamp||point.capturedAt||point.createdAt||'');
+ const ms=Date.parse(ts);
+ if(!Number.isFinite(lat)||lat<-90||lat>90||!Number.isFinite(lon)||lon<-180||lon>180||!Number.isFinite(ms))return null;
+ return {...point,latitude:lat,longitude:lon,timestamp:new Date(ms).toISOString(),_ms:ms};
+}
+
+export function buildEmployeeRoute(g:Graph,employeeId:string,q:Data){
+ const employee=g.get('employees',employeeId);
+ if(!canSee(g,{...employee,kind:'visits',employeeId:employee.id,ownerId:employee.id,createdBy:undefined} as any))throw new ForbiddenException('Record access denied');
+ const from=String(q.fromDate||q.date||today(g.timezone));
+ const to=String(q.toDate||q.date||from);
+ if(!isValidIsoDate(from)||!isValidIsoDate(to)||from>to)throw new BadRequestException('Invalid date range');
+ const policy=g.setting('field-policy');
+ const siteRadius=Number(policy.siteRadiusMetres||200),stopMinutes=Number(policy.unplannedStopMinutes||10);
+ const fmt=new Intl.DateTimeFormat('en-CA',{timeZone:g.timezone});
+ const calendarDate=(value:string)=>fmt.format(new Date(value));
+ const siteLeads=g.list('leads').filter(l=>l.siteLatitude!=null&&l.siteLongitude!=null);
+
+ const rawPoints=g.list('locations').filter(l=>l.employeeId===employee.id);
+ const byMs=new Map<number,Data>();
+ for(const raw of rawPoints){
+  const p=validPointCoords(raw);
+  if(!p)continue;
+  const day=calendarDate(p.timestamp);
+  if(day<from||day>to)continue;
+  if(!byMs.has(p._ms))byMs.set(p._ms,p);
+ }
+ const points=[...byMs.values()].sort((a,b)=>a._ms-b._ms).map(({_ms,...rest})=>rest);
+
+ const visits=g.list('visits')
+  .filter(v=>v.employeeId===employee.id&&canSee(g,v)&&v.checkInAt&&calendarDate(v.checkInAt)>=from&&calendarDate(v.checkInAt)<=to)
+  .sort((a,b)=>Date.parse(a.checkInAt)-Date.parse(b.checkInAt));
+
+ let metres=0;
+ const stops:Data[]=[];
+ const travel:Data[]=[];
+ let stopStart=0;
+ let travelStart=0;
+
+ for(let i=0;i<points.length;i++){
+  if(i>0){
+   const prev=points[i-1],curr=points[i];
+   const legMetres=distance(prev.latitude,prev.longitude,curr.latitude,curr.longitude);
+   metres+=legMetres;
+   if(legMetres>30){
+    if(travelStart===i-1||i===1){
+     // active movement leg
+    }
+   }
+  }
+  if(i>0){
+   const anchor=points[stopStart],curr=points[i];
+   const moved=distance(anchor.latitude,anchor.longitude,curr.latitude,curr.longitude);
+   if(moved>30){
+    const prevPoint=points[i-1];
+    const segMinutes=Math.max(0,(Date.parse(curr.timestamp)-Date.parse(points[travelStart].timestamp))/60000);
+    const segMetres=distance(points[travelStart].latitude,points[travelStart].longitude,curr.latitude,curr.longitude);
+    if(segMetres>30)travel.push({from:points[travelStart].timestamp,to:curr.timestamp,minutes:Math.round(segMinutes*10)/10,distanceKm:Math.round((segMetres/1000)*1000)/1000,fromLatitude:points[travelStart].latitude,fromLongitude:points[travelStart].longitude,toLatitude:curr.latitude,toLongitude:curr.longitude});
+    const stationaryMinutes=(Date.parse(prevPoint.timestamp)-Date.parse(anchor.timestamp))/60000;
+    const nearCustomer=siteLeads.some(l=>distance(prevPoint.latitude,prevPoint.longitude,Number(l.siteLatitude),Number(l.siteLongitude))<=siteRadius);
+    if(stationaryMinutes>=stopMinutes&&!nearCustomer)stops.push({from:anchor.timestamp,to:prevPoint.timestamp,minutes:Math.round(stationaryMinutes*10)/10,latitude:anchor.latitude,longitude:anchor.longitude});
+    stopStart=i;
+    travelStart=i;
+   }
+  }
+ }
+ if(points.length>1){
+  const anchor=points[stopStart],last=points[points.length-1];
+  const stationaryMinutes=(Date.parse(last.timestamp)-Date.parse(anchor.timestamp))/60000;
+  const nearCustomer=siteLeads.some(l=>distance(last.latitude,last.longitude,Number(l.siteLatitude),Number(l.siteLongitude))<=siteRadius);
+  if(stationaryMinutes>=stopMinutes&&!nearCustomer)stops.push({from:anchor.timestamp,to:last.timestamp,minutes:Math.round(stationaryMinutes*10)/10,latitude:anchor.latitude,longitude:anchor.longitude});
+ }
+
+ const totalDurationMinutes=points.length>=2?Math.max(0,Math.round(((Date.parse(points[points.length-1].timestamp)-Date.parse(points[0].timestamp))/60000)*10)/10):0;
+ const travelMinutes=Math.round(travel.reduce((sum,seg)=>sum+Number(seg.minutes||0),0)*10)/10;
+
+ return {
+  employeeId:employee.id,
+  employeeName:employee.fullName,
+  fromDate:from,
+  toDate:to,
+  points,
+  visits,
+  travel,
+  stops,
+  recordedDistanceKm:Math.round((metres/1000)*1000)/1000,
+  totalDurationMinutes,
+  travelMinutes,
+  distanceMethod:'Haversine distance between received GPS samples; not a road-routing estimate',
+ };
+}
+
  export function fieldSummary(g:Graph,q:Data){
  const from=q.fromDate||q.date||today(g.timezone),to=q.toDate||q.date||from,policy=g.setting('field-policy');
  const siteRadius=Number(policy.siteRadiusMetres||200),stopMinutes=Number(policy.unplannedStopMinutes||10),missingMinutes=Number(policy.missingSignalMinutes||30);

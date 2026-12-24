@@ -50,6 +50,25 @@ export function validateBody(op:Operation,body:Data,masterType?:string):Data{
   if(!result.success)throw new BadRequestException({message:'Invalid location batch',fields:result.error.flatten()});
   return result.data;
  }
+ if(op.path==='/api/v1/field/export'&&op.method==='POST'){
+  const result=z.object({
+   format:z.enum(['csv','xlsx','pdf','docx','zip']),
+   reportType:z.enum(['day-report','performance','check-ins']).optional(),
+   date:z.iso.date().optional(),
+   fromDate:z.iso.date().optional(),
+   toDate:z.iso.date().optional(),
+   employeeId:z.string().min(1).max(191).optional(),
+   officeId:z.string().min(1).max(191).optional(),
+   managerId:z.string().min(1).max(191).optional(),
+   filters:z.record(z.string(),z.unknown()).optional(),
+   sortBy:z.string().max(191).optional(),
+   sortOrder:z.enum(['asc','desc']).optional(),
+  }).strict().safeParse(body);
+  if(!result.success)throw new BadRequestException({code:'VALIDATION_ERROR',message:'Invalid field export filters',fields:result.error.flatten()});
+  const data=result.data;
+  if(data.fromDate&&data.toDate&&data.fromDate>data.toDate)throw new BadRequestException({code:'VALIDATION_ERROR',message:'fromDate must be on or before toDate'});
+  return data;
+ }
  const definitions=bodyDefinition(op,masterType);
  const shape:Record<string,z.ZodType>={};
  for(const f of definitions){

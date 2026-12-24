@@ -6,7 +6,7 @@ const moduleForKind=(kind:string)=>kind.startsWith('master:')?'masters':['visits
 export function checkOperation(g:Graph,op:Operation){
  const path=op.path.toLowerCase();
  const routeRoot=op.path.split('/')[3];
- const root=routeRoot==='visits'?'field':routeRoot==='leave-requests'?'leave':routeRoot==='inventory-movements'?'inventory':routeRoot==='comp-off-claims'?'comp-off':routeRoot;
+ const root=routeRoot==='visits'?'field':routeRoot==='leave-requests'?'leave':routeRoot==='inventory-movements'?'inventory':routeRoot==='comp-off-claims'?'comp-off':routeRoot==='organisation'?'employees':routeRoot;
  const action=path.endsWith('/export')?'export':/\/(approve|reject)(\/|$)/.test(path)?'approve':path.endsWith('/purge')?'purge':path.endsWith('/restore')?'restore':op.method==='DELETE'?'delete':op.method==='GET'||op.method==='HEAD'||op.path==='/api/v1/tasks/{id}/read'||['/leads/estimate-preview','/proposals/calculation-preview','/proposals/sizing-preview'].includes(path.slice(7))?'read':'write';
  const write=action!=='read';
  if(g.actor.roleCode==='Admin')return;
@@ -69,7 +69,7 @@ export function redact(g:Graph,value:any):any {
  if(!value||typeof value!=='object')return value;
  const result:any={};
  for(const [key,val] of Object.entries(value)){
-  if(['passwordHash','tokenHash','csrfHash','credentialValues','encryptedCredentials','ciphertext','storageName'].includes(key))continue;
+  if(['password','passwordHash','token','tokenHash','csrfHash','secret','apiKey','credentialValues','encryptedCredentials','ciphertext','storageName'].includes(key)||/password|tokenHash|csrfHash|credential|ciphertext|secret/i.test(key))continue;
   if(g.actor.roleCode!=='Admin'&&['bankDetails','internalNetOffPerKg','marginPerCylinder','monthlyMargin','annualMargin','discount','lpgNet','privateSettings'].includes(key))continue;
   result[key]=redact(g,val);
  }

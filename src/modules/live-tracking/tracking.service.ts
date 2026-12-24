@@ -24,21 +24,50 @@ export class TrackingService implements OnModuleInit,OnModuleDestroy{
   void cleanup();
  }
  onModuleDestroy(){if(this.retentionTimer)clearInterval(this.retentionTimer)}
+ async resolveFieldAccess(actor:TrackingActor):Promise<{canRead:boolean;canWrite:boolean;scope:'none'|'own'|'team'|'all'}>{
+  if(actor.roleCode==='Admin')return {canRead:true,canWrite:true,scope:'all'};
+  const roleRows=await this.db.resource.findMany({where:{organizationId:actor.organizationId,kind:'roles',deletedAt:null},select:{id:true,code:true,data:true}});
+  const role=roleRows.find((r:any)=>{const d=r.data as any;return r.code===actor.roleCode||d?.code===actor.roleCode||d?.name===actor.roleCode;});
+  const permissions=Array.isArray((role?.data as any)?.permissions)?(role?.data as any).permissions:[];
+  const permission=permissions.find((p:any)=>p?.moduleCode==='field');
+  if(!permission||permission.scope==='none'||!['own','team','all'].includes(permission.scope))return {canRead:false,canWrite:false,scope:'none'};
+  const actions=Array.isArray(permission.actions)?permission.actions:[];
+  return {canRead:actions.includes('read'),canWrite:actions.includes('write'),scope:permission.scope};
+ }
+ async assertFieldRead(actor:TrackingActor){const access=await this.resolveFieldAccess(actor);if(!access.canRead)throw new ForbiddenException('Field tracking read permission required');return access;}
+ async assertFieldWrite(actor:TrackingActor){const access=await this.resolveFieldAccess(actor);if(!access.canWrite)throw new ForbiddenException('Field tracking write permission required');return access;}
  async allowedIds(actor:TrackingActor){
   if(!actor.employeeId&&actor.roleCode!=='Admin')return [];
+  const access=await this.resolveFieldAccess(actor);
+  if(!access.canRead)return [];
   const rows=await this.db.resource.findMany({where:{organizationId:actor.organizationId,kind:'employees',deletedAt:null,active:true},select:{id:true,data:true}});
-  if(actor.roleCode==='Admin')return rows.map(r=>r.id);
-  const allowed=new Set<string>([actor.employeeId!]);
-  if(!/manager/i.test(actor.roleCode))return [...allowed];
+  if(access.scope==='all')return rows.map(r=>r.id);
+  const allowed=new Set<string>(actor.employeeId?[actor.employeeId]:[]);
+  if(access.scope==='own')return [...allowed];
   let changed=true;while(changed){changed=false;for(const row of rows){const data=row.data as any;if(data?.reportingManagerId&&allowed.has(data.reportingManagerId)&&!allowed.has(row.id)){allowed.add(row.id);changed=true;}}}
   return [...allowed];
  }
- async assertEmployee(actor:TrackingActor,employeeId:string){if(!(await this.allowedIds(actor)).includes(employeeId))throw new ForbiddenException('Employee tracking access denied');}
+ async assertEmployee(actor:TrackingActor,employeeId:string){await this.assertFieldRead(actor);if(!(await this.allowedIds(actor)).includes(employeeId))throw new ForbiddenException('Employee tracking access denied');}
  private own(actor:TrackingActor){if(!actor.employeeId)throw new ForbiddenException('Employee account required');return actor.employeeId;}
- async start(actor:TrackingActor,body:any){const employeeId=this.own(actor);const active=await this.db.trackingSession.findFirst({where:{organizationId:actor.organizationId,employeeId,status:'active'}});if(active)return active;return this.db.trackingSession.create({data:{organizationId:actor.organizationId,employeeId,deviceId:String(body?.deviceId||'').slice(0,191)||null}});}
- async stop(actor:TrackingActor){const employeeId=this.own(actor);const active=await this.db.trackingSession.findFirst({where:{organizationId:actor.organizationId,employeeId,status:'active'}});if(!active)throw new ConflictException('No active tracking session');return this.db.trackingSession.update({where:{id:active.id},data:{status:'stopped',endedAt:new Date()}});}
- async status(actor:TrackingActor){const employeeId=this.own(actor);return {session:await this.db.trackingSession.findFirst({where:{organizationId:actor.organizationId,employeeId,status:'active'}}),intervalSeconds:Math.max(5,Number(process.env.TRACKING_INTERVAL_SECONDS)||30)};}
- async submit(actor:TrackingActor,body:any){const employeeId=this.own(actor);const session=await this.db.trackingSession.findFirst({where:{id:String(body?.sessionId||''),organizationId:actor.organizationId,employeeId,status:'active'}});if(!session)throw new ForbiddenException('Active tracking session required');const raw:any[]=Array.isArray(body?.points)?body.points:[body?.point||body];if(!raw.length||raw.length>1000)throw new BadRequestException('Provide 1 to 1000 points');const points:ReturnType<typeof trackingPoint>[]=raw.map(trackingPoint);const result=await this.db.trackingLocation.createMany({data:points.map(point=>({...point,organizationId:actor.organizationId,sessionId:session.id})),skipDuplicates:true});return {accepted:result.count,duplicates:points.length-result.count,sessionId:session.id,points:points.map(p=>({...p,employeeId,sessionId:session.id}))};}
- async live(actor:TrackingActor,filters:any={}){const ids=await this.allowedIds(actor);const selected=filters.employeeId?ids.filter(id=>id===filters.employeeId):ids;if(!selected.length)return [];const employees=await this.db.resource.findMany({where:{organizationId:actor.organizationId,kind:'employees',id:{in:selected},deletedAt:null},select:{id:true,data:true}});const filtered=employees.filter(e=>!filters.officeId||(e.data as any)?.officeId===filters.officeId);return Promise.all(filtered.map(async employee=>{const session=await this.db.trackingSession.findFirst({where:{organizationId:actor.organizationId,employeeId:employee.id},orderBy:{startedAt:'desc'}});const location=session?await this.db.trackingLocation.findFirst({where:{sessionId:session.id},orderBy:{capturedAt:'desc'}}):null;const age=location?Date.now()-location.capturedAt.getTime():Infinity;return {employeeId:employee.id,name:(employee.data as any)?.fullName||'Employee',officeId:(employee.data as any)?.officeId||null,sessionId:session?.id||null,latitude:location?Number(location.latitude):null,longitude:location?Number(location.longitude):null,accuracyMetres:location?.accuracyMetres??null,speedMetresPerSecond:location?.speedMetresPerSecond??null,headingDegrees:location?.headingDegrees??null,capturedAt:location?.capturedAt||null,status:session?.status==='active'?(age>Math.max(30,Number(process.env.TRACKING_STALE_AFTER_SECONDS)||180)*1000?'stale':(location?.speedMetresPerSecond||0)<0.5?'stationary':'live'):'offline'};}));}
+ async start(actor:TrackingActor,body:any){await this.assertFieldWrite(actor);const employeeId=this.own(actor);const active=await this.db.trackingSession.findFirst({where:{organizationId:actor.organizationId,employeeId,status:'active'}});if(active)return active;return this.db.trackingSession.create({data:{organizationId:actor.organizationId,employeeId,deviceId:String(body?.deviceId||'').slice(0,191)||null}});}
+ async stop(actor:TrackingActor){await this.assertFieldWrite(actor);const employeeId=this.own(actor);const active=await this.db.trackingSession.findFirst({where:{organizationId:actor.organizationId,employeeId,status:'active'}});if(!active)throw new ConflictException('No active tracking session');return this.db.trackingSession.update({where:{id:active.id},data:{status:'stopped',endedAt:new Date()}});}
+ async status(actor:TrackingActor){await this.assertFieldRead(actor);const employeeId=this.own(actor);return {session:await this.db.trackingSession.findFirst({where:{organizationId:actor.organizationId,employeeId,status:'active'}}),intervalSeconds:Math.max(5,Number(process.env.TRACKING_INTERVAL_SECONDS)||30)};}
+ async submit(actor:TrackingActor,body:any){
+  await this.assertFieldWrite(actor);
+  const employeeId=this.own(actor);
+  const session=await this.db.trackingSession.findFirst({where:{id:String(body?.sessionId||''),organizationId:actor.organizationId,employeeId,status:'active'}});
+  if(!session)throw new ForbiddenException('Active tracking session required');
+  const raw:any[]=Array.isArray(body?.points)?body.points:[body?.point||body];
+  if(!raw.length||raw.length>1000)throw new BadRequestException('Provide 1 to 1000 points');
+  const parsed:ReturnType<typeof trackingPoint>[]=raw.map(trackingPoint);
+  const seenBatch=new Set<number>();
+  const dedupedBatch=parsed.filter(p=>{const t=p.capturedAt.getTime();if(seenBatch.has(t))return false;seenBatch.add(t);return true;});
+  const existingRows=this.db.trackingLocation?.findMany?await this.db.trackingLocation.findMany({where:{sessionId:session.id,capturedAt:{in:dedupedBatch.map(p=>p.capturedAt)}},select:{capturedAt:true}}):[];
+  const existingTimes=new Set(existingRows.map((r:any)=>new Date(r.capturedAt).getTime()));
+  const newPoints=dedupedBatch.filter(p=>!existingTimes.has(p.capturedAt.getTime()));
+  const result=newPoints.length?await this.db.trackingLocation.createMany({data:newPoints.map(point=>({...point,organizationId:actor.organizationId,sessionId:session.id})),skipDuplicates:true}):{count:0};
+  return {accepted:result.count,duplicates:raw.length-result.count,sessionId:session.id,points:newPoints.map(p=>({...p,employeeId,sessionId:session.id}))};
+ }
+ async live(actor:TrackingActor,filters:any={}){await this.assertFieldRead(actor);const ids=await this.allowedIds(actor);const selected=filters.employeeId?ids.filter(id=>id===filters.employeeId):ids;if(!selected.length)return [];const employees=await this.db.resource.findMany({where:{organizationId:actor.organizationId,kind:'employees',id:{in:selected},deletedAt:null},select:{id:true,data:true}});const filtered=employees.filter(e=>!filters.officeId||(e.data as any)?.officeId===filters.officeId);return Promise.all(filtered.map(async employee=>{const session=await this.db.trackingSession.findFirst({where:{organizationId:actor.organizationId,employeeId:employee.id},orderBy:{startedAt:'desc'}});const location=session?await this.db.trackingLocation.findFirst({where:{sessionId:session.id},orderBy:{capturedAt:'desc'}}):null;const age=location?Date.now()-location.capturedAt.getTime():Infinity;return {employeeId:employee.id,name:(employee.data as any)?.fullName||'Employee',officeId:(employee.data as any)?.officeId||null,sessionId:session?.id||null,latitude:location?Number(location.latitude):null,longitude:location?Number(location.longitude):null,accuracyMetres:location?.accuracyMetres??null,speedMetresPerSecond:location?.speedMetresPerSecond??null,headingDegrees:location?.headingDegrees??null,capturedAt:location?.capturedAt||null,status:session?.status==='active'?(age>Math.max(30,Number(process.env.TRACKING_STALE_AFTER_SECONDS)||180)*1000?'stale':(location?.speedMetresPerSecond||0)<0.5?'stationary':'live'):'offline'};}));}
  async history(actor:TrackingActor,employeeId:string,date:string){await this.assertEmployee(actor,employeeId);if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date)))throw new BadRequestException('Invalid date');const from=new Date(`${date}T00:00:00.000Z`),to=new Date(from.getTime()+86400000);const sessions=await this.db.trackingSession.findMany({where:{organizationId:actor.organizationId,employeeId,startedAt:{lt:to},OR:[{endedAt:null},{endedAt:{gte:from}}]},orderBy:{startedAt:'asc'}});const points=await this.db.trackingLocation.findMany({where:{organizationId:actor.organizationId,sessionId:{in:sessions.map(s=>s.id)},capturedAt:{gte:from,lt:to}},orderBy:{capturedAt:'asc'}});const visitRows=await this.db.resource.findMany({where:{organizationId:actor.organizationId,kind:'visits',deletedAt:null}});const visits=visitRows.map(r=>({id:r.id,...r.data as object})).filter((v:any)=>v.employeeId===employeeId&&v.checkInAt&&new Date(v.checkInAt)>=from&&new Date(v.checkInAt)<to);return {employeeId,date,sessions,visits,points:points.map(p=>({...p,latitude:Number(p.latitude),longitude:Number(p.longitude)}))};}
 }

@@ -296,6 +296,9 @@ export class AuthService{
   }
   if(path==='/auth/logout'){
    if(req.cookies?.grid_session)await this.db.session.deleteMany({where:{tokenHash:hashToken(req.cookies.grid_session)}});
+   if(actor.employeeId&&(this.db as any).trackingSession?.updateMany){
+    await (this.db as any).trackingSession.updateMany({where:{organizationId:actor.organizationId,employeeId:actor.employeeId,status:'active'},data:{status:'stopped',endedAt:new Date()}}).catch(()=>{});
+   }
    await this.logAuthEvent(actor.organizationId,actor.id,'SIGN_OUT',{email:actor.email});
    res.clearCookie('grid_session',this.webSessionCookieOptions());
    return {loggedOut:true};

@@ -6,13 +6,17 @@ export function stageOf(g:Graph,id:string){return g.get('master:lead-stages',id)
 export function cadence(g:Graph,stage:Data){return Number(g.list('follow-up-rules').find(x=>x.stageId===stage.id)?.intervalDays??stage.followUpDays??7);}
 export function syncFollowUp(g:Graph,l:RecordRow,stageChanged=false){
  const st=stageOf(g,l.stageId);
- const tasks=g.list('tasks').filter(t=>t.followUpOf===l.id&&t.status!=='done');
+ const tasks=g.list('tasks').filter(t=>t.followUpOf===l.id&&t.status!=='done'&&!t.deletedAt);
  if(st.closesLead){g.update(l,{followUpDate:null},false);for(const t of tasks)g.update(t,{status:'done',completedAt:new Date().toISOString(),completedBy:g.actor.id},false);return;}
  if(stageChanged)g.update(l,{followUpDate:plusDays(today(g.timezone),cadence(g,st))},false);
  if(!l.followUpDate)return;
  const owner=l.ownerId||g.list('employees').find(x=>x.roleCode==='Manager')?.id||g.actor.employeeId||g.actor.id;
- for(const t of tasks)g.update(t,{dueDate:l.followUpDate,assigneeIds:[owner],ownerId:owner},false);
- if(!tasks.length)g.create('tasks',{title:(l.ownerId?'Follow up · ':'Assign an owner · ')+l.companyName,leadId:l.id,followUpOf:l.id,assigneeIds:[owner],ownerId:owner,dueDate:l.followUpDate,priorityBand:l.priorityBand||'Medium',status:'todo',automatic:true,code:'TSK-'+String(g.list('tasks',undefined,true).length+1).padStart(5,'0')});
+ if(tasks.length){
+  g.update(tasks[0],{dueDate:l.followUpDate,assigneeIds:[owner],ownerId:owner},false);
+  for(const dup of tasks.slice(1))g.update(dup,{status:'done',completedAt:new Date().toISOString(),completedBy:g.actor.id},false);
+ }else{
+  g.create('tasks',{title:(l.ownerId?'Follow up · ':'Assign an owner · ')+l.companyName,leadId:l.id,followUpOf:l.id,assigneeIds:[owner],ownerId:owner,dueDate:l.followUpDate,priorityBand:l.priorityBand||'Medium',status:'todo',automatic:true,code:'TSK-'+String(g.list('tasks',undefined,true).length+1).padStart(5,'0')});
+ }
 }
 export function validateLead(g:Graph,b:Data,currentId?:string){
  if(typeof b.companyName==='string')b.companyName=b.companyName.trim();

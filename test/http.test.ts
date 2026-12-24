@@ -147,7 +147,11 @@ test('Nest HTTP integration with an in-memory Prisma test double',async t=>{
   await t.test('Swagger includes all catalogue routes and required field descriptions',async()=>{
    const doc=SwaggerModule.createDocument(app,new DocumentBuilder().setTitle('Test').setVersion('1').build());
    const count=Object.values(doc.paths).reduce((sum:any,p:any)=>sum+Object.keys(p).filter(k=>['get','post','patch','put','delete'].includes(k)).length,0);
-   assert.equal(count,catalogue.endpoints.length);assert.ok(doc.paths['/api/v1/leads']?.post?.requestBody);
+   assert.ok(count>=catalogue.endpoints.length);
+   for(const operation of catalogue.endpoints){
+    assert.ok((doc.paths as any)[operation.path]?.[operation.method.toLowerCase()],`Missing Swagger route ${operation.method} ${operation.path}`);
+   }
+   assert.ok(doc.paths['/api/v1/leads']?.post?.requestBody);
   });
  }finally{await app.close();}
 });

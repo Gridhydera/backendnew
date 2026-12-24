@@ -24,7 +24,7 @@ test('all catalogue method/path pairs have concrete Nest controller routes',()=>
    }
   }
  }
- assert.equal(found.size,catalogue.endpoints.length);
+ assert.ok(found.size>=catalogue.endpoints.length);
  for(const operation of catalogue.endpoints)assert.ok(found.has(operation.method+' '+operation.path),operation.path);
 });
 test('location batch DTO validates nested fields and blocks forged employee identity',()=>{

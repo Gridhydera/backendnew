@@ -32,8 +32,44 @@ function period(g:Graph,q:Data){
 export function dashboardData(g:Graph,q:Data={}){
  const selected=period(g,q),current=today(g.timezone),todayDate=asDate(current),weekStart=shift(current,-((todayDate.getUTCDay()+6)%7)),nextTwoWeeks=plusDays(current,14);
  const rows=(kind:string)=>g.list(kind).filter(row=>canSee(g,row));
- const leads=rows('leads'),tasks=rows('tasks'),proposals=rows('proposals'),employees=rows('employees').filter(e=>e.active!==false),visits=rows('visits');
- const stages=g.list('master:lead-stages'),states=g.list('master:states'),leaveTypes=g.list('master:leave-types');
+ const allEmployees=rows('employees').filter(e=>e.active!==false);
+ const allEmpById=new Map(allEmployees.map(e=>[e.id,e]));
+ const allLeads=rows('leads');
+ const allLeadById=new Map(allLeads.map(l=>[l.id,l]));
+ const officeId=q.officeId?String(q.officeId):'',ownerId=q.ownerId?String(q.ownerId):'',stateId=q.stateId?String(q.stateId):'',leadTypeId=q.leadTypeId?String(q.leadTypeId):'';
+ const employees=allEmployees.filter(e=>(!officeId||e.officeId===officeId)&&(!stateId||e.stateId===stateId)&&(!ownerId||e.id===ownerId));
+ const empIds=new Set(employees.map(e=>e.id));
+ const leadOffice=(lead?:Data)=>lead?.officeId||allEmpById.get(lead?.ownerId)?.officeId||'';
+ const matchesLead=(lead:Data)=>(!officeId||leadOffice(lead)===officeId)&&(!ownerId||lead.ownerId===ownerId)&&(!stateId||lead.stateId===stateId)&&(!leadTypeId||lead.leadTypeId===leadTypeId);
+ const leads=allLeads.filter(matchesLead);
+ const tasks=rows('tasks').filter(task=>{
+  const linked=allLeadById.get(task.leadId||task.followUpOf);
+  const taskOffice=task.officeId||leadOffice(linked)||allEmpById.get(task.ownerId||task.assigneeIds?.[0])?.officeId||'';
+  if(officeId&&taskOffice!==officeId)return false;
+  if(ownerId&&task.ownerId!==ownerId&&!(task.assigneeIds||[]).includes(ownerId))return false;
+  if(stateId&&linked?.stateId!==stateId)return false;
+  if(leadTypeId&&linked?.leadTypeId!==leadTypeId)return false;
+  return true;
+ });
+ const proposals=rows('proposals').filter(proposal=>{
+  const linked=allLeadById.get(proposal.leadId);
+  const propOffice=proposal.officeId||leadOffice(linked)||allEmpById.get(proposal.ownerId||'') ?.officeId||'';
+  if(officeId&&propOffice!==officeId)return false;
+  if(ownerId&&proposal.ownerId!==ownerId)return false;
+  if(stateId&&(proposal.stateId||linked?.stateId)!==stateId)return false;
+  if(leadTypeId&&(proposal.leadTypeId||linked?.leadTypeId)!==leadTypeId)return false;
+  return true;
+ });
+ const visits=rows('visits').filter(visit=>{
+  const linked=allLeadById.get(visit.leadId);
+  const visitOffice=visit.officeId||leadOffice(linked)||allEmpById.get(visit.employeeId)?.officeId||'';
+  if(officeId&&visitOffice!==officeId)return false;
+  if(ownerId&&visit.employeeId!==ownerId)return false;
+  if(stateId&&linked?.stateId!==stateId)return false;
+  if(leadTypeId&&linked?.leadTypeId!==leadTypeId)return false;
+  return true;
+ });
+ const stages=g.list('master:lead-stages'),states=g.list('master:states'),leaveTypes=g.list('master:leave-types'),leadTypes=g.list('master:lead-types'),offices=rows('offices');
  const stageById=new Map(stages.map(s=>[s.id,s]));
  const stateById=new Map(states.map(s=>[s.id,s]));
  const leaveTypeById=new Map(leaveTypes.map(t=>[t.id,t]));
@@ -76,8 +112,8 @@ export function dashboardData(g:Graph,q:Data={}){
  const checkedIn=checkins.filter(item=>['present','late'].includes(item.result.status));
  const scheduled=checkins.filter(item=>['present','late','leave','absent'].includes(item.result.status));
  const late=checkins.filter(item=>item.result.status==='late').length,onLeave=checkins.filter(item=>item.result.status==='leave').length,absent=checkins.filter(item=>item.result.status==='absent').length;
- const leaveRequests=rows('leave-requests'),pendingLeaves=leaveRequests.filter(item=>item.status==='Pending'),appeals=leaveRequests.filter(item=>item.status==='Appealed');
- const pendingCompOff=rows('comp-off-claims').filter(item=>item.status==='Pending');
+ const leaveRequests=rows('leave-requests').filter(item=>(!officeId&&!ownerId&&!stateId)||empIds.has(item.employeeId)),pendingLeaves=leaveRequests.filter(item=>item.status==='Pending'),appeals=leaveRequests.filter(item=>item.status==='Appealed');
+ const pendingCompOff=rows('comp-off-claims').filter(item=>item.status==='Pending'&&((!officeId&&!ownerId&&!stateId)||empIds.has(item.employeeId)));
  const pendingItemRequests=rows('item-requests').filter(item=>item.status==='pending');
  const pendingInventory=rows('inventory-movements').filter(item=>['pending','requested'].includes(item.status));
  const approvals={leave:pendingLeaves.length,appeals:appeals.length,compOff:pendingCompOff.length,items:pendingItemRequests.length,inventory:pendingInventory.length};
@@ -92,9 +128,19 @@ export function dashboardData(g:Graph,q:Data={}){
  const followupOwnerIds=overdueFollowups.map(lead=>lead.ownerId).filter((id):id is string=>Boolean(id));
  const taskOwners=uniqueNames(taskOwnerIds,employees);
  const followupOwners=uniqueNames(followupOwnerIds,employees);
+ const annualSavingData=previousOpen>0&&selected.range!=='today'
+  ?{value:annualSaving,previous:previousOpen,changePercent:Math.round((annualSaving-previousOpen)*100/previousOpen),scope:'period_comparison'}
+  :{value:annualSaving,previous:null,changePercent:null,scope:'current_snapshot'};
  return {
   date:current,period:selected,
-  sales:{leadsCreated:trend(created.length,previousCreated),proposalsSent:trend(sent.length,previousSent),won:trend(won.length,previousWon),annualSaving:{value:annualSaving,previous:null,changePercent:null,scope:'current_snapshot'}},
+  filters:{officeId:officeId||null,ownerId:ownerId||null,stateId:stateId||null,leadTypeId:leadTypeId||null},
+  filterOptions:{
+   offices:offices.map(o=>({id:o.id,name:o.name||o.code})),
+   owners:allEmployees.map(e=>({id:e.id,name:e.fullName||e.name})),
+   states:states.filter(s=>s.active!==false).map(s=>({id:s.id,name:s.name||s.code})),
+   leadTypes:leadTypes.filter(t=>t.active!==false).map(t=>({id:t.id,name:t.name||t.code})),
+  },
+  sales:{leadsCreated:trend(created.length,previousCreated),proposalsSent:trend(sent.length,previousSent),won:trend(won.length,previousWon),annualSaving:annualSavingData},
   leadSeries:months,pipelineByStage,
   operations:{
    tasksOverdue:{count:overdueTasks.length,owners:taskOwners},followUpsOverdue:{count:overdueFollowups.length,owners:followupOwners},

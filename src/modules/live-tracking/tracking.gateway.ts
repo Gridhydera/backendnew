@@ -15,9 +15,11 @@ export class TrackingGateway implements OnGatewayConnection{
    const req:any={headers:{authorization:token?`Bearer ${token}`:undefined,'x-grid-background':'1'},cookies,method:'GET'};
    await this.auth.authenticate(req);
    const actor=req.actor as TrackingActor;
-   for(const employeeId of await this.tracking.allowedIds(actor))client.join(`${actor.organizationId}:${employeeId}`);
+   if(typeof this.tracking.assertFieldRead==='function')await this.tracking.assertFieldRead(actor);
+   const employeeIds=await this.tracking.allowedIds(actor);
+   for(const employeeId of employeeIds)client.join(`${actor.organizationId}:${employeeId}`);
    client.data.actor=actor;
-   client.emit('tracking:connected',{employeeIds:await this.tracking.allowedIds(actor)});
+   client.emit('tracking:connected',{employeeIds});
   }catch{client.emit('tracking:error',{message:'Authentication required'});client.disconnect(true);}
  }
  publish(organizationId:string,employeeId:string,point:any){this.server?.to(`${organizationId}:${employeeId}`).emit('tracking:location',point);}

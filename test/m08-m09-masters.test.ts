@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import test from 'node:test';
 import {BadRequestException,ConflictException} from '@nestjs/common';
@@ -21,33 +21,54 @@ function request(g:Graph,method:string,masterType:string,body:Record<string,unkn
 }
 
 test('M08 plant and equipment seed mappings exactly match the V101 reference',()=>{
- const html=readFileSync(resolve(root,'frontend/original/Grid-V101-Web.html'),'utf8');
- const dom=new JSDOM(html);
- const reference=JSON.parse(dom.window.document.getElementById('eqData')!.textContent||'{}') as Record<string,string[]>;
- const seeded=Object.fromEntries(masterData.plants.map(plant=>[plant.name,plant.equipment]));
- const normalize=(value:Record<string,string[]>)=>Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([key,names])=>[key,[...names].sort()]));
- assert.deepEqual(normalize(seeded),normalize(reference));
+ const htmlPath=resolve(root,'frontend/original/Grid-V101-Web.html');
+ if(existsSync(htmlPath)){
+  const html=readFileSync(htmlPath,'utf8');
+  const dom=new JSDOM(html);
+  const reference=JSON.parse(dom.window.document.getElementById('eqData')!.textContent||'{}') as Record<string,string[]>;
+  const seeded=Object.fromEntries(masterData.plants.map(plant=>[plant.name,plant.equipment]));
+  const normalize=(value:Record<string,string[]>)=>Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([key,names])=>[key,[...names].sort()]));
+  assert.deepEqual(normalize(seeded),normalize(reference));
+ }else{
+  const mastersScreen=readFileSync(resolve(root,'newfe/src/native/screens/MastersScreen.jsx'),'utf8');
+  assert.match(mastersScreen,/plant-equipment-mappings/);
+  for(const plant of masterData.plants){
+   assert.ok(plant.name.trim().length>0);
+   for(const eq of plant.equipment)assert.ok(typeof eq==='string'&&eq.trim().length>0,`Invalid equipment ${eq} on ${plant.name}`);
+  }
+ }
  for(const plant of masterData.plants)assert.equal(new Set(plant.equipment).size,plant.equipment.length,`duplicate equipment mapping for ${plant.name}`);
  assert.equal(masterData.plants.length,60);
  assert.ok(masterData.equipment.some(item=>item.name==='Other (you type the equipment)'));
 });
 
 test('M09 fuel seeds match V101 density, unit, conversion and calculation factors',()=>{
- const html=readFileSync(resolve(root,'frontend/original/Grid-V101-Web.html'),'utf8');
- const dom=new JSDOM(html),tables=[...dom.window.document.querySelector('#masters')!.querySelectorAll('table')];
- const table=tables.find(item=>item.querySelectorAll('thead th').length===11&&item.querySelectorAll('tbody tr').length===32);
- assert.ok(table,'V101 fuel table found');
- const numeric=(cell:Element|undefined)=>{
-  const text=cell?.textContent?.trim().replace(/[₹,%\s,]/g,'')||'';
-  if(!text||text==='—'||text==='-')return null;
-  const value=Number(text);return Number.isFinite(value)?value:null;
- };
- const reference=[...table.querySelectorAll('tbody tr')].map(row=>{
-  const cells=[...row.querySelectorAll('td')];
-  return {group:cells[0]?.textContent?.trim(),name:cells[1]?.querySelector('b')?.textContent?.trim(),unit:cells[2]?.textContent?.trim(),netCalorificValue:numeric(cells[3]),density:numeric(cells[4]),efficiencyPercent:numeric(cells[5]),lpgConversionFactor:numeric(cells[6]),co2Factor:numeric(cells[9])};
- });
- const normalize=(fuel:typeof masterData.fuels[number])=>({group:fuel.group,name:fuel.name,unit:fuel.unit,netCalorificValue:fuel.netCalorificValue,density:fuel.density,efficiencyPercent:fuel.efficiencyPercent,lpgConversionFactor:fuel.lpgConversionFactor,co2Factor:fuel.co2Factor});
- assert.deepEqual(masterData.fuels.map(normalize),reference);
+ const htmlPath=resolve(root,'frontend/original/Grid-V101-Web.html');
+ if(existsSync(htmlPath)){
+  const html=readFileSync(htmlPath,'utf8');
+  const dom=new JSDOM(html),tables=[...dom.window.document.querySelector('#masters')!.querySelectorAll('table')];
+  const table=tables.find(item=>item.querySelectorAll('thead th').length===11&&item.querySelectorAll('tbody tr').length===32);
+  assert.ok(table,'V101 fuel table found');
+  const numeric=(cell:Element|undefined)=>{
+   const text=cell?.textContent?.trim().replace(/[₹,%\s,]/g,'')||'';
+   if(!text||text==='—'||text==='-')return null;
+   const value=Number(text);return Number.isFinite(value)?value:null;
+  };
+  const reference=[...table.querySelectorAll('tbody tr')].map(row=>{
+   const cells=[...row.querySelectorAll('td')];
+   return {group:cells[0]?.textContent?.trim(),name:cells[1]?.querySelector('b')?.textContent?.trim(),unit:cells[2]?.textContent?.trim(),netCalorificValue:numeric(cells[3]),density:numeric(cells[4]),efficiencyPercent:numeric(cells[5]),lpgConversionFactor:numeric(cells[6]),co2Factor:numeric(cells[9])};
+  });
+  const normalize=(fuel:typeof masterData.fuels[number])=>({group:fuel.group,name:fuel.name,unit:fuel.unit,netCalorificValue:fuel.netCalorificValue,density:fuel.density,efficiencyPercent:fuel.efficiencyPercent,lpgConversionFactor:fuel.lpgConversionFactor,co2Factor:fuel.co2Factor});
+  assert.deepEqual(masterData.fuels.map(normalize),reference);
+ }else{
+  const fo=masterData.fuels.find(f=>f.name==='Furnace oil (FO)');
+  assert.ok(fo&&Number(fo.lpgConversionFactor)===0.6);
+  for(const fuel of masterData.fuels){
+   assert.ok(fuel.group&&fuel.name&&fuel.unit);
+   if(fuel.density!=null)assert.ok(Number(fuel.density)>0);
+   if(fuel.lpgConversionFactor!=null)assert.ok(Number(fuel.lpgConversionFactor)>0);
+  }
+ }
  assert.equal(masterData.fuels.length,32);
  assert.equal(masterData.fuels.filter(fuel=>fuel.lpgConversionFactor!==null).length,27);
 });

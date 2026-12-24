@@ -100,7 +100,7 @@ export function calculate(g:Graph,input:Data):Data{
   return {score,priorityBand:band(score),thresholds:{high,medium},monthlyRevenue:monthlyRevenue.toFixed(2),annualRevenue:monthlyRevenue.mul(12).toFixed(2),cylinderQuantity:cylinders.toString(),priceBasisId:price?.id,monthlyMargin:monthlyMargin.toFixed(2),annualMargin:monthlyMargin.mul(12).toFixed(2)};
  }
  if(type==='teaas'){
-  let heat=0,bill=0;
+  let heat=0,bill=0,steamKgPerHour=0;
   for(const line of input.thermalEquipment||[]){
    const eq=g.get('master:equipment-types',line.equipmentTypeId),steam=eq.code==='boiler';
    const kgph=numeric(line,'steamKgPerHour','Steam kg per hour',{min:0})??0;
@@ -108,6 +108,7 @@ export function calculate(g:Graph,input:Data):Data{
    const hours=numeric(line,'hoursPerDay','Equipment hours per day',{min:0,max:24})??0;
    const days=numeric(line,'workingDaysPerMonth','Equipment working days per month',{min:0,max:31,integer:true})??0;
    const k=steam?kgph*600:kcalph;heat+=k;
+   if(steam)steamKgPerHour+=kgph;
    const work=hours*days;
    const tariff=numeric(input,steam?'steamTariff':'heatTariff',steam?'Steam tariff':'Heat tariff',{min:0})??0;
    bill+=steam?kgph*work/1000*tariff:k*work/1000*tariff;
@@ -122,7 +123,7 @@ export function calculate(g:Graph,input:Data):Data{
   const parts={heatLoad:!heat?0:heat>=3e6?30:heat>=1.5e6?25:heat>=7.5e5?18:heat>=3e5?10:4,savings:savings===null?0:savings>=5e5?20:savings>=3e5?16:savings>=1.5e5?12:savings>=5e4?7:savings>0?3:0,fuelFit,contact:Math.min(15,contact),stage:Number(stage.points||0)};
   const configured=applyRules(parts,{heatLoad:heat,savings,fuelFit:fuel.code||input.fuelId,contact,stage:stage.code},rule);
   const score=Object.values(configured).reduce((a:number,b:any)=>a+Number(b),0);
-  return {heatKcalPerHour:heat,monthlyBill:bill.toFixed(2),monthlySavings:savings===null?null:savings.toFixed(2),score,priorityBand:band(score),thresholds:{high,medium},parts:configured};
+  return {heatKcalPerHour:heat,steamKgPerHour,monthlyBill:bill.toFixed(2),monthlySavings:savings===null?null:savings.toFixed(2),score,priorityBand:band(score),thresholds:{high,medium},parts:configured};
  }
  const price=requirePriceBasis(g,asOfDate),{lpg,netoff}=validPriceBasisFields(price);
  if(!input.fuelId)throw new BadRequestException('Select a fuel before calculating an industrial estimate');
