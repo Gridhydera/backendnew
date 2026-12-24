@@ -94,7 +94,21 @@ export function runReport(g:Graph,id:string,b:Data,overrideRows?:Data[]){
  }
  if(from&&to&&to<from)throw new BadRequestException('Invalid date range');
  const key=dateKeys[id];
- if(key&&(from||to))rows=rows.filter(row=>{const value=String(row[key]||'').slice(0,10);return !!value&&(!from||value>=from)&&(!to||value<=to);});
+ const hasTime=(v?:string)=>Boolean(v&&/[T ]\d{2}:\d{2}/.test(String(v)));
+ const normBound=(v:string,isEnd:boolean)=>{
+  const s=String(v||'').trim();
+  if(!s)return '';
+  if(hasTime(s))return s.replace(' ','T').slice(0,16);
+  return s.slice(0,10)+(isEnd?'T23:59':'T00:00');
+ };
+ const fromBound=from?normBound(from,false):'';
+ const toBound=to?normBound(to,true):'';
+ if(key&&(fromBound||toBound))rows=rows.filter(row=>{
+  const rawVal=String(row[key]||'').trim();
+  if(!rawVal)return false;
+  const val=hasTime(rawVal)?rawVal.replace(' ','T').slice(0,16):rawVal.slice(0,10)+'T00:00';
+  return (!fromBound||val>=fromBound)&&(!toBound||val<=toBound);
+ });
  rows=rows.filter(row=>Object.entries(b.filters||{}).every(([key,value])=>value==null||value===''||String(row[key])===String(value)));
  if(b.criterion)rows=rows.filter(row=>matches(row,b.criterion));
  if(b.sortBy)rows.sort((a,c)=>String(a[b.sortBy]??'').localeCompare(String(c[b.sortBy]??''))*(b.sortOrder==='desc'?-1:1));
