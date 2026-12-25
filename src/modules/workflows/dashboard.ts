@@ -2,6 +2,7 @@ import {Graph,plusDays,today} from '../../common/graph';
 import {Data,RecordRow} from '../../common/types';
 import {canSee} from './access';
 import {attendance} from './workflow.service';
+import {projectLeadCalculation} from '../leads/leads.service';
 
 const DAY=86400000;
 const datePart=(value:any)=>typeof value==='string'?value.slice(0,10):'';
@@ -34,7 +35,13 @@ export function dashboardData(g:Graph,q:Data={}){
  const rows=(kind:string)=>g.list(kind).filter(row=>canSee(g,row));
  const allEmployees=rows('employees').filter(e=>e.active!==false);
  const allEmpById=new Map(allEmployees.map(e=>[e.id,e]));
- const allLeads=rows('leads');
+ const allLeads=rows('leads').map(l=>{
+  if(!l.leadTypeId)return l;
+  const hasInputs=Boolean(l.fuelId||l.dailyConsumption||l.monthlyConsumption||(Array.isArray(l.cylinderLines)&&l.cylinderLines.length)||(Array.isArray(l.thermalEquipment)&&l.thermalEquipment.length));
+  if(!hasInputs&&l.calculation)return l;
+  const p=projectLeadCalculation(g,l);
+  return p.calculationStatus==='complete'?p:l;
+ });
  const allLeadById=new Map(allLeads.map(l=>[l.id,l]));
  const officeId=q.officeId?String(q.officeId):'',ownerId=q.ownerId?String(q.ownerId):'',stateId=q.stateId?String(q.stateId):'',leadTypeId=q.leadTypeId?String(q.leadTypeId):'';
  const employees=allEmployees.filter(e=>(!officeId||e.officeId===officeId)&&(!stateId||e.stateId===stateId)&&(!ownerId||e.id===ownerId));

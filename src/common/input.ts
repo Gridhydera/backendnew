@@ -23,6 +23,9 @@ export function bodyDefinition(op:Operation,masterType?:string){
  if(op.path==='/api/v1/employees'&&op.method==='POST'&&!/\bemployeeCode\b/.test(text))text+=', employeeCode, canSignIn, password';
  if(op.path==='/api/v1/leave/requests'&&op.method==='POST')text+=', employeeId';
  if(op.path==='/api/v1/comp-off/claims'&&op.method==='POST')text+=', hoursWorked';
+ if(op.path==='/api/v1/leads/{id}/contact-logs'&&op.method==='POST')text+=', direction, attachmentIds[]';
+ if((op.path==='/api/v1/proposals/calculation-preview'||op.path==='/api/v1/proposals'||op.path==='/api/v1/proposals/{id}')&&['POST','PATCH'].includes(op.method)&&!/\bboq\b/.test(text))text+=', boq[], equipment[], discount, installDays, referenceNumber, proposalDate, siteNote, paymentTerms, warranty, validity, industry';
+ if(op.path==='/api/v1/proposals/sizing-preview'&&op.method==='POST'){text=text.replace('plantTypeId*','plantTypeId');if(!/\bfuelCode\b/.test(text))text+=', fuelCode, dailyConsumption, operatingHoursPerDay, industry';}
  if(op.path.endsWith('/contacts/{contactId}')&&op.method==='PATCH')text='name, designation, phone, email, primary, version*';
  if(op.path==='/api/v1/proposal-templates/{id}'&&op.method==='PATCH')text='name, leadTypeId, sections[], terms, branding, version*';
  if(op.path==='/api/v1/reporting-timings/{employeeId}')text=groups.Timing.replace('employeeId*,','')+', version';
@@ -87,7 +90,8 @@ export function validateBody(op:Operation,body:Data,masterType?:string):Data{
   else if(['filters','columnMappings','bankDetails','credentialValues','serialSelections','edits','fieldPermissions','branding','header','footer','criteria','criterion','quantities','parameters','specifications','testVariables','templateMappings','specificationFields','variableDefinitions','proposedQuote'].includes(name)) v=z.record(z.string(),z.unknown());
   else if(name==='locationIntervalMinutes') v=z.number().int().refine(x=>[1,2,5].includes(x),'Choose a supported location interval');
   else if(name==='priceMonth') v=z.string().max(2000);
-  else if(/consumption|quantity|price|cost|tariff|margin|percent|latitude|longitude|radius|graceMinutes|intervalDays|creditDays|padding|nextSequence|annualEntitlement|carryForwardLimit|noticeDays|maxConsecutiveDays|appealDays|maxAppeals|durationSeconds|accuracyMetres|Hours|DaysPerMonth|tenureYears|capacityKg|density|efficiency|Calorific|Conversion|co2Factor|minimumQuantity|factor|rank|sortOrder|netOff|transportPerUnit|standardBoqFunded|adderPerUnit|sellingPrice|marginPerCylinder/i.test(name)) v=z.union([z.number(),z.string().min(1)]).refine(x=>Number.isFinite(Number(x)),'Finite number required');
+  else if(/Id$/.test(name)) v=z.string().min(1).max(191);
+  else if(/consumption|quantity|price|cost|tariff|margin|percent|latitude|longitude|radius|graceMinutes|intervalDays|creditDays|padding|nextSequence|annualEntitlement|carryForwardLimit|noticeDays|maxConsecutiveDays|appealDays|maxAppeals|durationSeconds|accuracyMetres|Hours|DaysPerMonth|tenureYears|capacityKg|density|efficiency|Calorific|Conversion|co2Factor|minimumQuantity|factor|rank|sortOrder|netOff|transportPerUnit|standardBoqFunded|adderPerUnit|sellingPrice|marginPerCylinder|steamKgPerHour|heatKcalPerHour/i.test(name)) v=z.union([z.number(),z.string().min(1)]).refine(x=>Number.isFinite(Number(x)),'Finite number required');
   else if(name==='password') v=z.string().min(8,'Password needs at least 8 characters').max(2000);
   else v=z.string().max(['text','content','notes','description','message','reason'].includes(name)?64000:2000);
   if(!f.required)v=v.nullable();

@@ -165,7 +165,7 @@ export function visitAction(g:Graph,id:string|undefined,action:string,b:Data){
  const actorEmployeeId=g.actor.employeeId||(TEMP_TEST_CHECKIN_EMAILS.has(actorEmail)?(matchedEmp?.id||g.actor.id):null);
  if(action==='check-in'){
   required(b,'leadId','latitude','longitude');
-  if(!actorEmployeeId)throw new BadRequestException('Link this account to an employee before checking in');
+  if(!actorEmployeeId)throw new BadRequestException('Your login account is not linked to an employee profile. Ask an administrator to link your account in People before checking in.');
   const latitude=finite(b.latitude,'latitude'),longitude=finite(b.longitude,'longitude');
   if(b.accuracyMetres!=null&&finite(b.accuracyMetres,'accuracyMetres')<0)throw new BadRequestException('accuracyMetres must be nonnegative');
   const lead=g.get('leads',b.leadId);assertAccess(g,lead);

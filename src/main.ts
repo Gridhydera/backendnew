@@ -62,6 +62,20 @@ export async function bootstrap(){
   const db=app.get(PrismaService);
   await db.$queryRaw`SELECT 1`;
   console.info('[startup] Database connected.');
+  const orgs=await db.organization.findMany({select:{id:true}});
+  for(const org of orgs){
+   const count=await db.resource.count({where:{organizationId:org.id,kind:'proposal-templates',deletedAt:null}});
+   if(count===0){
+    const indLt=await db.resource.findFirst({where:{organizationId:org.id,kind:'master:lead-types',code:'ind',deletedAt:null},select:{id:true}});
+    const existingCode=await db.resource.findFirst({where:{organizationId:org.id,kind:'proposal-templates',code:'DEFAULT-IND'}});
+    if(!existingCode){
+     try{
+      await db.resource.create({data:{id:randomUUID(),organizationId:org.id,kind:'proposal-templates',code:'DEFAULT-IND',version:1,createdBy:'system',updatedBy:'system',data:{name:'Standard Industrial LPG Conversion Proposal',leadTypeId:indLt?.id||null,active:true,sections:[{key:'cover',title:'Cover & Executive Summary',enabled:true},{key:'fuel_savings',title:'Fuel Cost & Savings Analysis',enabled:true},{key:'sizing',title:'LPG Installation Sizing',enabled:true},{key:'boq',title:'Equipment Scope & Commercials',enabled:true},{key:'terms',title:'Terms & Conditions',enabled:true}],terms:'Standard Clear Energy commercial terms apply.',branding:{company:'Clear Energy',tagline:'Clean industrial heating'}}}});
+      console.info(`[startup] Initialized default proposal template for org ${org.id}`);
+     }catch(err:any){if(err?.code!=='P2002')throw err;}
+    }
+   }
+  }
  }catch(error){
   console.error('[startup] Database connection failed. API is not ready. Check DATABASE_URL and database availability.');
   console.error('[startup] Database probe error:',JSON.stringify(startupErrorDetails(error)));

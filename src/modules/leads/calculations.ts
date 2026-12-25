@@ -6,6 +6,16 @@ import path from 'node:path';
 const {PE,PI}=require(path.resolve(__dirname,'../../../assets/proposal-engine.cjs'));
 
 const missing=(v:any)=>v===undefined||v===null||v==='';
+function defaultFuelFitPoints(fuel:Data){
+ const label=String(fuel?.name||fuel?.code||'').trim();
+ if(!label)return 3;
+ if(/tyre/i.test(label))return 15;
+ if(/furnace|\bfo\b|lshs/i.test(label))return 13;
+ if(/ldo|light diesel/i.test(label))return 12;
+ if(/hsd|diesel|sko|kerosene/i.test(label))return 10;
+ if(/png|lpg|natural gas|biogas|propane|cng/i.test(label))return 0;
+ return 5;
+}
 function numeric(input:Data,key:string,label=key,options:{min?:number;max?:number;integer?:boolean}={}):number|undefined{
  const value=input[key];if(missing(value))return undefined;
  const n=typeof value==='number'?value:Number(typeof value==='string'?value.replace(/,/g,'').trim():value);
@@ -63,7 +73,7 @@ function applyRules(parts:Data,values:Data,rule?:Data){
   if(configured.conditionType==='bands'){
    const band=(configured.bands||[]).find((b:Data)=>{const t=Number(b.threshold);switch(b.comparison){case '>=':return Number(value)>=t;case '>':return Number(value)>t;case '<=':return Number(value)<=t;case '<':return Number(value)<t;case '=':return String(value)===String(b.threshold);default:throw new BadRequestException('Unknown score comparison');}});
    points=band?Number(band.points):Number(configured.parameters?.defaultPoints??0);
-  }else if(configured.conditionType==='mapping')points=Number(configured.parameters?.mapping?.[String(value)]??configured.parameters?.defaultPoints??0);
+  }else if(configured.conditionType==='mapping'){const mapped=configured.parameters?.mapping?.[String(value)];points=mapped!=null?Number(mapped):(code==='fuelFit'?Number(result[code]):Number(configured.parameters?.defaultPoints??0));}
   else if(configured.conditionType==='fixed')points=Number(configured.parameters?.points??0);
   else throw new BadRequestException('Unsupported score conditionType');
   if(!Number.isFinite(points)||points<0||points>Number(configured.maximumPoints))throw new BadRequestException('Score points exceed configured limits');
@@ -80,16 +90,26 @@ export function calculate(g:Graph,input:Data):Data{
  const band=(score:number)=>score>=high?'High':score>=medium?'Medium':'Low';
  if(type==='retail'){
   const price=effectivePrice(g.list('price-bases'),asOfDate);
+  const cylTypes=g.list('master:cylinder-types');
   let monthlyRevenue=new Decimal(0),monthlyMargin=new Decimal(0),cylinders=new Decimal(0);
   for(const line of input.cylinderLines||[]){
-   if(missing(line.quantityPerMonth))throw new BadRequestException('Retail quantity per month is required');
-   const quantity=numeric(line,'quantityPerMonth','Retail quantity per month',{min:0})!;
-   const p=price?.cylinderPrices?.find((x:Data)=>x.cylinderTypeId===line.cylinderTypeId);
+   const rawQty=line.quantityPerMonth??line.cylindersPerMonth??line.quantity;
+   if(missing(rawQty))throw new BadRequestException('Retail quantity per month is required');
+   const quantity=numeric({q:rawQty},'q','Retail quantity per month',{min:0})!;
+   let cylTypeId=line.cylinderTypeId;
+   if(!cylTypeId&&line.cylinderType){
+    const target=String(line.cylinderType).trim().toLowerCase();
+    const matched=cylTypes.find((c:Data)=>String(c.name||'').trim().toLowerCase()===target||String(c.code||'').trim().toLowerCase()===target||String(c.name||'').toLowerCase().includes(target));
+    cylTypeId=matched?.id;
+   }
+   const p=price?.cylinderPrices?.find((x:Data)=>x.cylinderTypeId===cylTypeId);
    if(!p)throw new BadRequestException(`No cylinder price covers ${asOfDate}`);
    const defaultPrice=positiveRecordValue(p.sellingPrice,'Cylinder selling price');
    const margin=positiveRecordValue(p.marginPerCylinder,'Cylinder margin');
-   const ourPrice=numeric(line,'ourPrice','Retail selling price',{min:0})??defaultPrice;
-   const discount=numeric(line,'ourDiscount','Retail discount',{min:0})??0;
+   const rawOurPrice=line.ourPrice!==undefined&&line.ourPrice!==''&&Number(line.ourPrice)>0?line.ourPrice:(line.sellingPrice!==undefined&&Number(line.sellingPrice)>0?line.sellingPrice:undefined);
+   const ourPrice=rawOurPrice!==undefined?numeric({p:rawOurPrice},'p','Retail selling price',{min:0})!:defaultPrice;
+   const rawDiscount=line.ourDiscount??line.offeredDiscount;
+   const discount=rawDiscount!==undefined&&rawDiscount!==''?numeric({d:rawDiscount},'d','Retail discount',{min:0})!:0;
    if(discount>margin)throw new BadRequestException('Retail discount cannot exceed the configured cylinder margin');
    monthlyRevenue=monthlyRevenue.plus(new Decimal(quantity).mul(ourPrice));
    monthlyMargin=monthlyMargin.plus(new Decimal(quantity).mul(margin-discount));cylinders=cylinders.plus(quantity);
@@ -100,30 +120,66 @@ export function calculate(g:Graph,input:Data):Data{
   return {score,priorityBand:band(score),thresholds:{high,medium},monthlyRevenue:monthlyRevenue.toFixed(2),annualRevenue:monthlyRevenue.mul(12).toFixed(2),cylinderQuantity:cylinders.toString(),priceBasisId:price?.id,monthlyMargin:monthlyMargin.toFixed(2),annualMargin:monthlyMargin.mul(12).toFixed(2)};
  }
  if(type==='teaas'){
-  let heat=0,bill=0,steamKgPerHour=0;
+  const eqMaster=g.list('master:equipment-types');
+  let heat=0,bill=0,steamKgPerHour=0,steamTonnesPerMonth=0,nonSteamKcalPerMonth=0;
   for(const line of input.thermalEquipment||[]){
-   const eq=g.get('master:equipment-types',line.equipmentTypeId),steam=eq.code==='boiler';
-   const kgph=numeric(line,'steamKgPerHour','Steam kg per hour',{min:0})??0;
-   const kcalph=numeric(line,'heatKcalPerHour','Heat kcal per hour',{min:0})??0;
-   const hours=numeric(line,'hoursPerDay','Equipment hours per day',{min:0,max:24})??0;
-   const days=numeric(line,'workingDaysPerMonth','Equipment working days per month',{min:0,max:31,integer:true})??0;
-   const k=steam?kgph*600:kcalph;heat+=k;
-   if(steam)steamKgPerHour+=kgph;
+   const eq=(line.equipmentTypeId?eqMaster.find((x:Data)=>x.id===line.equipmentTypeId):undefined)||{code:'',name:line.otherName||line.name||''};
+   const specs=line.specifications&&typeof line.specifications==='object'?line.specifications:{};
+   const specsText=typeof specs.specs==='string'?specs.specs:'';
+   const parsedSteamMatch=/steam\s+([\d,.]+)\s*kg\/hr/i.exec(specsText);
+   const rawSteam=line.steamKgPerHour!==undefined&&line.steamKgPerHour!==''?line.steamKgPerHour:(parsedSteamMatch?parsedSteamMatch[1]:undefined);
+   const rawHeat=line.heatKcalPerHour!==undefined&&line.heatKcalPerHour!==''?line.heatKcalPerHour:line.heatLoadKcalPerHr;
+   const kgph=rawSteam!==undefined?numeric({v:rawSteam},'v','Steam kg per hour',{min:0})??0:0;
+   const kcalph=rawHeat!==undefined?numeric({v:rawHeat},'v','Heat kcal per hour',{min:0})??0:0;
+   const eqLabel=`${eq.code||''} ${eq.name||''} ${line.otherName||''}`;
+   const steam=eq.code==='boiler'||(/boiler|steam/i.test(eqLabel)&&!(kcalph>0&&kgph===0))||(kgph>0&&kcalph===0);
+   const rawHours=line.hoursPerDay??specs.hoursPerDay;
+   const rawDays=line.workingDaysPerMonth??specs.daysPerMonth??specs.workingDaysPerMonth;
+   const hours=rawHours!==undefined&&rawHours!==''?numeric({v:rawHours},'v','Equipment hours per day',{min:0,max:24})??0:0;
+   const days=rawDays!==undefined&&rawDays!==''?numeric({v:rawDays},'v','Equipment working days per month',{min:0,max:31,integer:true})??0:0;
+   const k=steam?(kgph>0?kgph*600:kcalph):kcalph;
+   heat+=k;
    const work=hours*days;
-   const tariff=numeric(input,steam?'steamTariff':'heatTariff',steam?'Steam tariff':'Heat tariff',{min:0})??0;
-   bill+=steam?kgph*work/1000*tariff:k*work/1000*tariff;
+   if(steam){
+    const effectiveKgph=kgph>0?kgph:(kcalph>0?kcalph/600:0);
+    steamKgPerHour+=effectiveKgph;
+    steamTonnesPerMonth+=effectiveKgph*work/1000;
+   }else{
+    nonSteamKcalPerMonth+=k*work;
+   }
   }
+  const steamTariff=numeric(input,'steamTariff','Steam tariff',{min:0})??0;
+  const heatTariff=numeric(input,'heatTariff','Heat tariff',{min:0})??0;
+  bill=(steamTariff>0?steamTonnesPerMonth*steamTariff:0)+(heatTariff>0?(nonSteamKcalPerMonth/1000)*heatTariff:0);
   const q=numeric(input,'currentFuelQuantity','Current fuel quantity',{min:0}),p=numeric(input,'currentFuelPrice','Current fuel price',{min:0});
   if((q===undefined)!==(p===undefined))throw new BadRequestException('Current fuel quantity and price must be provided together');
-  const cost=q===undefined?undefined:q*(p??0),savings=cost===undefined?null:cost-bill;
-  const fuel:Data=input.fuelId?g.get('master:fuels',input.fuelId):{};
-  const fuelFit=Number(fuel.scorePoints??3),designation=String(input.designation||'');
+  const cost=q!==undefined&&p!==undefined?q*p:undefined;
+  const hasCurrentCost=cost!==undefined&&cost>0;
+  const hasProposedBill=bill>0;
+  const explicitZeroPair=cost===0&&bill===0;
+  // V101 reference rule (tcalc): savings require BOTH current fuel expenditure AND valid proposed TEaaS billing.
+  // Never treat existing monthly fuel cost as 100% savings when equipment heat/steam demand or tariff is missing.
+  const savings=hasCurrentCost&&hasProposedBill?cost!-bill:(explicitZeroPair?0:null);
+  const fuel:Data=input.fuelId?(g.list('master:fuels').find((x:Data)=>x.id===input.fuelId)||{}):{name:input.fuelName||''};
+  const fuelFit=fuel.scorePoints!=null?Number(fuel.scorePoints):defaultFuelFitPoints(fuel);
+  const designation=String(input.designation||'');
   const contact=(/MD|Managing|Director|Owner|Proprietor|Partner|CEO|Chairman|GM|General Manager|Plant Head|President|VP/i.test(designation)?8:/Manager|Engineer|Head|Supervisor|Incharge|In-charge|Chef|Officer/i.test(designation)?5:2)+(input.contactName?4:0)+(input.email?3:0);
-  const stage:Data=input.stageId?g.get('master:lead-stages',input.stageId):{points:2};
+  const stage:Data=input.stageId?(g.list('master:lead-stages').find((x:Data)=>x.id===input.stageId)||{points:2}):{points:2};
   const parts={heatLoad:!heat?0:heat>=3e6?30:heat>=1.5e6?25:heat>=7.5e5?18:heat>=3e5?10:4,savings:savings===null?0:savings>=5e5?20:savings>=3e5?16:savings>=1.5e5?12:savings>=5e4?7:savings>0?3:0,fuelFit,contact:Math.min(15,contact),stage:Number(stage.points||0)};
   const configured=applyRules(parts,{heatLoad:heat,savings,fuelFit:fuel.code||input.fuelId,contact,stage:stage.code},rule);
   const score=Object.values(configured).reduce((a:number,b:any)=>a+Number(b),0);
-  return {heatKcalPerHour:heat,steamKgPerHour,monthlyBill:bill.toFixed(2),monthlySavings:savings===null?null:savings.toFixed(2),score,priorityBand:band(score),thresholds:{high,medium},parts:configured};
+  return {
+   heatKcalPerHour:heat,
+   steamKgPerHour,
+   currentFuelCost:hasCurrentCost?cost!.toFixed(2):(cost===0?'0.00':null),
+   monthlyBill:hasProposedBill||explicitZeroPair?bill.toFixed(2):null,
+   monthlySavings:savings===null?null:savings.toFixed(2),
+   annualSavings:savings===null?null:(savings*12).toFixed(2),
+   score,
+   priorityBand:band(score),
+   thresholds:{high,medium},
+   parts:configured,
+  };
  }
  const price=requirePriceBasis(g,asOfDate),{lpg,netoff}=validPriceBasisFields(price);
  if(!input.fuelId)throw new BadRequestException('Select a fuel before calculating an industrial estimate');
@@ -149,7 +205,7 @@ export function calculate(g:Graph,input:Data):Data{
  const savingPerUnit=liquid-lpgUnit,saving=savingPerUnit*monthly,kg=monthly*factor;
  const dailyLitres=dailyBase,lpgKgPerDay=dailyLitres*factor;
  const fuelUnitCode=fuel.unitId?g.get('master:units',fuel.unitId).code:'unit';
- const scoreParts={volume:kg>=75000?30:kg>=50000?25:kg>=25000?18:kg>=10000?10:kg>0?4:0,savings:saving>=500000?20:saving>=300000?16:saving>=150000?12:saving>=50000?7:saving>0?3:0,fuelFit:Number(fuel.scorePoints??3),contact:(/MD|Director|Owner|GM|Plant Head/i.test(input.designation||'')?8:/Manager|Engineer/i.test(input.designation||'')?5:2)+(input.phone?4:0)+(input.email?3:0),stage:Number(input.stageId?g.get('master:lead-stages',input.stageId).points||0:2)};
+ const scoreParts={volume:kg>=75000?30:kg>=50000?25:kg>=25000?18:kg>=10000?10:kg>0?4:0,savings:saving>=500000?20:saving>=300000?16:saving>=150000?12:saving>=50000?7:saving>0?3:0,fuelFit:fuel.scorePoints!=null?Number(fuel.scorePoints):defaultFuelFitPoints(fuel),contact:(/MD|Director|Owner|GM|Plant Head/i.test(input.designation||'')?8:/Manager|Engineer/i.test(input.designation||'')?5:2)+(input.phone?4:0)+(input.email?3:0),stage:Number(input.stageId?g.get('master:lead-stages',input.stageId).points||0:2)};
  const configured=applyRules(scoreParts,{volume:kg,savings:saving,fuelFit:fuel.code,contact:scoreParts.contact,stage:input.stageId?g.get('master:lead-stages',input.stageId).code:'New'},rule);
  const score=Object.values(configured).reduce((a:number,b:any)=>a+Number(b),0);
  const co2AvoidedKg=monthly*Number(fuel.co2Factor||0)-kg*2.9816;
@@ -183,6 +239,15 @@ function proposalBoq(g:Graph,input:Data,date:string){
  const orgCurrency=String(g.setting('organisation').currency||'').toUpperCase();
  const warnings:string[]=[];
  const usedCurrencies=new Set<string>();
+ const rawBoq=Array.isArray(input.boq)&&input.boq.length&&!(input.boqLines&&input.boqLines.length)
+  ? input.boq.map((r:Data)=>({
+      item:String(r.item||'').trim(),
+      qty:String(r.qty??'1 No.'),
+      amount:Number(String(r.amount??0).replace(/[^0-9.-]/g,''))||0,
+      gst:Number(String(r.gst??18).replace(/[^0-9.]/g,''))===5?5:18,
+    })).filter((r:Data)=>r.item||r.amount>0)
+  : [];
+ if(rawBoq.length)return {lines:rawBoq,warnings};
  const lines=(input.boqLines||[]).map((line:Data)=>{
   const item=g.get('items',line.itemId),itemUnitId=item.unitId;
   const quantity=numeric(line,'quantity','BOQ quantity',{min:0});
@@ -234,19 +299,20 @@ export function calculateProposal(g:Graph,input:Data){
  const fuel=g.get('master:fuels',input.fuelId),selected=input.priceBasisId?g.get('price-bases',input.priceBasisId):requirePriceBasis(g,date);
  if(selected.effectiveFrom>date)throw new BadRequestException(`Selected price basis is not effective by proposal date ${date}`);
  validPriceBasisFields(selected);
- const code=String(fuel.code||'').toUpperCase();
+ const normalizeFuelKey=(c?:string|null,n?:string|null)=>{const s=`${c||''} ${n||''}`.toUpperCase();if(/TYRE|PYROLYSIS/.test(s))return 'TYRE';if(/\bLDO\b|LIGHT.?DIESEL/.test(s))return 'LDO';if(/\bHSD\b|HIGH.?SPEED.?DIESEL/.test(s))return 'HSD';if(/\bFO\b|FURNACE/.test(s))return 'FO';return String(c||'').toUpperCase();};
+ const code=normalizeFuelKey(fuel.code,fuel.name);
  if(!PE.FUELS[code])throw new BadRequestException('Original proposal engine supports FO, LDO, HSD and TYRE fuels');
  const records=g.list('price-bases').filter(p=>p.effectiveFrom<=selected.effectiveFrom).sort(sortLatest);
  const monthlyRecords=new Map<string,Data>();
  for(const row of records){const key=String(row.effectiveFrom).slice(0,7);if(!monthlyRecords.has(key))monthlyRecords.set(key,row);}
  const prices=[...monthlyRecords.values()].map(p=>{
   const row:Data={month:p.effectiveFrom.slice(0,7),date:p.effectiveFrom,LPG:Number(p.lpgPricePerKg)};
-  for(const fp of p.fuelPrices||[]){const f=g.get('master:fuels',fp.fuelId);row[String(f.code).toUpperCase()]=Number(fp.benchmarkPrice);}
+  for(const fp of p.fuelPrices||[]){const f=g.get('master:fuels',fp.fuelId);row[normalizeFuelKey(f.code,f.name)]=Number(fp.benchmarkPrice);}
   return row;
  });
  const factor:Data={...PE.DEFAULT_SETTINGS.factor},preheat:Data={...PE.DEFAULT_SETTINGS.preheat};
- for(const fp of selected.fuelPrices||[]){const f=g.get('master:fuels',fp.fuelId);factor[String(f.code).toUpperCase()]=Number(fp.conversionFactorOverride??f.lpgConversionFactor);preheat[String(f.code).toUpperCase()]=Number(fp.adderPerUnit??0);}
- const items=(input.equipment||[]).map((line:Data)=>{const eq=line.equipmentTypeId?g.get('master:equipment-types',line.equipmentTypeId):null;if(!eq&&!String(line.otherName||'').trim())throw new BadRequestException('Equipment needs a mapped equipment type or an Other name');const capacity=numeric(line,'capacity','Equipment capacity',{min:0});return {eq:eq&&PI.EQ[eq.code||'']?eq.code:'other',other:line.otherName||eq?.name,qty:1,cap:capacity,unit:line.capacityUnitId?g.get('master:units',line.capacityUnitId).code:'',make:line.make||''};});
+ for(const fp of selected.fuelPrices||[]){const f=g.get('master:fuels',fp.fuelId);const fk=normalizeFuelKey(f.code,f.name);factor[fk]=Number(fp.conversionFactorOverride??f.lpgConversionFactor);preheat[fk]=Number(fp.adderPerUnit??0);}
+ const items=(input.equipment||[]).map((line:Data)=>{const eq=line.equipmentTypeId?g.get('master:equipment-types',line.equipmentTypeId):null;if(!eq&&!String(line.otherName||'').trim())throw new BadRequestException('Equipment needs a mapped equipment type or an Other name');const capacity=numeric(line,'capacity','Equipment capacity',{min:0});const specQty=Number(line.specifications?.qty||1);return {eq:eq&&PI.EQ[eq.code||'']?eq.code:'other',other:line.otherName||eq?.name,qty:Number.isFinite(specQty)&&specQty>0?specQty:1,cap:capacity,unit:line.capacityUnitId?g.get('master:units',line.capacityUnitId).code:(line.specifications?.unit||''),make:line.make||''};});
  const boqResult=proposalBoq(g,input,date),boq=boqResult.lines;
  const dailyInput=numeric(input,'dailyConsumption','Daily consumption',{min:0}),monthlyInput=numeric(input,'monthlyConsumption','Monthly consumption',{min:0});
  if(dailyInput!==undefined&&dailyInput<=0)throw new BadRequestException('Daily consumption must be greater than zero when provided');
@@ -259,12 +325,18 @@ export function calculateProposal(g:Graph,input:Data){
  const cylinders=numeric(input,'cylinderCountOverride','Cylinder count override',{min:0,integer:true});
  const vaporisers=numeric(input,'vaporiserCountOverride','Vaporiser count override',{min:0,integer:true});
  if(cylinders!==undefined&&cylinders!==0&&cylinders%2!==0)throw new BadRequestException('Cylinder count override must be zero or an even number for paired manifolds');
- const installDays=numeric(input,'installationDays','Installation days',{min:0,integer:true});
- const inp={company:input.companyName,shortName:input.shortName||input.companyName,address:input.address||'',attention:input.attention||'',industry:industry&&PI.IND[industry.code||'']?industry.code:(/asphalt|hot mix/i.test(plant?.name||'')?'asphalt':'other'),industryOther:plant?.name||'Industrial',items,fuel:code,dailyL:daily,monthlyL:monthly,hours:hours??0,customerPrice:customerFuelPrice??'',installDays:installDays??PE.DEFAULT_SETTINGS.installDays,cylinders:cylinders??'',vaporisers:vaporisers??'',boq:boq.length?boq:[{item:'BOQ prices not supplied',qty:'',amount:0,gst:18}],date,model:input.model||'teaas'};
- const result=PE.compute(inp,prices,{...PE.DEFAULT_SETTINGS,factor,preheat,transport:Number(selected.liquidTransportPerUnit||0),maintPct:Number(selected.maintenancePercent||0),discount:Number(selected.internalNetOffPerKg||0)});
+ const installDays=numeric(input,'installationDays','Installation days',{min:0,integer:true})??numeric(input,'installDays','Installation days',{min:0,integer:true});
+ const discountVal=numeric(input,'discount','LPG discount',{min:0})??Number(selected.internalNetOffPerKg||0);
+ const indHint=String(input.industry||plant?.name||'').trim();
+ const resolvedIndustry=industry&&PI.IND[industry.code||'']?industry.code:(/asphalt|hot\s*mix/i.test(indHint)?'asphalt':(/pharma|bulk\s*drug/i.test(indHint)?'pharma':(/agro|rice|food/i.test(indHint)?'food':'other')));
+ const inp={company:input.companyName,shortName:input.shortName||input.companyName,address:input.address||'',attention:input.attention||'',industry:resolvedIndustry,industryOther:indHint||'Industrial',items,fuel:code,dailyL:daily,monthlyL:monthly,hours:hours??0,customerPrice:customerFuelPrice??'',discount:discountVal,installDays:installDays??PE.DEFAULT_SETTINGS.installDays,cylinders:cylinders??'',vaporisers:vaporisers??'',boq:boq.length?boq:[{item:'BOQ prices not supplied',qty:'',amount:0,gst:18}],date,model:input.model||'teaas'};
+ const transportVal=selected.liquidTransportPerUnit!==undefined&&selected.liquidTransportPerUnit!==null?Number(selected.liquidTransportPerUnit):PE.DEFAULT_SETTINGS.transport;
+ const maintVal=selected.maintenancePercent!==undefined&&selected.maintenancePercent!==null?Number(selected.maintenancePercent):PE.DEFAULT_SETTINGS.maintPct;
+ const result=PE.compute(inp,prices,{...PE.DEFAULT_SETTINGS,factor,preheat,transport:transportVal,maintPct:maintVal,discount:discountVal});
  if(!result.ok)throw new BadRequestException({code:'CALCULATION_INPUT_INVALID',message:'Proposal inputs incomplete',fields:result.errors});
  const sizing=result.sizing,capacityWarnings:string[]=[];
  if(sizing.dailyKg>0&&result.cylinders*PE.CYL_KG<sizing.dailyKg*sizing.storeDays)capacityWarnings.push(`Cylinder storage covers ${(result.cylinders*PE.CYL_KG/sizing.dailyKg).toFixed(2)} days, below the ${sizing.storeDays}-day sizing target.`);
  const warnings=[...result.warnings,...capacityWarnings,...boqResult.warnings];
- return {engine:'Original HTML proposal engine',priceBasisId:selected.id,sizing,cylinders:result.cylinders,vaporisers:result.vaporisers,manifolds:result.manifolds,monthlyLpgKg:result.emissions.monthlyKg,co2AvoidedTonnesPerYear:result.emissions.co2YearT,savingsComparison:result.tableA,historicalPeriodsAvailable:result.tableA?.n??0,customerPriceComparison:result.tableB,boq:boq.length?result.boq:null,pricingStatus:boq.length?'priced':'incomplete',warnings,paybackMonths:boq.length?result.payback:null};
+ const defaultBoq=PE.defaultBoq(inp,result.cylinders,result.vaporisers,installDays??PE.DEFAULT_SETTINGS.installDays);
+ return {engine:'Original HTML proposal engine',priceBasisId:selected.id,sizing,cylinders:result.cylinders,vaporisers:result.vaporisers,manifolds:result.manifolds,monthlyLpgKg:result.emissions.monthlyKg,co2AvoidedTonnesPerYear:result.emissions.co2YearT,savingsComparison:result.tableA,historicalPeriodsAvailable:result.tableA?.n??0,customerPriceComparison:result.tableB,boq:boq.length?result.boq:null,defaultBoq,pricingStatus:boq.length?'priced':'incomplete',warnings,paybackMonths:boq.length?result.payback:null};
 }

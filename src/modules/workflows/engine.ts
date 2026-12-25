@@ -83,7 +83,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   catch(err:any){if(p.id&&err instanceof BadRequestException)return projectLeadCalculation(g,input);throw err;}
  }
  if(path==='/leads/summary'){
-  let rows=filterRows(permitted(g,'leads'),q);
+  let rows=filterRows(permitted(g,'leads').map(lead=>{if(!lead.leadTypeId)return lead;const p=projectLeadCalculation(g,lead);return p.calculationStatus==='complete'?p:lead;}),q);
   if(q.openOnly===true||q.openOnly==='true')rows=rows.filter(l=>!stageOf(g,l.stageId).closesLead);
   return {total:rows.length,open:rows.filter(l=>!stageOf(g,l.stageId).closesLead).length,highPriority:rows.filter(l=>l.priorityBand==='High').length,followUpsDue:rows.filter(l=>l.followUpDate&&l.followUpDate<=today(g.timezone)&&!stageOf(g,l.stageId).closesLead).length};
  }
@@ -111,7 +111,13 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   if(action==='follow-ups'){
    if(read)return list('follow-ups',q,l.id);
    const f=g.create('follow-ups',{...b,leadId:l.id,ownerId:l.ownerId},l.id);
-   if(b.followUpDate){g.update(l,{followUpDate:b.followUpDate},false);syncFollowUp(g,l);}return f;
+   const openTasks=g.list('tasks').filter(t=>t.followUpOf===l.id&&t.status!=='done'&&!t.deletedAt);
+   const nowIso=new Date().toISOString();
+   for(const t of openTasks)g.update(t,{status:'done',completedAt:nowIso,completedBy:g.actor.id},false);
+   const stage=stageOf(g,l.stageId);
+   if(b.followUpDate){g.update(l,{followUpDate:b.followUpDate},false);syncFollowUp(g,l);}
+   else if(!stage.closesLead){g.update(l,{followUpDate:plusDays(today(g.timezone),cadence(g,stage))},false);syncFollowUp(g,l);}
+   return f;
   }
   if(action==='contact-logs')return read?list('contact-logs',q,l.id):g.create('contact-logs',{...b,leadId:l.id,ownerId:l.ownerId},l.id);
   if(method==='DELETE'){changedVersion(l,{version:q.version});for(const t of g.list('tasks').filter(x=>x.leadId===l.id))g.remove(t);return g.remove(l);}
@@ -522,7 +528,9 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  }
  if(path==='/proposals/sizing-preview'){
   const fuel=b.fuelId?g.get('master:fuels',b.fuelId):null;
-  return proposalSizing({...b,fuelCode:fuel?.code,settings:fuel?{factor:{[fuel.code||'FO']:Number(fuel.lpgConversionFactor)}}:undefined});
+  const raw=`${fuel?.code||''} ${fuel?.name||''} ${b.fuelCode||''}`.toUpperCase();
+  const normCode=/TYRE|PYROLYSIS/.test(raw)?'TYRE':(/\bLDO\b|LIGHT.?DIESEL/.test(raw)?'LDO':(/\bHSD\b|HIGH.?SPEED.?DIESEL/.test(raw)?'HSD':(/\bFO\b|FURNACE/.test(raw)?'FO':String(b.fuelCode||fuel?.code||'FO').toUpperCase())));
+  return proposalSizing({...b,fuelCode:normCode,settings:fuel?{factor:{[normCode]:Number(fuel.lpgConversionFactor)}}:undefined});
  }
  if(path==='/proposals/calculation-preview')return calculateProposal(g,b);
  if(path==='/proposals/from-lead/{leadId}'){
