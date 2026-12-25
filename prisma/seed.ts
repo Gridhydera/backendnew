@@ -12,7 +12,22 @@ async function main(){
  try{
   await client.$transaction(async db=>{
   const existing=await db.user.findUnique({where:{email:adminEmail.toLowerCase()}});
-  if(existing){console.log('Admin already exists. Seed does not reset credentials.');return;}
+  if(existing){
+   // Idempotently ensure an active default proposal template exists even on existing deployments
+   const existingTpl=await db.resource.findFirst({where:{organizationId:existing.organizationId,kind:'proposal-templates',deletedAt:null}});
+   if(!existingTpl){
+    const indLt=await db.resource.findFirst({where:{organizationId:existing.organizationId,kind:'master:lead-types',code:'ind',deletedAt:null}});
+    const tplId=id(existing.organizationId+':proposal-templates','DEFAULT-IND');
+    await db.resource.upsert({
+     where:{id:tplId},
+     update:{},
+     create:{id:tplId,organizationId:existing.organizationId,kind:'proposal-templates',code:'DEFAULT-IND',data:{name:'Standard Industrial LPG Conversion Proposal',leadTypeId:indLt?.id||null,sections:[{key:'cover',title:'Cover & Executive Summary',enabled:true},{key:'fuel_savings',title:'Fuel Cost & Savings Analysis',enabled:true},{key:'sizing',title:'LPG Installation Sizing',enabled:true},{key:'boq',title:'Equipment Scope & Commercials',enabled:true},{key:'terms',title:'Terms & Conditions',enabled:true}],terms:'Standard Clear Energy commercial terms apply.',branding:{company:'Clear Energy',tagline:'Clean industrial heating'},active:true},createdBy:existing.id,updatedBy:existing.id}
+    });
+    console.log('Ensured default active proposal template for existing organization.');
+   }
+   console.log('Admin already exists. Seed does not reset credentials.');
+   return;
+  }
   const org=await db.organization.create({data:{name:'Clear Energy',timezone:'Asia/Kolkata'}});
   const userId=randomUUID(),employeeId=randomUUID();
   await db.user.create({data:{id:userId,organizationId:org.id,email:adminEmail.toLowerCase(),fullName:'Administrator',passwordHash:passwordHash(adminPassword),roleCode:'Admin',employeeId}});
