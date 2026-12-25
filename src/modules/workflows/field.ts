@@ -30,7 +30,15 @@ export function buildEmployeeRoute(g:Graph,employeeId:string,q:Data){
  const calendarDate=(value:string)=>fmt.format(new Date(value));
  const siteLeads=g.list('leads').filter(l=>l.siteLatitude!=null&&l.siteLongitude!=null);
 
- const rawPoints=g.list('locations').filter(l=>l.employeeId===employee.id);
+ const rawPoints=[
+  ...g.list('locations').filter(l=>l.employeeId===employee.id),
+  ...g.list('visits').filter(v=>v.employeeId===employee.id&&canSee(g,v)).flatMap(v=>{
+   const pts:Data[]=[];
+   if(v.latitude!=null&&v.longitude!=null&&v.checkInAt)pts.push({employeeId:v.employeeId,latitude:v.latitude,longitude:v.longitude,accuracyMetres:v.accuracyMetres,timestamp:v.checkInAt,capturedAt:v.checkInAt,source:'visit_check_in'});
+   if(v.checkOutLocation?.latitude!=null&&v.checkOutLocation?.longitude!=null&&v.checkOutAt)pts.push({employeeId:v.employeeId,latitude:v.checkOutLocation.latitude,longitude:v.checkOutLocation.longitude,accuracyMetres:v.checkOutLocation.accuracyMetres,timestamp:v.checkOutAt,capturedAt:v.checkOutAt,source:'visit_check_out'});
+   return pts;
+  }),
+ ];
  const byMs=new Map<number,Data>();
  for(const raw of rawPoints){
   const p=validPointCoords(raw);
@@ -116,7 +124,16 @@ export function buildEmployeeRoute(g:Graph,employeeId:string,q:Data){
  const siteLeads=g.list('leads').filter(l=>l.siteLatitude!=null&&l.siteLongitude!=null);
  return employees.map(e=>{
   const visits=allVisits.filter(v=>v.employeeId===e.id&&canSee(g,v)&&calendarDate(v.checkInAt)>=from&&calendarDate(v.checkInAt)<=to);
-  const points=allLocations.filter(v=>v.employeeId===e.id&&calendarDate(v.timestamp)>=from&&calendarDate(v.timestamp)<=to).sort((a,b)=>a.timestamp.localeCompare(b.timestamp));
+  const locPoints=allLocations.filter(v=>v.employeeId===e.id&&calendarDate(v.timestamp)>=from&&calendarDate(v.timestamp)<=to);
+  const visitPts=visits.flatMap(v=>{
+   const pts:Data[]=[];
+   if(v.latitude!=null&&v.longitude!=null&&v.checkInAt)pts.push({employeeId:e.id,latitude:v.latitude,longitude:v.longitude,timestamp:v.checkInAt,capturedAt:v.checkInAt});
+   if(v.checkOutLocation?.latitude!=null&&v.checkOutLocation?.longitude!=null&&v.checkOutAt)pts.push({employeeId:e.id,latitude:v.checkOutLocation.latitude,longitude:v.checkOutLocation.longitude,timestamp:v.checkOutAt,capturedAt:v.checkOutAt});
+   return pts;
+  });
+  const byTs=new Map<string,Data>();
+  for(const p of [...locPoints,...visitPts]){const key=String(p.timestamp||p.capturedAt||'');if(key&&!byTs.has(key))byTs.set(key,p);}
+  const points=[...byTs.values()].sort((a,b)=>String(a.timestamp).localeCompare(String(b.timestamp)));
   let metres=0;for(let i=1;i<points.length;i++)metres+=distance(Number(points[i-1].latitude),Number(points[i-1].longitude),Number(points[i].latitude),Number(points[i].longitude));
   const minutesAtCustomers=visits.reduce((sum,v)=>sum+(v.checkOutAt?Math.max(0,(Date.parse(v.checkOutAt)-Date.parse(v.checkInAt))/60000):0),0);
   const stops:Data[]=[];let start=0;
