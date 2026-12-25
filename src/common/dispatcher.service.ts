@@ -309,7 +309,11 @@ export class DispatcherService {
         const email = normalizeEmail(employeeFields.workEmail);
         const settings = await this.auth.getSignInSettings(g.actor.organizationId);
         assertAllowedWorkEmail(email, settings.allowedDomains);
-        if (password) throw new BadRequestException('Passwords are disabled; members sign in with Zoho');
+        const passwordLoginEnabled = process.env.ENABLE_PASSWORD_LOGIN === 'true';
+        if (password && !passwordLoginEnabled) throw new BadRequestException('Passwords are disabled; members sign in with Zoho');
+        if (password !== undefined && password !== null && String(password).length > 0 && String(password).length < 8) {
+          throw new BadRequestException('Password must be at least 8 characters');
+        }
         if (g.list('employees').some((employee: any) => normalizeEmail(employee.workEmail) === email)) throw new BadRequestException('An employee with this work email already exists');
         const code = typeof employeeCode === 'string' ? employeeCode.trim() : '';
         if (code && g.list('employees', undefined, true).some((employee: any) => employee.code === code)) throw new BadRequestException('Employee code is already in use');
@@ -319,7 +323,9 @@ export class DispatcherService {
         const role = g.get('roles', employeeFields.roleId);
         const employee = g.create('employees', { ...employeeFields, workEmail: email, code: code || null });
         if (!g.list('reporting-timings').some(t => t.employeeId === employee.id)) g.create('reporting-timings', { employeeId: employee.id, ownerId: employee.id, startTime: '09:30', endTime: '18:30', graceMinutes: 15, workingDays: [1, 2, 3, 4, 5, 6], effectiveFrom: today(g.timezone) });
-        const effectiveHash = passwordHash(randomBytes(32).toString('hex'));
+        const effectiveHash = passwordLoginEnabled && password
+          ? passwordHash(String(password))
+          : passwordHash(randomBytes(32).toString('hex'));
         const createdUser = await g.transaction.user.create({ data: { email, fullName: employee.fullName, organizationId: g.actor.organizationId, employeeId: employee.id, passwordHash: effectiveHash, roleCode: role.code || role.name, active: true } });
         result = { ...employee, userId: createdUser.id, roleCode: createdUser.roleCode, accountActive: true, accountStatus: 'active' };
       } else if (route === '/employees' && op.method === 'GET') {

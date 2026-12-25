@@ -90,12 +90,16 @@ export class AuthService{
   const cfg=this.authConfig(),production=process.env.NODE_ENV==='production';
   return {httpOnly:true,secure:production,sameSite:production?'none' as const:'lax' as const,domain:cfg.cookieDomain,path:'/'};
  }
+ private passwordLoginEnabled(){
+  return process.env.ENABLE_PASSWORD_LOGIN==='true';
+ }
  async publicAuthConfig(){
   const cfg=this.authConfig();
   const org=this.db?.organization?.findFirst?await this.db.organization.findFirst({select:{id:true}}):null;
   const settings=await this.getSignInSettings(org?.id);
   return {
    authMode:cfg.authMode,
+   passwordLoginEnabled:this.passwordLoginEnabled(),
    zohoConfigured:isZohoConfigured(cfg),
    zohoAccountsUrl:cfg.accountsBaseUrl,
    allowedDomains:settings.allowedDomains,
@@ -274,7 +278,27 @@ export class AuthService{
  async handle(path:string,method:string,req:any,res:any){
   const body=req.body||{};
   if(path==='/auth/login'){
-   throw new ForbiddenException('Password sign-in is disabled; use Sign in with Zoho');
+   if(!this.passwordLoginEnabled()){
+    throw new ForbiddenException('Password sign-in is disabled; use Sign in with Zoho');
+   }
+   const email=String(body.email||'').trim().toLowerCase();
+   const password=String(body.password||'');
+   if(!email||!password)throw new BadRequestException('Email and password are required');
+   const user=await this.db.user.findUnique({where:{email}});
+   if(!user||!user.active||(user.lockedUntil&&user.lockedUntil>new Date())||!(await passwordMatchesAsync(password,user.passwordHash))){
+    throw new UnauthorizedException('Invalid email or password');
+   }
+   if(user.employeeId&&this.db?.resource?.findFirst){
+    const emp=await this.db.resource.findFirst({where:{id:user.employeeId,organizationId:user.organizationId,kind:'employees',deletedAt:null},select:{active:true}});
+    if(!emp||emp.active===false)throw new UnauthorizedException('Account disabled');
+   }
+   const settings=await this.getSignInSettings(user.organizationId);
+   const token=randomBytes(32).toString('hex'),csrf=randomBytes(32).toString('hex');
+   const ttlMs=settings.webIdleMinutes*60_000;
+   await this.db.session.create({data:{userId:user.id,tokenHash:hashToken(token),csrfHash:hashToken(csrf),expiresAt:new Date(Date.now()+ttlMs)}});
+   await this.logAuthEvent(user.organizationId,user.id,'SIGN_IN',{provider:'password',platform:'WEB',email});
+   res.cookie('grid_session',token,{...this.webSessionCookieOptions(),maxAge:ttlMs});
+   return {...(await this.identityFromUser(user)),csrfToken:csrf};
   }
   if(path==='/auth/password/forgot'){
    throw new ForbiddenException('Password reset is disabled; use Sign in with Zoho');

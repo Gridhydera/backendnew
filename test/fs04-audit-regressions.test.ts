@@ -6,10 +6,12 @@ import ExcelJS from 'exceljs';
 import { ConflictException } from '@nestjs/common';
 import { Graph } from '../src/common/graph';
 import { masterRequest } from '../src/modules/masters/masters.service';
-import { AuthService } from '../src/modules/auth/auth.service';
+import { AuthService, passwordHash } from '../src/modules/auth/auth.service';
 import { runReport } from '../src/modules/workflows/reports';
 import { exportFormattedReport } from '../src/modules/workflows/report-export';
 import { uploadDirectory } from '../src/modules/workflows/files';
+import { visitAction } from '../src/modules/workflows/workflow.service';
+import { TrackingService } from '../src/modules/live-tracking/tracking.service';
 
 test('FS04: Master deletion protection checks ALL references independently of visibility filters', () => {
   // Construct a graph where a restricted Admin actor cannot see another owner's lead via `canSee`
@@ -137,4 +139,77 @@ test('Reports 4, 10, 13, 16 compute previously null columns cleanly', () => {
   const r16 = runReport(g, '16', {});
   assert.equal(r16.data[0].gcal, 0.5);
   assert.equal(r16.data[0].cv, 6000000);
+});
+
+test('Temporary testing accounts test@clearenergy.ai and testone@clearenergy.ai can check in and track without employeeId', async () => {
+  for (const email of ['test@clearenergy.ai', 'testone@clearenergy.ai']) {
+    const actor: any = { id: `user_${email}`, organizationId: 'org1', employeeId: null, email, fullName: 'Test Admin', roleCode: 'Admin' };
+    const rows: any[] = [
+      { id: 'lead1', kind: 'leads', organizationId: 'org1', companyName: 'Test Lead', siteLatitude: 17.385, siteLongitude: 78.4867 },
+    ];
+    const g = new Graph(rows, actor, 'Asia/Kolkata');
+    const visit = visitAction(g, undefined, 'check-in', { leadId: 'lead1', latitude: 17.385, longitude: 78.4867 });
+    assert.equal(visit.employeeId, actor.id);
+    assert.equal(visit.status, 'active');
+
+    let createdEmployeeId = '';
+    const mockDb: any = {
+      trackingSession: {
+        findFirst: async () => null,
+        create: async ({ data }: any) => { createdEmployeeId = data.employeeId; return { id: 'sess_1', ...data }; },
+      },
+    };
+    const tracking = new TrackingService(mockDb);
+    const session = await tracking.start(actor, { deviceId: 'web' });
+    assert.equal(createdEmployeeId, actor.id);
+    assert.equal(session.id, 'sess_1');
+  }
+});
+
+test('Opt-in ENABLE_PASSWORD_LOGIN=true authenticates valid password and rejects invalid password', async (t) => {
+  const prev = process.env.ENABLE_PASSWORD_LOGIN;
+  t.after(() => {
+    if (prev === undefined) delete process.env.ENABLE_PASSWORD_LOGIN;
+    else process.env.ENABLE_PASSWORD_LOGIN = prev;
+  });
+  process.env.ENABLE_PASSWORD_LOGIN = 'true';
+
+  const hash = passwordHash('TestPass123!');
+  const user = {
+    id: 'u_pw_1',
+    organizationId: 'org1',
+    email: 'testone@clearenergy.ai',
+    fullName: 'Test One',
+    roleCode: 'Admin',
+    employeeId: 'emp_1',
+    active: true,
+    lockedUntil: null,
+    passwordHash: hash,
+  };
+  let cookieSet = '';
+  const mockDb: any = {
+    organization: { findFirst: async () => ({ id: 'org1' }) },
+    user: { findUnique: async ({ where }: any) => (where.email === user.email ? user : null) },
+    resource: {
+      findFirst: async () => ({ active: true }),
+      findMany: async () => [{ code: 'Admin', data: { code: 'Admin', permissions: [] } }],
+    },
+    session: { create: async () => ({}) },
+    auditEvent: { create: async () => ({}) },
+  };
+  const auth = new AuthService(mockDb);
+  const res: any = { cookie: (name: string) => { cookieSet = name; } };
+
+  const cfg = await auth.publicAuthConfig();
+  assert.equal(cfg.passwordLoginEnabled, true);
+
+  const out: any = await auth.handle('/auth/login', 'POST', { body: { email: 'testone@clearenergy.ai', password: 'TestPass123!' } }, res);
+  assert.equal(out.email, 'testone@clearenergy.ai');
+  assert.equal(cookieSet, 'grid_session');
+  assert.ok(out.csrfToken);
+
+  await assert.rejects(
+    () => auth.handle('/auth/login', 'POST', { body: { email: 'testone@clearenergy.ai', password: 'WrongPassword' } }, res),
+    /Invalid email or password/,
+  );
 });
