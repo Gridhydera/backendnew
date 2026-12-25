@@ -220,7 +220,30 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  }
  if(root==='field'&&read){
   if(action==='day-report'||action==='performance')return fieldSummary(g,q);
-  if(action==='live'){const latest=new Map<string,Data>();for(const l of permitted(g,'locations').sort((a,b)=>String(a.timestamp||a.createdAt).localeCompare(String(b.timestamp||b.createdAt))))latest.set(l.employeeId,l);return [...latest.values()];}
+  if(action==='live'){
+   const latest=new Map<string,Data>();
+   const staleMs=Math.max(30,Number(process.env.TRACKING_STALE_AFTER_SECONDS)||180)*1000;
+   const offlineMs=Math.max(staleMs,Number(g.setting('field-policy').missingSignalMinutes||30)*60*1000);
+   const upsert=(pt:Data)=>{
+    if(!pt?.employeeId||pt.latitude==null||pt.longitude==null)return;
+    const ts=String(pt.capturedAt||pt.timestamp||pt.createdAt||'');
+    const ms=Date.parse(ts);
+    if(!Number.isFinite(ms))return;
+    const prev=latest.get(pt.employeeId);
+    const prevMs=prev?Date.parse(String(prev.capturedAt||prev.timestamp||prev.createdAt||'')):-1;
+    if(!prev||ms>=prevMs){
+     const age=Date.now()-ms;
+     const status=age<=staleMs?'stationary':age<=offlineMs?'stale':'offline';
+     latest.set(pt.employeeId,{...pt,capturedAt:new Date(ms).toISOString(),timestamp:new Date(ms).toISOString(),status});
+    }
+   };
+   for(const l of permitted(g,'locations'))upsert(l);
+   for(const v of permitted(g,'visits')){
+    if(v.latitude!=null&&v.longitude!=null&&v.checkInAt)upsert({employeeId:v.employeeId,latitude:Number(v.latitude),longitude:Number(v.longitude),accuracyMetres:v.accuracyMetres,capturedAt:v.checkInAt,source:'visit_check_in'});
+    if(v.checkOutLocation?.latitude!=null&&v.checkOutLocation?.longitude!=null&&v.checkOutAt)upsert({employeeId:v.employeeId,latitude:Number(v.checkOutLocation.latitude),longitude:Number(v.checkOutLocation.longitude),accuracyMetres:v.checkOutLocation.accuracyMetres,capturedAt:v.checkOutAt,source:'visit_check_out'});
+   }
+   return [...latest.values()];
+  }
   if(path.startsWith('/field/routes/')&&p.employeeId)return buildEmployeeRoute(g,p.employeeId,q);
   return listResult(permitted(g,action==='day-report'||action==='performance'?'visits':'locations'),{...q,employeeId:p.employeeId||q.employeeId});
  }

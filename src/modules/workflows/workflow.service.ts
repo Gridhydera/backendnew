@@ -174,7 +174,10 @@ export function visitAction(g:Graph,id:string|undefined,action:string,b:Data){
   const metres=distance(latitude,longitude,Number(lead.siteLatitude),Number(lead.siteLongitude));
   const radius=Number(g.setting('field-policy').siteRadiusMetres||200);
   if(metres>radius&&!String(b.outsideRadiusReason||'').trim())throw new BadRequestException('Outside site radius. Reason required.');
-  return g.create('visits',{...b,latitude,longitude,accuracyMetres:b.accuracyMetres==null?undefined:Number(b.accuracyMetres),outsideRadiusReason:String(b.outsideRadiusReason||'').trim()||undefined,ownerId:actorEmployeeId,employeeId:actorEmployeeId,checkInAt:new Date().toISOString(),distanceMetres:metres,insideRadius:metres<=radius,status:'active'});
+  const nowIso=new Date().toISOString();
+  const created=g.create('visits',{...b,latitude,longitude,accuracyMetres:b.accuracyMetres==null?undefined:Number(b.accuracyMetres),outsideRadiusReason:String(b.outsideRadiusReason||'').trim()||undefined,ownerId:actorEmployeeId,employeeId:actorEmployeeId,checkInAt:nowIso,distanceMetres:metres,insideRadius:metres<=radius,status:'active'});
+  g.create('locations',{employeeId:actorEmployeeId,ownerId:actorEmployeeId,latitude,longitude,accuracyMetres:b.accuracyMetres==null?undefined:Number(b.accuracyMetres),timestamp:nowIso,capturedAt:nowIso,source:'visit_check_in',leadId:b.leadId});
+  return created;
  }
  const v=g.get('visits',id!);assertAccess(g,v);changedVersion(v,b);if(v.status==='completed')throw new ConflictException('Visit already completed');
  if(v.employeeId!==actorEmployeeId)g.approval('field');
@@ -186,7 +189,9 @@ export function visitAction(g:Graph,id:string|undefined,action:string,b:Data){
  if(hasLatitude!==hasLongitude)throw new BadRequestException('Provide both checkout coordinates');
  if(!hasLatitude&&!b.locationUnavailableReason)throw new BadRequestException('Location or unavailable reason required');
  if(hasLatitude){const latitude=finite(b.latitude,'latitude'),longitude=finite(b.longitude,'longitude');distance(latitude,longitude,latitude,longitude);if(b.accuracyMetres!=null&&finite(b.accuracyMetres,'accuracyMetres')<0)throw new BadRequestException('accuracyMetres must be nonnegative');}
- const result=g.update(v,{checkOutAt:new Date().toISOString(),checkOutLocation:{latitude:b.latitude==null?undefined:Number(b.latitude),longitude:b.longitude==null?undefined:Number(b.longitude),accuracyMetres:b.accuracyMetres==null?undefined:Number(b.accuracyMetres),reason:b.locationUnavailableReason},status:'completed'},false);
+ const checkOutIso=new Date().toISOString();
+ const result=g.update(v,{checkOutAt:checkOutIso,checkOutLocation:{latitude:b.latitude==null?undefined:Number(b.latitude),longitude:b.longitude==null?undefined:Number(b.longitude),accuracyMetres:b.accuracyMetres==null?undefined:Number(b.accuracyMetres),reason:b.locationUnavailableReason},status:'completed'},false);
+ if(hasLatitude){g.create('locations',{employeeId:v.employeeId,ownerId:v.employeeId,latitude:Number(b.latitude),longitude:Number(b.longitude),accuracyMetres:b.accuracyMetres==null?undefined:Number(b.accuracyMetres),timestamp:checkOutIso,capturedAt:checkOutIso,source:'visit_check_out',leadId:v.leadId});}
  const lead=g.get('leads',v.leadId);if(v.followUpDate)g.update(lead,{followUpDate:v.followUpDate},false);syncFollowUp(g,lead);return result;
 }
 export function queue(g:Graph,type:string,payload:Data){return g.create('jobs',{type,payload,status:'queued',attempts:0,ownerId:g.actor.employeeId||g.actor.id});}
