@@ -441,12 +441,14 @@ export class DispatcherService {
         const ch = g.setting('channels');
         const emailCred = g.setting('channel-credentials:Email');
         const waCred = g.setting('channel-credentials:WhatsApp');
+        const zbCred = g.setting('channel-credentials:ZohoBooks');
         const envSmtp = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
         const emailConfigured = Boolean(emailCred?.encryptedCredentials || emailCred?.secret || envSmtp);
         const whatsappConfigured = Boolean(waCred?.encryptedCredentials || waCred?.secret);
+        const zohoBooksConfigured = Boolean(zbCred?.encryptedCredentials);
         result = {
           ...ch,
-          configured: { Email: emailConfigured, WhatsApp: whatsappConfigured },
+          configured: { Email: emailConfigured, WhatsApp: whatsappConfigured, ZohoBooks: zohoBooksConfigured },
           emailConfigured,
           emailProvider: emailCred?.provider || ch?.emailProvider || (envSmtp ? 'smtp' : ''),
           emailHost: emailCred?.host || ch?.emailHost || '',
@@ -455,14 +457,18 @@ export class DispatcherService {
           emailUser: emailCred?.user || ch?.emailUser || '',
           whatsappConfigured,
           whatsappPhoneNumberId: waCred?.phoneNumberId || ch?.whatsappPhoneNumberId || '',
+          zohoBooksConfigured,
+          zohoBooksRegion: zbCred?.region || 'in',
+          zohoBooksOrganizationId: zbCred?.organizationId || '',
+          zohoBooksClientId: zbCred?.clientId || '',
         };
       } else if (route.includes('/credentials')) {
         g.admin();
         const rawChannel = String(p.channel || '').toLowerCase();
-        const channelName = rawChannel === 'email' ? 'Email' : rawChannel === 'whatsapp' ? 'WhatsApp' : '';
-        if (!channelName) throw new BadRequestException('channel must be Email or WhatsApp');
+        const channelName = rawChannel === 'email' ? 'Email' : rawChannel === 'whatsapp' ? 'WhatsApp' : (rawChannel === 'zoho_books' || rawChannel === 'zohobooks') ? 'ZohoBooks' : '';
+        if (!channelName) throw new BadRequestException('channel must be Email, WhatsApp or zoho_books');
         if (!b.credentialValues || typeof b.credentialValues !== 'object') throw new BadRequestException('credentialValues required');
-        const provider = String(b.provider || (channelName === 'Email' ? 'smtp' : 'whatsapp_cloud')).trim().toLowerCase();
+        const provider = String(b.provider || (channelName === 'Email' ? 'smtp' : channelName === 'ZohoBooks' ? 'zoho_books' : 'whatsapp_cloud')).trim().toLowerCase();
         const section = 'channel-credentials:' + channelName;
         const existing = g.setting(section);
         let existingSecret: any = {};
@@ -470,7 +476,20 @@ export class DispatcherService {
           try { existingSecret = decrypt(existing.encryptedCredentials || existing.secret) || {}; } catch { existingSecret = {}; }
         }
         const channelsSetting = g.setting('channels');
-        if (channelName === 'Email') {
+        if (channelName === 'ZohoBooks') {
+          const vals = b.credentialValues;
+          const region = String(vals.region || existingSecret.region || 'in').trim().toLowerCase() === 'com' ? 'com' : 'in';
+          const organizationId = String(vals.organizationId || existingSecret.organizationId || '').trim();
+          const clientId = String(vals.clientId || existingSecret.clientId || '').trim();
+          const clientSecret = String(vals.clientSecret || existingSecret.clientSecret || '').trim();
+          const refreshToken = String(vals.refreshToken || existingSecret.refreshToken || '').trim();
+          if (!organizationId || !clientId) throw new BadRequestException('Zoho Books Organization ID and Client ID are required');
+          if (!clientSecret || !refreshToken) throw new BadRequestException('Zoho Client Secret and Refresh Token are required');
+          const encryptedCredentials = encrypt({ region, organizationId, clientId, clientSecret, refreshToken });
+          const data = { code: section, provider: 'zoho_books', region, organizationId, clientId, encryptedCredentials };
+          if (existing.id) g.update(existing as any, data, false); else g.create('settings', data);
+          result = { configured: true, channel: 'zoho_books', region, organizationId, clientId };
+        } else if (channelName === 'Email') {
           const isZoho = provider === 'zoho_mail' || provider === 'zoho';
           const vals = b.credentialValues;
           const host = String(vals.host || (isZoho ? 'smtp.zoho.in' : existingSecret.host || '')).trim();
@@ -498,6 +517,69 @@ export class DispatcherService {
       } else if (route === '/settings/channels/{channel}/test') {
         g.admin();
         const rawChannel = String(p.channel || '').toLowerCase();
+        if (rawChannel === 'zoho_books' || rawChannel === 'zohobooks') {
+          const cred = g.setting('channel-credentials:ZohoBooks');
+          let zb: any = null;
+          if (cred?.encryptedCredentials) { try { zb = decrypt(cred.encryptedCredentials); } catch { zb = null; } }
+          if (!zb?.organizationId || !zb?.clientId || !zb?.clientSecret || !zb?.refreshToken) {
+            throw new BadRequestException('Configure Zoho Books credentials before syncing');
+          }
+          const dc = zb.region === 'com' ? 'com' : 'in';
+          const tokenUrl = `https://accounts.zoho.${dc}/oauth/v2/token`;
+          const tokenRes = await fetch(tokenUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              refresh_token: zb.refreshToken,
+              client_id: zb.clientId,
+              client_secret: zb.clientSecret,
+              grant_type: 'refresh_token',
+            }),
+            signal: AbortSignal.timeout(15000),
+          });
+          const tokenJson: any = await tokenRes.json().catch(() => ({}));
+          if (!tokenRes.ok || !tokenJson?.access_token) {
+            throw new BadRequestException(tokenJson?.error || 'Could not obtain Zoho Books access token');
+          }
+          const apiBase = `https://www.zohoapis.${dc}/books/v3`;
+          const itemsRes = await fetch(`${apiBase}/items?organization_id=${encodeURIComponent(zb.organizationId)}&per_page=200`, {
+            headers: { Authorization: `Zoho-oauthtoken ${tokenJson.access_token}` },
+            signal: AbortSignal.timeout(20000),
+          });
+          const itemsJson: any = await itemsRes.json().catch(() => ({}));
+          if (!itemsRes.ok || !Array.isArray(itemsJson?.items)) {
+            throw new BadRequestException(itemsJson?.message || `Zoho Books items fetch failed (${itemsRes.status})`);
+          }
+          const defaultCat = g.list('master:item-categories')[0]?.id || '';
+          const defaultSub = g.list('master:item-subcategories').find((s: any) => s.categoryId === defaultCat)?.id || g.list('master:item-subcategories')[0]?.id || '';
+          const defaultUnit = g.list('master:units')[0]?.id || '';
+          const existingItems = g.list('items');
+          let created = 0;
+          let updated = 0;
+          for (const zi of itemsJson.items) {
+            const name = String(zi.name || '').trim();
+            if (!name) continue;
+            const match = existingItems.find((e: any) => (zi.item_id && e.zohoItemId === String(zi.item_id)) || (zi.sku && e.sku === String(zi.sku)) || String(e.name || '').trim().toLowerCase() === name.toLowerCase());
+            const payload = {
+              name,
+              zohoItemId: zi.item_id ? String(zi.item_id) : undefined,
+              sku: zi.sku ? String(zi.sku) : undefined,
+              hsnCode: zi.hsn_or_sac ? String(zi.hsn_or_sac) : undefined,
+              purchaseCost: Number(zi.purchase_rate || zi.rate || 0),
+              sellingPrice: Number(zi.rate || 0),
+              description: zi.description ? String(zi.description) : undefined,
+              active: zi.status ? zi.status === 'active' : true,
+            };
+            if (match) {
+              g.update(match as any, payload, false);
+              updated += 1;
+            } else if (defaultCat && defaultSub && defaultUnit) {
+              g.create('items', { ...payload, categoryId: defaultCat, subcategoryId: defaultSub, unitId: defaultUnit });
+              created += 1;
+            }
+          }
+          result = { synced: true, totalFetched: itemsJson.items.length, created, updated };
+        } else {
         const channelName = rawChannel === 'email' ? 'Email' : rawChannel === 'whatsapp' ? 'WhatsApp' : '';
         if (!channelName) throw new BadRequestException('Unknown channel');
         const actorEmail = g.actor.employeeId ? (g.list('employees').find((e: any) => e.id === g.actor.employeeId)?.workEmail || '') : '';
@@ -524,6 +606,7 @@ export class DispatcherService {
           result = { sent: true, channel: rawChannel, recipient, messageId: messageId || null };
         } catch (err: any) {
           throw new BadRequestException(err?.message || `${channelName} delivery failed`);
+        }
         }
       } else if ((route === '/employees/{id}' || route === '/employees/{id}/profile' || route === '/employees/{id}/attendance' || route === '/employees/{id}/leave-balances') && op.method === 'GET') {
         const existingEmployee = g.list('employees').find((e: any) => e.id === p.id || e.code === p.id);
