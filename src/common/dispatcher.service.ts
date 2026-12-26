@@ -62,7 +62,7 @@ function kindsForOperation(route: string, method: string, masterType?: string): 
   if (route === '/vendors/{id}/documents' && method === 'GET') return ['roles', 'employees', 'vendors', 'vendor-documents'];
   if (route === '/vendors/{id}/contacts' && method === 'GET') return ['roles', 'employees', 'vendors', 'vendor-contacts'];
   if (route === '/vendors/{id}/bank-details' && method === 'GET') return ['roles', 'employees', 'vendors'];
-  if (route === '/vendors/{id}/performance' && method === 'GET') return ['roles', 'employees', 'vendors', 'purchase-orders', 'po-ratings'];
+  if (route === '/vendors/{id}/performance' && method === 'GET') return ['roles', 'employees', 'vendors', 'quotes', 'purchase-orders', 'po-ratings'];
   if (route === '/quotes/{id}' && method === 'GET') return ['roles', 'employees', 'vendors', 'quotes'];
   if ((route === '/items' || route === '/item-requests') && method === 'GET') return ['roles', 'employees', 'items', 'item-requests', 'master:item-categories', 'master:item-subcategories', 'master:units', 'master:tax-rates'];
   if ((route === '/items/{id}' || route === '/items/{id}/quotes' || route === '/items/{id}/requests' || route === '/items/{id}/stock') && method === 'GET') return ['roles', 'employees', 'items', 'quotes', 'item-requests', 'inventory-movements', 'reorder-levels', 'warehouses'];

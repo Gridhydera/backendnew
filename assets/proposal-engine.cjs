@@ -277,28 +277,36 @@ const PE = (function () {
   const CYL_PER_MANIFOLD = 2, MAX_STORAGE_KG = 8000, CYL_PITCH_M = 1.4, ROW_DEPTH_M = 2.0, VAP_BAY_M = 2.0, TRUCK_ACCESS_M = 12, KG_LPG_PER_TONNE_MIX = 3.0;
   function sizing(inp, settings) {
     settings = Object.assign({}, DEFAULT_SETTINGS, settings || {});
+    const cylKg = Number(settings.cylKg) > 0 ? Number(settings.cylKg) : CYL_KG;
+    const vapUnit = Number(settings.vaporiserUnit) > 0 ? Number(settings.vaporiserUnit) : VAPORISER_UNIT;
+    const kgPerTonne = Number(settings.kgLpgPerTonneMix) > 0 ? Number(settings.kgLpgPerTonneMix) : KG_LPG_PER_TONNE_MIX;
+    const maxStorageKg = Number(settings.maxStorageKg) > 0 ? Number(settings.maxStorageKg) : MAX_STORAGE_KG;
     const prof = PIx.profile(inp);
     const f = (settings.factor || {})[inp.fuel] || 0.6; const h = num(inp.hours), dl = num(inp.dailyL);
     let kgph = h > 0 && dl > 0 ? dl / h * f : 0, basis = 'consumption';
     let capTph = 0;
     if (prof.isAsphalt) { const dd = prof.items.find(it => it.key === 'dryerdrum'); if (dd && num(dd.cap) > 0 && (!dd.unit || /tph|t\/hr|tonne/i.test(dd.unit))) capTph = num(dd.cap); }
-    if (!(kgph > 0) && capTph > 0) { kgph = capTph * KG_LPG_PER_TONNE_MIX; basis = 'capacity'; }
+    if (!(capTph > 0)) {
+      const anyTph = prof.items.find(it => num(it.cap) > 0 && /tph|t\/hr|tonne/i.test(String(it.unit || '')));
+      if (anyTph) capTph = num(anyTph.cap);
+    }
+    if (!(kgph > 0) && capTph > 0) { kgph = capTph * kgPerTonne; basis = 'capacity'; }
     const hrs = h > 0 ? h : (prof.isAsphalt ? 10 : 8);
     const dailyKg = dl > 0 ? dl * f : kgph * hrs;
-    const maxCyl = Math.floor(MAX_STORAGE_KG / CYL_KG / CYL_PER_MANIFOLD) * CYL_PER_MANIFOLD; // 18
-    const storeDays = prof.isAsphalt ? 2 : 1.5; // asphalt plants: remote sites, truck delivery -> 2 days in the bank
+    const maxCyl = Math.floor(maxStorageKg / cylKg / CYL_PER_MANIFOLD) * CYL_PER_MANIFOLD; // 18
+    const storeDays = Number(settings.storeDays) > 0 ? Number(settings.storeDays) : 1.5;
     let vaporisers, cylinders, capped = false, ok = kgph > 0;
     if (!ok) { basis = 'none'; vaporisers = prof.isAsphalt ? 3 : 1; cylinders = prof.isAsphalt ? 18 : 2; }
     else {
-      vaporisers = Math.ceil(kgph / VAPORISER_UNIT) + 1;
-      let n = Math.ceil(dailyKg * storeDays / CYL_KG); n = Math.max(4, n + (n % 2)); capped = n > maxCyl; cylinders = Math.min(maxCyl, n);
+      vaporisers = Math.ceil(kgph / vapUnit) + 1;
+      let n = Math.ceil(dailyKg * storeDays / cylKg); n = Math.max(4, n + (n % 2)); capped = n > maxCyl; cylinders = Math.min(maxCyl, n);
     }
     const manifolds = Math.ceil(cylinders / CYL_PER_MANIFOLD);
     const rows = cylinders > 10 ? 2 : 1, perRow = Math.ceil(cylinders / rows);
     const L = Math.ceil((perRow * CYL_PITCH_M + 0.4) * 2) / 2, W = rows * ROW_DEPTH_M + (vaporisers > 0 ? VAP_BAY_M : 0);
     const plotL = L + TRUCK_ACCESS_M;
-    const storageKg = cylinders * CYL_KG;
-    return { ok, basis, capTph, kgph, dailyKg, hrs, factor: f, vaporisers, vapCap: vaporisers * VAPORISER_UNIT, cylinders, manifolds, storageKg, capped, maxCyl,
+    const storageKg = cylinders * cylKg;
+    return { ok, basis, capTph, kgph, dailyKg, hrs, factor: f, cylKg, vaporiserUnit: vapUnit, kgLpgPerTonneMix: kgPerTonne, maxStorageKg, vaporisers, vapCap: vaporisers * vapUnit, cylinders, manifolds, storageKg, capped, maxCyl,
       daysStorage: dailyKg > 0 ? storageKg / dailyKg : 0, storeDays, footprint: { L, W }, plot: { L: plotL, W },
       footprintText: `${trimNum(L, 1)} m × ${trimNum(W, 1)} m`, areaText: `${trimNum(plotL, 1)} m × ${trimNum(W, 1)} m`, areaSqm: Math.round(plotL * W), footprintSqm: Math.round(L * W) };
   }
@@ -429,15 +437,18 @@ const PE = (function () {
     const days_ = num(inp.installDays) || settings.installDays;
     const dailyKg = num(inp.dailyL) * factor;
     const siz = sizing(inp, settings);
+    const cylKg = siz.cylKg || CYL_KG;
+    const vapUnit = siz.vaporiserUnit || VAPORISER_UNIT;
+    const maxStorageKg = siz.maxStorageKg || MAX_STORAGE_KG;
     const cylinders = num(inp.cylinders) ?? siz.cylinders;
     const vaporisers = num(inp.vaporisers) ?? siz.vaporisers;
-    const storageKg = cylinders * CYL_KG, vapCap = vaporisers * VAPORISER_UNIT;
-    const vapNote = vaporisers === 0 ? 'none' : kgph <= vapCap - VAPORISER_UNIT ? 'full' : kgph <= vapCap ? 'sized' : 'over';
+    const storageKg = cylinders * cylKg, vapCap = vaporisers * vapUnit;
+    const vapNote = vaporisers === 0 ? 'none' : kgph <= vapCap - vapUnit ? 'full' : kgph <= vapCap ? 'sized' : 'over';
     if (vapNote === 'over') warnings.push(`LPG draw of ${inr(kgph, 1)} kg/hr is above the ${inr(vapCap, 0)} kg/hr of vaporisers entered. Add vaporisers before sending.`);
     else if (vapNote === 'sized' && vaporisers > 1) warnings.push(`LPG draw of ${inr(kgph, 1)} kg/hr needs every vaporiser, so there is no standby unit at full load.`);
     const lpds = prof.items.map(it => it.lpd).filter(x => x > 0);
     if (lpds.length && lpds.length === prof.items.length) { const tot = lpds.reduce((a, x) => a + x, 0); if (Math.abs(tot - dailyL) / dailyL > 0.05) warnings.push(`Fuel use listed per equipment adds up to ${inr(tot, 0)} L/day, but the daily consumption is ${inr(dailyL, 0)} L/day. The savings use the daily consumption.`); }
-    if (storageKg > 8000) warnings.push(`${cylinders} cylinders is ${inr(storageKg, 0)} kg of connected storage, above the 8,000 kg limit the statutory section relies on.`);
+    if (storageKg > maxStorageKg) warnings.push(`${cylinders} cylinders is ${inr(storageKg, 0)} kg of connected storage, above the ${inr(maxStorageKg, 0)} kg limit the statutory section relies on.`);
     if (tableA && tableA.total < 0) warnings.push('LPG is dearer than the current fuel over the comparison period. Check the prices before sending.');
 
     const latest = tableB ? tableB.first : tableA.rows[0];

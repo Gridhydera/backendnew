@@ -112,6 +112,13 @@ export class ItemsAndItemApprovalsController {
  @ApiBody({"schema":{"type":"object","description":"Path: id; Body: editable Item fields + version*","properties":{"name":{"type":"string"},"categoryId":{"type":"string"},"subcategoryId":{"type":"string"},"description":{"type":"string"},"specifications":{"type":"object"},"unitId":{"type":"string"},"hsnCode":{"type":"string"},"gstRateId":{"type":"string"},"purchaseCost":{"type":"string"},"sellingPrice":{"type":"string"},"packQuantity":{"type":"string"},"serialTracked":{"type":"boolean"},"attachmentIds":{"type":"array","items":{"type":"string"}},"version":{"type":"integer"}},"required":["version"],"additionalProperties":false}})
  @Patch("items/:id")
  async operation12(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Items and item approvals","method":"PATCH","path":"/api/v1/items/{id}","fields":"Path: id; Body: editable Item fields + version*","response":"Item","access":"Module permission"},req,res);}
+ @ApiOperation({"summary":"/api/v1/items/{id}/merge","description":"Path: id; Body: duplicateItemId* | Admin"})
+ @ApiParam({"name":"id","required":true})
+ @ApiResponse({"status":200,"description":"Merged surviving item"})
+ @ApiBody({"schema":{"type":"object","description":"duplicateItemId*","properties":{"duplicateItemId":{"type":"string"}},"required":["duplicateItemId"],"additionalProperties":false}})
+ @Post("items/:id/merge")
+ @HttpCode(200)
+ async operation14(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Items and item approvals","method":"POST","path":"/api/v1/items/{id}/merge","fields":"Path: id; Body: duplicateItemId*","response":"Merged surviving item","access":"Admin"},req,res);}
  @ApiOperation({"summary":"/api/v1/items/{id}","description":"Path: id; Query: version*; no body | Module permission"})
  @ApiParam({"name":"id","required":true})
  @ApiResponse({"status":200,"description":"Trash entry"})

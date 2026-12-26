@@ -35,7 +35,7 @@ export function vendorExportRows(g: Graph): Data[] {
 
   const quotes = g
     .list('quotes')
-    .filter((q) => canSee(g, q) && vendorById.has(q.parentId || q.vendorId));
+    .filter((q) => !q.superseded && canSee(g, q) && vendorById.has(q.parentId || q.vendorId));
 
   // Group quotes by itemId to compute L1 and differences
   const byItem = new Map<string, Data[]>();

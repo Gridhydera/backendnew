@@ -150,9 +150,15 @@ export function importCommit(g:Graph,root:string,b:Data){
  if(!['skip','error'].includes(b.duplicateStrategy))throw new BadRequestException('Supported duplicate strategies are skip and error');
  const results=[];
  for(const row of preview.rows){
-  const duplicate=g.list(root).find(r=>(r.companyName||r.name||'').trim().toLowerCase()===(row.companyName||row.name||'').trim().toLowerCase());
+  const rowGstin=String(row.gstin||'').trim().toUpperCase();
+  const rowName=(row.companyName||row.name||'').trim().toLowerCase();
+  const duplicate=g.list(root).find(r=>{
+   const sameName=(r.companyName||r.name||'').trim().toLowerCase()===rowName&&rowName!=='';
+   const sameGstin=root==='vendors'&&rowGstin&&String(r.gstin||'').trim().toUpperCase()===rowGstin;
+   return sameName||sameGstin;
+  });
   if(duplicate){if(b.duplicateStrategy==='error')throw new BadRequestException('Duplicate record');results.push({skipped:true,id:duplicate.id});continue;}
-  results.push(root==='leads'?saveLead(g,{...row,leadTypeId:row.leadTypeId||preview.defaultLeadTypeId}):g.create(root,{...row,ownerId:g.actor.employeeId||g.actor.id}));
+  results.push(root==='leads'?saveLead(g,{...row,leadTypeId:row.leadTypeId||preview.defaultLeadTypeId}):g.create(root,{...row,...(rowGstin?{gstin:rowGstin}:{}),status:row.status||'Active',ownerId:g.actor.employeeId||g.actor.id}));
  }
  g.update(preview,{status:'committed'},false);
  return g.create('jobs',{type:'import',status:'completed',results,ownerId:g.actor.employeeId||g.actor.id});

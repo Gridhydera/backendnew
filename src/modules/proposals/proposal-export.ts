@@ -6,6 +6,8 @@ import JSZip from 'jszip';
 import { Graph } from '../../common/graph';
 import { Data } from '../../common/types';
 import { storedFile, uploadDirectory } from '../workflows/files';
+import { sizingSettingsFromMasters } from '../leads/calculations';
+import { syncProposalWithLead } from '../leads/leads.service';
 
 const V101_SCRIPTS = [
   '00-embed.js',
@@ -301,19 +303,20 @@ function buildDbPrices(g: Graph, proposal: Data) {
 async function renderV101Documents(
   inp: Record<string, any>,
   formats: Array<'pdf' | 'docx' | 'xlsx'>,
-  options: { prices?: Data[] | null; customerLogo?: Data | null } = {},
+  options: { prices?: Data[] | null; customerLogo?: Data | null; settings?: Data | null } = {},
 ): Promise<{ pdf?: Buffer; docx?: Buffer; xlsx?: Buffer }> {
   const ctx = getV101Context();
   (ctx as any).__v101_inp = inp;
   (ctx as any).__v101_formats = formats;
   (ctx as any).__v101_prices = options.prices || null;
   (ctx as any).__v101_logo = options.customerLogo || null;
+  (ctx as any).__v101_settings = options.settings || null;
 
   const result = await vm.runInContext(
     `(async () => {
       const inp = __v101_inp;
       const formats = __v101_formats;
-      const settings = PE.DEFAULT_SETTINGS;
+      const settings = __v101_settings ? Object.assign({}, PE.DEFAULT_SETTINGS, __v101_settings, { factor: Object.assign({}, PE.DEFAULT_SETTINGS.factor, __v101_settings.factor || {}), preheat: Object.assign({}, PE.DEFAULT_SETTINGS.preheat, __v101_settings.preheat || {}) }) : PE.DEFAULT_SETTINGS;
       const prices = Array.isArray(__v101_prices) && __v101_prices.length ? __v101_prices : PE.DEFAULT_PRICES;
       const res = PE.compute(inp, prices, settings);
       const doc = PC.build(res, __v101_logo ? { logo: __v101_logo } : {});
@@ -370,17 +373,21 @@ export async function exportProposalDocument(g: Graph, proposal: Data, format: s
   }
   const inp = buildV101Input(g, proposal);
   const prices = buildDbPrices(g, proposal);
+  const selectedBasis = proposal.priceBasisId ? g.list('price-bases').find((p: Data) => p.id === proposal.priceBasisId) : undefined;
+  const masterSettings = sizingSettingsFromMasters(g, proposal.proposalDate || undefined, selectedBasis);
   const customerLogo = resolveCustomerLogo(g, proposal);
   const baseName = `Clear_Energy_Proposal_${safeSlug(proposal.companyName || proposal.code || 'Proposal')}`;
 
   if (fmt === 'zip') {
-    const rendered = await renderV101Documents(inp, ['pdf', 'docx', 'xlsx'], { prices, customerLogo });
+    const rendered = await renderV101Documents(inp, ['pdf', 'docx', 'xlsx'], { prices, customerLogo, settings: masterSettings });
     const zip = new JSZip();
     if (rendered.pdf) zip.file(`${baseName}.pdf`, rendered.pdf);
     if (rendered.docx) zip.file(`${baseName}.docx`, rendered.docx);
     if (rendered.xlsx) zip.file(`${baseName}.xlsx`, rendered.xlsx);
     const zipBuf = await zip.generateAsync({ type: 'nodebuffer' });
     const file = await storedFile(g, `${baseName}.zip`, 'application/zip', zipBuf);
+    if (proposal.leadId) g.update(file, { entityType: 'leads', entityId: proposal.leadId, proposalId: proposal.id }, false);
+    syncProposalWithLead(g, proposal as any, { fileId: file.id, format: 'zip', fileName: file.originalName });
     return g.create('jobs', {
       type: 'export',
       status: 'completed',
@@ -390,7 +397,7 @@ export async function exportProposalDocument(g: Graph, proposal: Data, format: s
     });
   }
 
-  const rendered = await renderV101Documents(inp, [fmt as 'pdf' | 'docx' | 'xlsx'], { prices, customerLogo });
+  const rendered = await renderV101Documents(inp, [fmt as 'pdf' | 'docx' | 'xlsx'], { prices, customerLogo, settings: masterSettings });
   const buffer = rendered[fmt as 'pdf' | 'docx' | 'xlsx'];
   if (!buffer) throw new BadRequestException(`Failed to generate ${fmt.toUpperCase()} document`);
 
@@ -402,6 +409,8 @@ export async function exportProposalDocument(g: Graph, proposal: Data, format: s
         : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
   const file = await storedFile(g, `${baseName}.${fmt}`, mime, buffer);
+  if (proposal.leadId) g.update(file, { entityType: 'leads', entityId: proposal.leadId, proposalId: proposal.id }, false);
+  syncProposalWithLead(g, proposal as any, { fileId: file.id, format: fmt, fileName: file.originalName });
   return g.create('jobs', {
     type: 'export',
     status: 'completed',

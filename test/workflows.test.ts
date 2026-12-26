@@ -681,3 +681,126 @@ test('leads dynamic rules: unassigned owner, GSTIN state code, form-options foll
  assert.equal(preview.rows[0].ownerId,null);
  assert.equal(Number(preview.rows[1].monthlyConsumption),20000);
 });
+test('lead page & proposal builder integration: stageHistory, lead rename renames tasks, manual visit pin, standalone notes, proposal->lead sync, and master-driven sizing',async()=>{
+ const {proposalSizing}=await import('../src/modules/leads/calculations');
+ const {syncProposalWithLead}=await import('../src/modules/leads/leads.service');
+ const {g,type,source,stage,fuel}=fixture();
+ const propSent=g.create('master:lead-stages',{code:'Proposal Sent',name:'Proposal Sent',closesLead:false,followUpDays:3,points:12});
+ const tpl=g.create('proposal-templates',{name:'Standard',active:true});
+ const lead=saveLead(g,{companyName:'Alpha Asphalt Works',leadTypeId:type.id,sourceId:source.id,phone:'9000000010',siteLatitude:17.385,siteLongitude:78.4867});
+ assert.ok(lead.stageHistory&&lead.stageHistory[stage.id]);
+ // Renaming lead renames its linked tasks
+ saveLead(g,{companyName:'Beta Asphalt Works',version:lead.version},lead.id);
+ const renamedTasks=g.list('tasks').filter(t=>t.leadId===lead.id);
+ assert.ok(renamedTasks.some(t=>String(t.title).includes('Beta Asphalt Works')));
+ assert.ok(!renamedTasks.some(t=>String(t.title).includes('Alpha Asphalt Works')));
+ // Manual pin check-in & reverse-geocoded address preserved
+ const visit=visitAction(g,undefined,'check-in',{leadId:lead.id,latitude:17.385,longitude:78.4867,manualPin:true,address:'NH-65 Industrial Area, Hyderabad'});
+ assert.equal(visit.manualPin,true);
+ assert.equal(visit.locationSource,'manual');
+ assert.equal(visit.checkInAddress,'NH-65 Industrial Area, Hyderabad');
+ // Standalone general note (not tied to a lead)
+ const noteOp={path:'/api/v1/notes',method:'POST',fields:'',response:'',access:'',module:'Notes'};
+ const note=execute(g,noteOp,{},{entityType:'general',text:'Weekly dispatch review notes'},{});
+ assert.equal(note.entityType,'general');
+ assert.equal(note.text,'Weekly dispatch review notes');
+ // Proposal save moves lead to Proposal Sent, creates +3d follow-up, and logs to lead timeline
+ const propOp={path:'/api/v1/proposals',method:'POST',fields:'',response:'',access:'',module:'Proposals'};
+ const prop=execute(g,propOp,{},{templateId:tpl.id,companyName:'Beta Asphalt Works',leadId:lead.id,referenceNumber:'CE/BETA/LPG/2026-01'},{});
+ const updatedLead=g.get('leads',lead.id);
+ assert.equal(updatedLead.stageId,propSent.id);
+ assert.ok(updatedLead.stageHistory?.[propSent.id]);
+ assert.equal(updatedLead.followUpDate,plusDays(today(g.timezone),3));
+ // Document sync attaches file to proposal and emits timeline event
+ syncProposalWithLead(g,prop,{fileId:'file-pdf-1',format:'pdf',fileName:'Clear_Energy_Proposal.pdf'});
+ assert.equal(prop.generatedFiles.length,1);
+ assert.equal(prop.generatedFiles[0].fileId,'file-pdf-1');
+ assert.ok(g.events.some(ev=>ev.actionCode==='proposal-document'&&ev.entityId===lead.id));
+ // Shared sizing: capacity-only 160 TPH asphalt -> 480 kg/hr, 3 vaporisers, 18 cylinders (8000 kg cap), 13 m x 6 m bank, 25 m x 6 m area
+ const sz=proposalSizing({industry:'asphalt',equipment:[{otherName:'Asphalt dryer drum',capacity:160,unit:'TPH'}]},g);
+ assert.equal(sz.kgph,480);
+ assert.equal(sz.vaporisers,3);
+ assert.equal(sz.cylinders,18);
+ assert.equal(sz.manifolds,9);
+ assert.equal(sz.footprintText,'13 m × 6 m');
+ assert.equal(sz.areaText,'25 m × 6 m');
+ // Master override for vaporiser rating & kg/tonne
+ g.create('settings',{code:'proposal-sizing',vaporiserUnit:300,kgLpgPerTonneMix:4.0});
+ const customSz=proposalSizing({industry:'asphalt',equipment:[{otherName:'Asphalt dryer drum',capacity:150,unit:'TPH'}]},g);
+ assert.equal(customSz.kgph,600);
+ assert.equal(customSz.vaporisers,3); // ceil(600/300)+1 = 3
+});
+test('vendor module: GSTIN validation & duplicate check, quote superseding, enriched comparison, PO lead-time task, performance metrics, and item duplicate merge',async()=>{
+ const {g}=fixture();
+ const cat=g.create('master:item-categories',{code:'FILT',name:'Filters & strainers'});
+ const sub=g.create('master:item-subcategories',{code:'GASFILT',name:'Gas filters',categoryId:cat.id});
+ const vCat=g.create('master:vendor-categories',{code:'VALVES',name:'Valves & instrumentation'});
+ const vType=g.create('master:vendor-types',{code:'OEM',name:'OEM / Dealer'});
+ const unit=g.create('master:units',{code:'NOS',name:'No.',dimension:'count'});
+ const item1=g.create('items',{name:'Gas filter Madas FM060000-D20',sku:'MAD-D20-A',zohoItemId:'Z-1001',categoryId:cat.id,subcategoryId:sub.id,unitId:unit.id,purchaseCost:'3049.65',status:'active'});
+ const item2=g.create('items',{name:'Gas filter Madas FM060000-D20 (alt)',sku:'MAD-D20-B',zohoItemId:'Z-1002',categoryId:cat.id,subcategoryId:sub.id,unitId:unit.id,purchaseCost:'3400',status:'active'});
+
+ const postVendor={path:'/api/v1/vendors',method:'POST',fields:'',response:'',access:'',module:'Vendors'};
+ // Invalid GSTIN rejected (bad checksum)
+ assert.throws(()=>execute(g,postVendor,{},{name:'Bad GST Vendor',vendorTypeId:vType.id,categoryIds:[vCat.id],gstin:'36ABCDE1234F1Z0'},{}),/Invalid GSTIN/);
+ // Valid GSTIN accepted (27AAPFU0939F1ZV)
+ const v1=execute(g,postVendor,{},{name:'Madas Gas Dealer',vendorTypeId:vType.id,categoryIds:[vCat.id],gstin:'27AAPFU0939F1ZV',city:'Mumbai',leadTimeDays:10},{});
+ assert.equal(v1.status,'Active');
+ assert.equal(v1.statusHistory.length,1);
+ // Duplicate GSTIN rejected
+ assert.throws(()=>execute(g,postVendor,{},{name:'Other Vendor Same GST',vendorTypeId:vType.id,categoryIds:[vCat.id],gstin:'27AAPFU0939F1ZV'},{}),/GSTIN already exists/);
+ // Duplicate name rejected
+ assert.throws(()=>execute(g,postVendor,{},{name:'madas gas dealer',vendorTypeId:vType.id,categoryIds:[vCat.id]},{}),/name already exists/);
+ const v2=execute(g,postVendor,{},{name:'Industrial Valves Co',vendorTypeId:vType.id,categoryIds:[vCat.id],city:'Hyderabad',leadTimeDays:5},{});
+
+ // Superseding quote for same vendor + item keeps history
+ const postQuote={path:'/api/v1/vendors/{id}/quotes',method:'POST',fields:'',response:'',access:'',module:'Vendors'};
+ const q1Old=execute(g,postQuote,{id:v1.id},{itemId:item1.id,unitPrice:'3500',gstPercent:18,leadTimeDays:'12',productNote:'Old rate'},{});
+ const q1New=execute(g,postQuote,{id:v1.id},{itemId:item1.id,unitPrice:'3049.65',gstPercent:18,leadTimeDays:'14',productNote:'Madas genuine DN20',validUntil:plusDays(today(g.timezone),30)},{});
+ assert.equal(g.get('quotes',q1Old.id).superseded,true);
+ assert.equal(g.get('quotes',q1New.id).superseded,false);
+ // Second vendor quotes item2 (the duplicate Zoho item!) + an expired quote on item1
+ execute(g,postQuote,{id:v2.id},{itemId:item2.id,unitPrice:'3400',gstPercent:18,leadTimeDays:'5',validUntil:plusDays(today(g.timezone),30)},{});
+
+ // Admin merges duplicate item2 into item1
+ const mergeOp={path:'/api/v1/items/{id}/merge',method:'POST',fields:'',response:'',access:'',module:'Items and item approvals'};
+ const merged=execute(g,mergeOp,{id:item1.id},{duplicateItemId:item2.id},{});
+ assert.ok(merged.mergedZohoIds.includes('Z-1002'));
+ assert.equal(merged.reassigned.quotes,1);
+ assert.equal(g.get('items',item2.id).active,false);
+ assert.equal(g.get('items',item2.id).status,'merged');
+
+ // Raise PO to v1 -> delivery task due date derived from quote leadTimeDays (14 days)
+ const poOp={path:'/api/v1/purchase-orders',method:'POST',fields:'',response:'',access:'',module:'Vendors'};
+ const po=execute(g,poOp,{},{vendorId:v1.id,lines:[{itemId:item1.id,quantity:2,unitId:unit.id,unitPrice:3049.65}]},{});
+ const deliveryTask=g.get('tasks',po.deliveryTaskId);
+ assert.equal(deliveryTask.dueDate,plusDays(today(g.timezone),14));
+
+ // Rate PO close-out -> performance & comparison reflect rating and lastPoPrice
+ const rateOp={path:'/api/v1/purchase-orders/{id}/ratings',method:'POST',fields:'',response:'',access:'',module:'Vendors'};
+ execute(g,rateOp,{id:po.id},{rating:5,onTime:true,qualityRejected:false,responseDays:1,dispute:false},{});
+ const perfOp={path:'/api/v1/vendors/{id}/performance',method:'GET',fields:'',response:'',access:'',module:'Vendors'};
+ const perf=execute(g,perfOp,{id:v1.id},{},{});
+ assert.equal(perf.averageRating,5);
+ assert.equal(perf.onTimeDeliveryRate,100);
+ assert.equal(perf.qualityRejections,0);
+ assert.equal(perf.l1Count,1);
+
+ // Quote comparison excludes superseded quote, computes landedPrice, diffVsL1, lastPoPrice, vendorRating
+ const cmpOp={path:'/api/v1/quote-comparisons',method:'POST',fields:'',response:'',access:'',module:'Vendors'};
+ const cmp=execute(g,cmpOp,{},{itemIds:[item1.id]},{});
+ assert.equal(cmp.length,1);
+ assert.equal(cmp[0].quotes.length,2); // only active q1New + moved v2 quote
+ assert.equal(cmp[0].l1Price,3049.65);
+ assert.equal(cmp[0].quotes[0].isL1,true);
+ assert.equal(cmp[0].quotes[0].landedPrice,3598.59);
+ assert.equal(cmp[0].quotes[0].lastPoPrice,3049.65);
+ assert.equal(cmp[0].quotes[0].vendorRating,5);
+ assert.equal(cmp[0].quotes[1].diffVsL1,350.35);
+
+ // Status history recorded on status change (Blacklisted requires Admin + reason)
+ const statusOp={path:'/api/v1/vendors/{id}/status',method:'PATCH',fields:'',response:'',access:'',module:'Vendors'};
+ execute(g,statusOp,{id:v2.id},{statusId:'Blacklisted',reason:'Repeated delays',version:v2.version},{});
+ assert.equal(g.get('vendors',v2.id).statusHistory.length,2);
+ assert.equal(g.get('vendors',v2.id).statusHistory[1].reason,'Repeated delays');
+});

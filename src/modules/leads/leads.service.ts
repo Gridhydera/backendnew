@@ -29,15 +29,16 @@ function validGstinChecksum(code:string){
  }
  return code[14]===GST_CHARS[(36-(sum%36))%36];
 }
+export function isValidGstin(raw:string){
+ const code=String(raw||'').trim().toUpperCase();
+ return /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(code)&&VALID_GST_STATES.has(code.slice(0,2))&&validGstinChecksum(code);
+}
 export function validateLead(g:Graph,b:Data,currentId?:string){
  if(typeof b.companyName==='string')b.companyName=b.companyName.trim();
  required(b,'companyName','leadTypeId','sourceId');g.get('master:lead-types',b.leadTypeId);g.get('master:lead-sources',b.sourceId);
  if(g.list('leads').some(l=>l.id!==currentId&&l.companyName.trim().toLowerCase()===b.companyName.trim().toLowerCase()))throw new ConflictException('Company already exists');
  if(!currentId&&!b.phone&&!b.email)throw new BadRequestException('Phone or email required');
- if(b.gstin){
-  const code=String(b.gstin).trim().toUpperCase();
-  if(!/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(code)||!VALID_GST_STATES.has(code.slice(0,2))||!validGstinChecksum(code))throw new BadRequestException('Invalid GSTIN');
- }
+ if(b.gstin&&!isValidGstin(b.gstin))throw new BadRequestException('Invalid GSTIN');
 }
 /** One read projection for preview/list/detail/export; no persistence or fabricated fallback score. */
 export function projectLeadCalculation(g:Graph,lead:Data):Data{
@@ -50,8 +51,53 @@ export function saveLead(g:Graph,b:Data,id?:string){
  if(!st)throw new BadRequestException('New stage must be configured');
  let l:RecordRow;
  const resolvedOwner=b.ownerId===null||b.ownerId===''?null:(b.ownerId||g.actor.employeeId||g.actor.id);
- if(prior)l=g.update(prior,b);else l=g.create('leads',{...b,stageId:st,ownerId:resolvedOwner,code:'L-'+String(g.list('leads',undefined,true).length+1).padStart(5,'0'),followUpDate:plusDays(today(g.timezone),cadence(g,stageOf(g,st)))});
+ const todayIso=today(g.timezone);
+ if(prior){
+  const prevName=String(prior.companyName||'').trim();
+  const nextName=b.companyName!==undefined?String(b.companyName).trim():prevName;
+  const stageHistory={...(prior.stageHistory||{}),...(b.stageId&&b.stageId!==prior.stageId?{[b.stageId]:todayIso}:{})};
+  l=g.update(prior,{...b,stageHistory});
+  if(prevName&&nextName&&prevName!==nextName){
+   for(const t of g.list('tasks').filter(x=>(x.leadId===prior.id||x.followUpOf===prior.id)&&!x.deletedAt)){
+    const title=String(t.title||'');
+    if(title.includes(prevName)){
+     g.update(t,{title:title.split(prevName).join(nextName)},false);
+    }
+   }
+  }
+ }else{
+  l=g.create('leads',{...b,stageId:st,stageHistory:{[st]:todayIso},ownerId:resolvedOwner,code:'L-'+String(g.list('leads',undefined,true).length+1).padStart(5,'0'),followUpDate:plusDays(todayIso,cadence(g,stageOf(g,st)))});
+ }
  // Incomplete inputs can be saved; an explicit estimate request reports missing price/consumption.
  try{const calculation=calculate(g,l);g.update(l,{calculation,score:calculation.score,priorityBand:calculation.priorityBand,calculationStatus:'complete',calculationError:null},false);}catch(e:any){g.update(l,{calculation:null,score:null,priorityBand:null,calculationStatus:'incomplete',calculationError:e.message},false);}
  syncFollowUp(g,l);return l;
+}
+export function syncProposalWithLead(g:Graph,proposal:RecordRow,generatedFile?:{fileId:string;format:string;fileName:string}){
+ const nowIso=new Date().toISOString();
+ if(generatedFile){
+  const existing=Array.isArray(proposal.generatedFiles)?proposal.generatedFiles:[];
+  const nextFiles=[...existing,{...generatedFile,createdAt:nowIso}];
+  g.update(proposal,{generatedFiles:nextFiles,lastGeneratedAt:nowIso},false);
+ }
+ if(!proposal.leadId)return;
+ const lead=g.list('leads').find(x=>x.id===proposal.leadId&&!x.deletedAt);
+ if(!lead)return;
+ const stages=g.list('master:lead-stages');
+ const currentStage=stages.find(x=>x.id===lead.stageId);
+ const currentCode=String(currentStage?.code||currentStage?.name||'').trim().toLowerCase();
+ const proposalStage=stages.find(x=>/proposal\s*sent/i.test(String(x.name||x.code||'')));
+ const keepStages=new Set(['proposal sent','negotiation','won','lost']);
+ if(proposalStage&&!keepStages.has(currentCode)&&!currentStage?.closesLead){
+  const stageHistory={...(lead.stageHistory||{}),[proposalStage.id]:today(g.timezone)};
+  g.update(lead,{stageId:proposalStage.id,stageHistory},false);
+  syncFollowUp(g,lead,true);
+  const projected=projectLeadCalculation(g,lead);
+  g.update(lead,{calculation:projected.calculation,score:projected.score,priorityBand:projected.priorityBand,calculationStatus:projected.calculationStatus,calculationError:projected.calculationError},false);
+ }
+ g.event(generatedFile?'proposal-document':'proposal-saved',lead,{
+  proposalId:proposal.id,
+  referenceNumber:proposal.referenceNumber||proposal.code||'',
+  model:proposal.model||'teaas',
+  ...(generatedFile?{format:generatedFile.format,fileId:generatedFile.fileId,fileName:generatedFile.fileName}:{}),
+ });
 }

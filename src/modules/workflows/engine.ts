@@ -5,7 +5,7 @@ import {listResult,filterRows} from '../../common/input';
 import {fieldSummary,buildEmployeeRoute} from './field';
 import {canSee,assertAccess,checkOperation,redact} from './access';
 import {masterRequest} from '../masters/masters.service';
-import {projectLeadCalculation,saveLead,syncFollowUp,stageOf,cadence} from '../leads/leads.service';
+import {projectLeadCalculation,saveLead,syncFollowUp,syncProposalWithLead,stageOf,cadence,isValidGstin} from '../leads/leads.service';
 import {calculate,calculateProposal,effectivePrice,proposalSizing} from '../leads/calculations';
 import {stock,createMovement,inventoryAction} from '../inventory/inventory.service';
 import {createLeave,updateLeave,leaveAction,balance,monthlyLeaveReport,recordAttendance,markAttendanceAbsent,attendance,visitAction,queue,reminder,publish} from './workflow.service';
@@ -94,7 +94,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  if(path==='/leads/{id}'&&method==='PATCH'){get(g,'leads',p.id);return saveLead(g,b,p.id);}
  if(root==='leads'&&p.id){
   const l=get(g,'leads',p.id);
-  if(action==='stage'&&method==='PATCH'){changedVersion(l,b);g.get('master:lead-stages',b.stageId);g.update(l,{stageId:b.stageId},false);syncFollowUp(g,l,true);const projected=projectLeadCalculation(g,l);g.update(l,{calculation:projected.calculation,score:projected.score,priorityBand:projected.priorityBand,calculationStatus:projected.calculationStatus,calculationError:projected.calculationError},false);return l;}
+  if(action==='stage'&&method==='PATCH'){changedVersion(l,b);g.get('master:lead-stages',b.stageId);const stageHistory={...(l.stageHistory||{}),[b.stageId]:today(g.timezone)};g.update(l,{stageId:b.stageId,stageHistory},false);syncFollowUp(g,l,true);const projected=projectLeadCalculation(g,l);g.update(l,{calculation:projected.calculation,score:projected.score,priorityBand:projected.priorityBand,calculationStatus:projected.calculationStatus,calculationError:projected.calculationError},false);return l;}
   if(action==='owner'&&method==='PATCH'){changedVersion(l,b);if(b.ownerId)g.get('employees',b.ownerId);g.update(l,{ownerId:b.ownerId},false);syncFollowUp(g,l);return l;}
   if(action==='site-location'){
    const lat=finite(b.latitude,'latitude'),lon=finite(b.longitude,'longitude');
@@ -392,28 +392,125 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   if(action==='quotes')return listResult(permitted(g,'quotes').filter(x=>x.itemId===item.id),q);
   if(action==='stock')return stock(g,item.id,q.warehouseId);
   if(action==='requests')return g.list('item-requests').filter(x=>x.itemId===item.id&&canSee(g,x));
+  if(action==='merge'&&method==='POST'){
+   g.admin();
+   required(b,'duplicateItemId');
+   if(b.duplicateItemId===item.id)throw new BadRequestException('Cannot merge an item into itself');
+   const dup=g.get('items',b.duplicateItemId);
+   let quotesReassigned=0,posUpdated=0,movementsUpdated=0,requestsUpdated=0;
+   for(const qt of g.list('quotes').filter(x=>x.itemId===dup.id)){
+    g.update(qt,{itemId:item.id,originalItemId:qt.originalItemId||dup.id},false);
+    quotesReassigned++;
+   }
+   for(const po of g.list('purchase-orders')){
+    if(Array.isArray(po.lines)&&po.lines.some((l:Data)=>l.itemId===dup.id)){
+     const nextLines=po.lines.map((l:Data)=>l.itemId===dup.id?{...l,itemId:item.id,originalItemId:l.originalItemId||dup.id}:l);
+     g.update(po,{lines:nextLines},false);
+     posUpdated++;
+    }
+   }
+   for(const mv of g.list('inventory-movements')){
+    if(Array.isArray(mv.lines)&&mv.lines.some((l:Data)=>l.itemId===dup.id)){
+     const nextLines=mv.lines.map((l:Data)=>l.itemId===dup.id?{...l,itemId:item.id,originalItemId:l.originalItemId||dup.id}:l);
+     g.update(mv,{lines:nextLines},false);
+     movementsUpdated++;
+    }
+   }
+   for(const reqRow of g.list('item-requests').filter(x=>x.itemId===dup.id)){
+    g.update(reqRow,{itemId:item.id},false);
+    requestsUpdated++;
+   }
+   const mergedItemIds=[...new Set([...(item.mergedItemIds||[]),...(dup.mergedItemIds||[]),dup.id])];
+   const zohoIdsToLink=[dup.zohoItemId,dup.code,dup.sku,...(dup.mergedZohoIds||[])].filter(Boolean).map(String);
+   const mergedZohoIds=[...new Set([...(item.mergedZohoIds||[]),...zohoIdsToLink])];
+   const updated=g.update(item,{mergedItemIds,mergedZohoIds},false);
+   g.update(dup,{active:false,status:'merged',mergedIntoId:item.id,mergedAt:new Date().toISOString()},false);
+   return {...updated,mergedFrom:dup.id,reassigned:{quotes:quotesReassigned,purchaseOrders:posUpdated,inventoryMovements:movementsUpdated,itemRequests:requestsUpdated}};
+  }
  }
  if(path==='/quote-comparisons'||path==='/quote-comparisons/export'){
   for(const id of b.itemIds) get(g,'items',id);
   for(const id of b.vendorIds||[]) get(g,'vendors',id);
   const vendorMap=new Map(g.list('vendors').map(v=>[v.id,v]));
+  const taxMap=new Map(g.list('master:tax-rates').map(t=>[t.id,Number(t.percent||0)]));
+  const pos=g.list('purchase-orders');
+  const vendorRatingMap=new Map<string,{sum:number;count:number}>();
+  for(const po of pos){
+   for(const r of g.list('po-ratings',po.id)){
+    const entry=vendorRatingMap.get(po.vendorId)||{sum:0,count:0};
+    entry.sum+=Number(r.rating||0);entry.count+=1;
+    vendorRatingMap.set(po.vendorId,entry);
+   }
+  }
+  const lastPoPriceMap=new Map<string,{price:number;date:string;code:string}>();
+  for(const po of pos){
+   const d=String(po.poDate||po.createdAt||'');
+   for(const line of (po.lines||[])){
+    const key=`${po.vendorId}|${line.itemId}`;
+    const prev=lastPoPriceMap.get(key);
+    if(!prev||d>=prev.date)lastPoPriceMap.set(key,{price:Number(line.unitPrice||0),date:d,code:po.code||''});
+   }
+  }
   const asOf=b.asOfDate||today(g.timezone);
-  const records=permitted(g,'quotes').filter(x=>b.itemIds?.includes(x.itemId)&&(!b.vendorIds?.length||b.vendorIds.includes(x.vendorId||x.parentId)));
+  const records=permitted(g,'quotes').filter(x=>!x.superseded&&b.itemIds?.includes(x.itemId)&&(!b.vendorIds?.length||b.vendorIds.includes(x.vendorId||x.parentId)));
   return b.itemIds.map((id:string)=>{
-   const quotes:Data[]=records.filter(x=>x.itemId===id).map((q:Data)=>{
-    const v=vendorMap.get(q.vendorId||q.parentId);
-    const expired=Boolean(q.validUntil&&q.validUntil<asOf);
-    const blacklisted=String(q.status||v?.status||'Active').toLowerCase()==='blacklisted';
-    return {...q,vendorName:v?.name||'',vendorCity:v?.city||'',expired,blacklisted,eligible:!expired&&!blacklisted&&Number(q.unitPrice)>0};
+   const quotes:Data[]=records.filter(x=>x.itemId===id).map((qt:Data)=>{
+    const vid=qt.vendorId||qt.parentId;
+    const v=vendorMap.get(vid);
+    const expired=Boolean(qt.validUntil&&String(qt.validUntil).slice(0,10)<asOf);
+    const blacklisted=String(qt.status||v?.status||'Active').toLowerCase()==='blacklisted';
+    const unitPrice=Number(qt.unitPrice||0);
+    const gstPercent=qt.gstPercent!=null&&qt.gstPercent!==''?Number(qt.gstPercent):(qt.gstRateId&&taxMap.has(qt.gstRateId)?taxMap.get(qt.gstRateId)!:18);
+    const landedPrice=Number((unitPrice*(1+gstPercent/100)).toFixed(2));
+    const ratingInfo=vendorRatingMap.get(vid);
+    const vendorRating=ratingInfo&&ratingInfo.count?Number((ratingInfo.sum/ratingInfo.count).toFixed(1)):null;
+    const lastPo=lastPoPriceMap.get(`${vid}|${id}`)||null;
+    return {...qt,vendorId:vid,vendorName:v?.name||'',vendorCity:v?.city||'',gstPercent,landedPrice,lastPoPrice:lastPo?.price??null,lastPoCode:lastPo?.code||null,vendorRating,fileId:qt.fileId||qt.attachmentIds?.[0]||null,productNote:qt.productNote||qt.notes||'',expired,blacklisted,eligible:!expired&&!blacklisted&&unitPrice>0};
    }).sort((a:Data,b:Data)=>(a.eligible===b.eligible?Number(a.unitPrice)-Number(b.unitPrice):a.eligible?-1:1));
-   const eligible=quotes.filter(q=>q.eligible);
+   const eligible=quotes.filter(qt=>qt.eligible);
    const l1Price=eligible.length?Number(eligible[0].unitPrice):null;
    const maxPrice=eligible.length>1?Number(eligible[eligible.length-1].unitPrice):null;
-   return {itemId:id,quotes,lowestQuoteId:eligible[0]?.id||null,l1Price,spread:l1Price!=null&&maxPrice!=null?Number((maxPrice-l1Price).toFixed(2)):0,spreadPct:l1Price&&maxPrice!=null?Number((((maxPrice-l1Price)/l1Price)*100).toFixed(1)):0,basis:'Unit price before tax/freight; blacklisted vendors and expired quotes excluded from L1'};
+   const enriched=quotes.map((qt:Data)=>{
+    const up=Number(qt.unitPrice||0);
+    const diffVsL1=l1Price!=null&&up>0?Number((up-l1Price).toFixed(2)):null;
+    const diffVsL1Pct=l1Price&&up>0?Number((((up-l1Price)/l1Price)*100).toFixed(1)):null;
+    return {...qt,isL1:qt.id===eligible[0]?.id,diffVsL1,diffVsL1Pct};
+   });
+   return {itemId:id,quotes:enriched,lowestQuoteId:eligible[0]?.id||null,l1Price,spread:l1Price!=null&&maxPrice!=null?Number((maxPrice-l1Price).toFixed(2)):0,spreadPct:l1Price&&maxPrice!=null?Number((((maxPrice-l1Price)/l1Price)*100).toFixed(1)):0,basis:'Unit price before tax/freight; blacklisted vendors and expired quotes excluded from L1'};
   });
+ }
+ if(root==='vendors'&&!p.id&&method==='POST'){
+  if(typeof b.name==='string')b.name=b.name.trim();
+  required(b,'name');
+  if(b.gstin){
+   const code=String(b.gstin).trim().toUpperCase();
+   if(!isValidGstin(code))throw new BadRequestException('Invalid GSTIN');
+   b.gstin=code;
+   if(g.list('vendors').some(v=>String(v.gstin||'').trim().toUpperCase()===code))throw new ConflictException('A vendor with this GSTIN already exists');
+  }
+  if(g.list('vendors').some(v=>String(v.name||'').trim().toLowerCase()===b.name.toLowerCase()))throw new ConflictException('A vendor with this name already exists');
+  if(String(b.status||'').toLowerCase()==='blacklisted'){g.admin();required(b,'reason');}
+  const initialStatus=b.status||'Active';
+  const statusHistory=[{status:initialStatus,reason:b.reason||'Created',at:new Date().toISOString(),by:g.actor.fullName||g.actor.id}];
+  return g.create('vendors',{...b,status:initialStatus,active:initialStatus.toLowerCase()!=='blacklisted',statusHistory,ownerId:b.ownerId||g.actor.employeeId||g.actor.id});
  }
  if(root==='vendors'&&p.id){
   const vendor=get(g,'vendors',p.id);
+  if(!action&&method==='PATCH'){
+   if(typeof b.name==='string'){
+    b.name=b.name.trim();
+    if(g.list('vendors').some(v=>v.id!==vendor.id&&String(v.name||'').trim().toLowerCase()===b.name.toLowerCase()))throw new ConflictException('A vendor with this name already exists');
+   }
+   if(b.gstin){
+    const code=String(b.gstin).trim().toUpperCase();
+    if(!isValidGstin(code))throw new BadRequestException('Invalid GSTIN');
+    b.gstin=code;
+    if(g.list('vendors').some(v=>v.id!==vendor.id&&String(v.gstin||'').trim().toUpperCase()===code))throw new ConflictException('A vendor with this GSTIN already exists');
+   }
+   if(b.status&&String(b.status).toLowerCase()==='blacklisted'&&String(vendor.status||'').toLowerCase()!=='blacklisted'){g.admin();required(b,'reason');}
+   const statusHistory=b.status&&b.status!==vendor.status?[...(vendor.statusHistory||[]),{status:b.status,reason:b.reason||'',at:new Date().toISOString(),by:g.actor.fullName||g.actor.id}]:vendor.statusHistory;
+   return g.update(vendor,{...b,...(b.status?{active:String(b.status).toLowerCase()!=='blacklisted',statusHistory}:{})});
+  }
   if(['contacts','quotes','documents','ratings'].includes(action)||p.contactId||p.documentId){
    const childKind=path.includes('/contacts')?'vendor-contacts':path.includes('/documents')?'vendor-documents':'quotes';
    const childId=p.contactId||p.documentId;
@@ -426,11 +523,43 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
      g.create('tasks',{title:`Renew vendor document · ${vendor.name}`,dueDate:remindOn,vendorId:vendor.id,documentTypeId:b.documentTypeId,automatic:true,status:'todo',ownerId:g.actor.employeeId||g.actor.id});
     }
    }
-   return g.create(childKind,{...b,vendorId:vendor.id,ownerId:vendor.ownerId},vendor.id);
+   if(childKind==='quotes'&&b.itemId){
+    const nowIso=new Date().toISOString();
+    for(const old of g.list('quotes',vendor.id).filter(x=>x.itemId===b.itemId&&!x.superseded)){
+     g.update(old,{superseded:true,supersededAt:nowIso},false);
+    }
+   }
+   const extra=childKind==='quotes'?{productNote:b.productNote??b.notes??'',superseded:false}:{};
+   return g.create(childKind,{...b,...extra,vendorId:vendor.id,ownerId:vendor.ownerId},vendor.id);
   }
   if(action==='bank-details'){g.admin();if(read)return vendor.bankDetails?{...vendor.bankDetails,accountNumber:'****'+vendor.bankDetails.accountNumber?.slice(-4)}:null;return g.update(vendor,{bankDetails:b,version:b.version});}
-  if(action==='status'){if(String(b.statusId||'').toLowerCase()==='blacklisted'){g.admin();required(b,'reason');}return g.update(vendor,{...b,status:b.statusId,active:String(b.statusId||'').toLowerCase()!=='blacklisted'});}
-  if(action==='performance'){const pos=g.list('purchase-orders').filter(x=>x.vendorId===vendor.id);return {purchaseOrders:pos.length,ratings:pos.flatMap(x=>g.list('po-ratings',x.id))};}
+  if(action==='status'){
+   if(String(b.statusId||'').toLowerCase()==='blacklisted'){g.admin();required(b,'reason');}
+   const statusHistory=[...(vendor.statusHistory||[]),{status:b.statusId,reason:b.reason||'',at:new Date().toISOString(),by:g.actor.fullName||g.actor.id}];
+   return g.update(vendor,{...b,status:b.statusId,active:String(b.statusId||'').toLowerCase()!=='blacklisted',statusHistory});
+  }
+  if(action==='performance'){
+   const pos=g.list('purchase-orders').filter(x=>x.vendorId===vendor.id);
+   const ratings=pos.flatMap(x=>g.list('po-ratings',x.id));
+   const avgRating=ratings.length?Number((ratings.reduce((s,r)=>s+Number(r.rating||0),0)/ratings.length).toFixed(1)):null;
+   const onTimeCount=ratings.filter(r=>r.onTime!==false).length;
+   const onTimeDeliveryRate=ratings.length?Math.round((onTimeCount/ratings.length)*100):null;
+   const qualityRejections=ratings.filter(r=>r.qualityRejected===true).length;
+   const disputes=ratings.filter(r=>r.dispute===true).length;
+   const respSamples=ratings.map(r=>Number(r.responseDays)).filter(n=>Number.isFinite(n)&&n>=0);
+   const avgResponseDays=respSamples.length?Number((respSamples.reduce((s,n)=>s+n,0)/respSamples.length).toFixed(1)):null;
+   const asOf=today(g.timezone);
+   const vendorMap=new Map(g.list('vendors').map(v=>[v.id,v]));
+   const activeQuotes=g.list('quotes').filter(qt=>!qt.superseded&&Number(qt.unitPrice)>0&&(!qt.validUntil||String(qt.validUntil).slice(0,10)>=asOf)&&String(qt.status||vendorMap.get(qt.vendorId||qt.parentId)?.status||'Active').toLowerCase()!=='blacklisted');
+   const byItem=new Map<string,Data[]>();
+   for(const qt of activeQuotes){const k=String(qt.itemId||'');if(!k)continue;if(!byItem.has(k))byItem.set(k,[]);byItem.get(k)!.push(qt);}
+   let l1Count=0;
+   for(const listQ of byItem.values()){
+    listQ.sort((a,b)=>Number(a.unitPrice)-Number(b.unitPrice));
+    if((listQ[0]?.vendorId||listQ[0]?.parentId)===vendor.id)l1Count++;
+   }
+   return {purchaseOrders:pos.length,ratings,averageRating:avgRating,onTimeDeliveryRate,totalDeliveries:ratings.length,lateDeliveries:ratings.length-onTimeCount,qualityRejections,avgResponseDays,l1Count,disputes};
+  }
  }
  if(root==='purchase-orders'&&p.id&&action==='ratings'){get(g,'purchase-orders',p.id);const rating=Number(b.rating);if(!(Number.isFinite(rating)&&rating>=1&&rating<=5))throw new BadRequestException('Rating must be 1–5');return g.create('po-ratings',b,p.id);}
  if(root==='purchase-orders'&&method==='POST'&&!p.id){
@@ -447,8 +576,11 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   const subTotal=(b.lines||[]).reduce((sum:number,l:Data)=>sum+(Number(l.quantity)||0)*(Number(l.unitPrice)||0),0);
   const gstAmount=Math.round(subTotal*18)/100;
   const grandTotal=Number((subTotal+gstAmount).toFixed(2));
-  const po=g.create('purchase-orders',{...b,code:poCode,poDate:todayStr,subTotal,gstAmount,grandTotal,status:'draft',ownerId:g.actor.employeeId||g.actor.id});
-  const dueDate=String(b.expectedDeliveryDate||plusDays(todayStr,7)).slice(0,10);
+  const firstItemId=b.lines?.[0]?.itemId;
+  const matchingQuote=firstItemId?g.list('quotes',vendor.id).find(qt=>!qt.superseded&&qt.itemId===firstItemId):null;
+  const leadDays=Math.max(1,Number(matchingQuote?.leadTimeDays||vendor.leadTimeDays||7));
+  const dueDate=String(b.expectedDeliveryDate||plusDays(todayStr,leadDays)).slice(0,10);
+  const po=g.create('purchase-orders',{...b,code:poCode,poDate:todayStr,expectedDeliveryDate:dueDate,subTotal,gstAmount,grandTotal,status:'draft',ownerId:g.actor.employeeId||g.actor.id});
   const deliveryTask=g.create('tasks',{title:`PO Delivery · ${poCode} · ${vendor.name}`,dueDate,purchaseOrderId:po.id,vendorId:vendor.id,leadId:b.leadId||undefined,automatic:true,status:'todo',ownerId:g.actor.employeeId||g.actor.id});
   return g.update(po,{deliveryTaskId:deliveryTask.id},false);
  }
@@ -485,10 +617,11 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   }
  }
  if(root==='comments'&&method==='POST'&&!p.id||root==='notes'&&method==='POST'&&!p.id){
-  get(g,b.entityType,b.entityId);
+  const isStandaloneNote=root==='notes'&&(!b.entityType||b.entityType==='general');
+  if(!isStandaloneNote)get(g,b.entityType,b.entityId);
   if(!b.text&&!b.attachmentIds?.length&&!b.voiceFileId)throw new BadRequestException('Text or attachment required');
   if(root==='comments'&&b.parentCommentId){const parent=get(g,'comments',b.parentCommentId);if(parent.entityType!==b.entityType||parent.entityId!==b.entityId)throw new BadRequestException('Reply must belong to the same record as its parent comment');}
-  return g.create(root,{...b,ownerId:g.actor.employeeId||g.actor.id},b.entityId);
+  return g.create(root,{...b,entityType:isStandaloneNote?'general':b.entityType,entityId:isStandaloneNote?(b.entityId||'general'):b.entityId,ownerId:g.actor.employeeId||g.actor.id},isStandaloneNote?'general':b.entityId);
  }
  if(path==='/notifications/{id}/read'){const r=get(g,'notifications',p.id);return g.update(r,{readAt:new Date().toISOString()},false);}
  if(root==='trash'){
@@ -619,7 +752,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   const fuel=b.fuelId?g.get('master:fuels',b.fuelId):null;
   const raw=`${fuel?.code||''} ${fuel?.name||''} ${b.fuelCode||''}`.toUpperCase();
   const normCode=/TYRE|PYROLYSIS/.test(raw)?'TYRE':(/\bLDO\b|LIGHT.?DIESEL/.test(raw)?'LDO':(/\bHSD\b|HIGH.?SPEED.?DIESEL/.test(raw)?'HSD':(/\bFO\b|FURNACE/.test(raw)?'FO':String(b.fuelCode||fuel?.code||'FO').toUpperCase())));
-  return proposalSizing({...b,fuelCode:normCode,settings:fuel?{factor:{[normCode]:Number(fuel.lpgConversionFactor)}}:undefined});
+  return proposalSizing({...b,fuelCode:normCode,settings:fuel?{factor:{[normCode]:Number(fuel.lpgConversionFactor)}}:undefined},g);
  }
  if(path==='/proposals/calculation-preview')return calculateProposal(g,b);
  if(path==='/proposals/from-lead/{leadId}'){
@@ -724,10 +857,18 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
    const r=get(g,root,p.id);
    if(read)return root==='leads'?projectLeadCalculation(g,r):r;
    if(method==='DELETE'){changedVersion(r,{version:q.version});return g.remove(r);}
-   if(method==='PATCH')return g.update(r,b);
+   if(method==='PATCH'){
+    const updated=g.update(r,b);
+    if(root==='proposals')syncProposalWithLead(g,updated);
+    return updated;
+   }
   }
   if(read)return list(root);
-  if(method==='POST')return g.create(root,{...b,ownerId:b.ownerId||g.actor.employeeId||g.actor.id,...(root==='announcements'?{status:'draft'}:{})});
+  if(method==='POST'){
+   const created=g.create(root,{...b,ownerId:b.ownerId||g.actor.employeeId||g.actor.id,...(root==='announcements'?{status:'draft'}:{})});
+   if(root==='proposals')syncProposalWithLead(g,created);
+   return created;
+  }
  }
  return unsupported('No implementation exists for this operation yet');
 }

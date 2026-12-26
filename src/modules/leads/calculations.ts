@@ -209,7 +209,10 @@ export function calculate(g:Graph,input:Data):Data{
  const configured=applyRules(scoreParts,{volume:kg,savings:saving,fuelFit:fuel.code,contact:scoreParts.contact,stage:input.stageId?g.get('master:lead-stages',input.stageId).code:'New'},rule);
  const score=Object.values(configured).reduce((a:number,b:any)=>a+Number(b),0);
  const co2AvoidedKg=monthly*Number(fuel.co2Factor||0)-kg*2.9816;
- return {dailyConsumptionBase:dailyBase,monthlyConsumptionBase:monthly,lpgKgPerMonth:kg,monthlySavings:saving.toFixed(2),annualSavings:(saving*12).toFixed(2),hourlySavings:hours?(savingPerUnit*dailyLitres/hours).toFixed(2):null,co2AvoidedKg,fuelName:fuel.name,fuelUnitCode,customerFuelPrice:customerPrice,fuelAllInCostPerUnit:liquid,lpgEquivalentCostPerUnit:lpgUnit,savingPerUnit,savingPercent:liquid?savingPerUnit/liquid*100:0,liquidFuelPerDay:dailyLitres,liquidFuelPerHour:hours?dailyLitres/hours:null,lpgKgPerDay:lpgKgPerDay,lpgKgPerHour:hours?lpgKgPerDay/hours:null,cylindersPerDay:lpgKgPerDay/425,lpgConversionFactor:factor,score,priorityBand:band(score),thresholds:{high,medium},parts:configured,priceBasisId:price.id};
+ const fuelKey=normalizeFuelKeyCode(fuel.code,fuel.name);
+ const sharedSizing=proposalSizing({dailyConsumption:dailyLitres,operatingHoursPerDay:hours,fuelCode:fuelKey,equipment:input.equipment},g,asOfDate);
+ const cylKg=Number(sharedSizing?.cylKg||425);
+ return {dailyConsumptionBase:dailyBase,monthlyConsumptionBase:monthly,lpgKgPerMonth:kg,monthlySavings:saving.toFixed(2),annualSavings:(saving*12).toFixed(2),hourlySavings:hours?(savingPerUnit*dailyLitres/hours).toFixed(2):null,co2AvoidedKg,fuelName:fuel.name,fuelUnitCode,customerFuelPrice:customerPrice,fuelAllInCostPerUnit:liquid,lpgEquivalentCostPerUnit:lpgUnit,savingPerUnit,savingPercent:liquid?savingPerUnit/liquid*100:0,liquidFuelPerDay:dailyLitres,liquidFuelPerHour:hours?dailyLitres/hours:null,lpgKgPerDay:lpgKgPerDay,lpgKgPerHour:hours?lpgKgPerDay/hours:null,cylindersPerDay:lpgKgPerDay/cylKg,sizing:sharedSizing,lpgConversionFactor:factor,score,priorityBand:band(score),thresholds:{high,medium},parts:configured,priceBasisId:price.id};
 }
 
 function proposalUnitFactor(g:Graph,unitId:string|undefined,fuel:Data,label:string){
@@ -287,11 +290,73 @@ function proposalBoq(g:Graph,input:Data,date:string){
  if(usedCurrencies.size>1)throw new BadRequestException('BOQ lines use incompatible currencies; convert them to one organisation currency before calculating');
  return {lines,warnings};
 }
-export function proposalSizing(input:Data){
+function normalizeFuelKeyCode(c?:string|null,n?:string|null){
+ const s=`${c||''} ${n||''}`.toUpperCase();
+ if(/TYRE|PYROLYSIS/.test(s))return 'TYRE';
+ if(/\bLDO\b|LIGHT.?DIESEL/.test(s))return 'LDO';
+ if(/\bHSD\b|HIGH.?SPEED.?DIESEL/.test(s))return 'HSD';
+ if(/\bFO\b|FURNACE/.test(s))return 'FO';
+ return String(c||'FO').toUpperCase();
+}
+export function sizingSettingsFromMasters(g?:Graph,asOfDate?:string,selectedPriceBasis?:Data){
+ const settings:Data={...PE.DEFAULT_SETTINGS,factor:{...PE.DEFAULT_SETTINGS.factor},preheat:{...PE.DEFAULT_SETTINGS.preheat}};
+ if(!g)return settings;
+ const date=asOfDate||today(g.timezone);
+ const price=selectedPriceBasis||effectivePrice(g.list('price-bases'),date);
+ const fuels=g.list('master:fuels');
+ for(const f of fuels){
+  const fk=normalizeFuelKeyCode(f.code,f.name);
+  if(Number(f.lpgConversionFactor)>0)settings.factor[fk]=Number(f.lpgConversionFactor);
+ }
+ if(price){
+  for(const fp of price.fuelPrices||[]){
+   const f=fuels.find(x=>x.id===fp.fuelId);
+   if(!f)continue;
+   const fk=normalizeFuelKeyCode(f.code,f.name);
+   if(Number(fp.conversionFactorOverride??f.lpgConversionFactor)>0)settings.factor[fk]=Number(fp.conversionFactorOverride??f.lpgConversionFactor);
+   if(fp.adderPerUnit!=null&&Number.isFinite(Number(fp.adderPerUnit)))settings.preheat[fk]=Number(fp.adderPerUnit);
+  }
+  if(price.liquidTransportPerUnit!=null&&Number.isFinite(Number(price.liquidTransportPerUnit)))settings.transport=Number(price.liquidTransportPerUnit);
+  if(price.maintenancePercent!=null&&Number.isFinite(Number(price.maintenancePercent)))settings.maintPct=Number(price.maintenancePercent);
+  if(Number(price.cylinderCapacityKg)>0)settings.cylKg=Number(price.cylinderCapacityKg);
+  if(Number(price.vaporiserRatingKgPerHr)>0)settings.vaporiserUnit=Number(price.vaporiserRatingKgPerHr);
+  if(Number(price.kgLpgPerTonneMix)>0)settings.kgLpgPerTonneMix=Number(price.kgLpgPerTonneMix);
+  if(Number(price.maxConnectedStorageKg)>0)settings.maxStorageKg=Number(price.maxConnectedStorageKg);
+  if(Number(price.storageDays)>0)settings.storeDays=Number(price.storageDays);
+ }
+ if(!settings.cylKg){
+  const cylTypes=g.list('master:cylinder-types');
+  const bulkCyl=cylTypes.find(c=>Number(c.capacityKg||c.weightKg)>=400||/425|450/i.test(String(c.name||c.code||'')));
+  const cap=Number(bulkCyl?.capacityKg||bulkCyl?.weightKg||0);
+  if(cap>0)settings.cylKg=cap;
+ }
+ const sizingCfg=g.setting('proposal-sizing');
+ if(Number(sizingCfg?.cylKg)>0)settings.cylKg=Number(sizingCfg.cylKg);
+ if(Number(sizingCfg?.vaporiserUnit)>0)settings.vaporiserUnit=Number(sizingCfg.vaporiserUnit);
+ if(Number(sizingCfg?.kgLpgPerTonneMix)>0)settings.kgLpgPerTonneMix=Number(sizingCfg.kgLpgPerTonneMix);
+ if(Number(sizingCfg?.maxStorageKg)>0)settings.maxStorageKg=Number(sizingCfg.maxStorageKg);
+ if(Number(sizingCfg?.storeDays)>0)settings.storeDays=Number(sizingCfg.storeDays);
+ return settings;
+}
+export function proposalSizing(input:Data,g?:Graph,asOfDate?:string){
  const daily=numeric(input,'dailyConsumption','Daily consumption',{min:0}),hours=numeric(input,'operatingHoursPerDay','Operating hours per day',{min:0,max:24});
  if(daily!==undefined&&daily<=0)throw new BadRequestException('Daily consumption must be greater than zero when provided');
  if(hours!==undefined&&hours<=0)throw new BadRequestException('Operating hours per day must be greater than zero when provided');
- return PE.sizing({industry:input.industry,plantType:input.plantType,dailyL:daily,hours,fuel:input.fuelCode||'FO',equipment:input.equipment},input.settings);
+ const masterSettings=sizingSettingsFromMasters(g,asOfDate);
+ const mergedSettings={
+  ...masterSettings,
+  ...(input.settings||{}),
+  factor:{...masterSettings.factor,...(input.settings?.factor||{})},
+  preheat:{...masterSettings.preheat,...(input.settings?.preheat||{})},
+ };
+ const items=Array.isArray(input.items)?input.items:(Array.isArray(input.equipment)?input.equipment.map((line:Data)=>({
+  eq:line.eq||(/dryer|asphalt/i.test(String(line.otherName||line.name||''))?'dryerdrum':'other'),
+  other:line.otherName||line.name||'',
+  qty:Number(line.qty||line.specifications?.qty||1),
+  cap:numeric(line,'capacity','Equipment capacity',{min:0}),
+  unit:line.unit||line.specifications?.unit||'',
+ })):undefined);
+ return PE.sizing({industry:input.industry,plantType:input.plantType,dailyL:daily,hours,fuel:input.fuelCode||'FO',items,equipment:input.equipment},mergedSettings);
 }
 export function calculateProposal(g:Graph,input:Data){
  const date=proposalDate(g),plant=input.plantTypeId?g.get('master:plant-types',input.plantTypeId):null;
@@ -310,7 +375,8 @@ export function calculateProposal(g:Graph,input:Data){
   for(const fp of p.fuelPrices||[]){const f=g.get('master:fuels',fp.fuelId);row[normalizeFuelKey(f.code,f.name)]=Number(fp.benchmarkPrice);}
   return row;
  });
- const factor:Data={...PE.DEFAULT_SETTINGS.factor},preheat:Data={...PE.DEFAULT_SETTINGS.preheat};
+ const masterSizing=sizingSettingsFromMasters(g,date,selected);
+ const factor:Data={...masterSizing.factor},preheat:Data={...masterSizing.preheat};
  for(const fp of selected.fuelPrices||[]){const f=g.get('master:fuels',fp.fuelId);const fk=normalizeFuelKey(f.code,f.name);factor[fk]=Number(fp.conversionFactorOverride??f.lpgConversionFactor);preheat[fk]=Number(fp.adderPerUnit??0);}
  const items=(input.equipment||[]).map((line:Data)=>{const eq=line.equipmentTypeId?g.get('master:equipment-types',line.equipmentTypeId):null;if(!eq&&!String(line.otherName||'').trim())throw new BadRequestException('Equipment needs a mapped equipment type or an Other name');const capacity=numeric(line,'capacity','Equipment capacity',{min:0});const specQty=Number(line.specifications?.qty||1);return {eq:eq&&PI.EQ[eq.code||'']?eq.code:'other',other:line.otherName||eq?.name,qty:Number.isFinite(specQty)&&specQty>0?specQty:1,cap:capacity,unit:line.capacityUnitId?g.get('master:units',line.capacityUnitId).code:(line.specifications?.unit||''),make:line.make||''};});
  const boqResult=proposalBoq(g,input,date),boq=boqResult.lines;
@@ -330,9 +396,9 @@ export function calculateProposal(g:Graph,input:Data){
  const indHint=String(input.industry||plant?.name||'').trim();
  const resolvedIndustry=industry&&PI.IND[industry.code||'']?industry.code:(/asphalt|hot\s*mix/i.test(indHint)?'asphalt':(/pharma|bulk\s*drug/i.test(indHint)?'pharma':(/agro|rice|food/i.test(indHint)?'food':'other')));
  const inp={company:input.companyName,shortName:input.shortName||input.companyName,address:input.address||'',attention:input.attention||'',industry:resolvedIndustry,industryOther:indHint||'Industrial',items,fuel:code,dailyL:daily,monthlyL:monthly,hours:hours??0,customerPrice:customerFuelPrice??'',discount:discountVal,installDays:installDays??PE.DEFAULT_SETTINGS.installDays,cylinders:cylinders??'',vaporisers:vaporisers??'',boq:boq.length?boq:[{item:'BOQ prices not supplied',qty:'',amount:0,gst:18}],date,model:input.model||'teaas'};
- const transportVal=selected.liquidTransportPerUnit!==undefined&&selected.liquidTransportPerUnit!==null?Number(selected.liquidTransportPerUnit):PE.DEFAULT_SETTINGS.transport;
- const maintVal=selected.maintenancePercent!==undefined&&selected.maintenancePercent!==null?Number(selected.maintenancePercent):PE.DEFAULT_SETTINGS.maintPct;
- const result=PE.compute(inp,prices,{...PE.DEFAULT_SETTINGS,factor,preheat,transport:transportVal,maintPct:maintVal,discount:discountVal});
+ const transportVal=selected.liquidTransportPerUnit!==undefined&&selected.liquidTransportPerUnit!==null?Number(selected.liquidTransportPerUnit):masterSizing.transport;
+ const maintVal=selected.maintenancePercent!==undefined&&selected.maintenancePercent!==null?Number(selected.maintenancePercent):masterSizing.maintPct;
+ const result=PE.compute(inp,prices,{...masterSizing,factor,preheat,transport:transportVal,maintPct:maintVal,discount:discountVal});
  if(!result.ok)throw new BadRequestException({code:'CALCULATION_INPUT_INVALID',message:'Proposal inputs incomplete',fields:result.errors});
  const sizing=result.sizing,capacityWarnings:string[]=[];
  if(sizing.dailyKg>0&&result.cylinders*PE.CYL_KG<sizing.dailyKg*sizing.storeDays)capacityWarnings.push(`Cylinder storage covers ${(result.cylinders*PE.CYL_KG/sizing.dailyKg).toFixed(2)} days, below the ${sizing.storeDays}-day sizing target.`);

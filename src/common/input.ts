@@ -30,6 +30,10 @@ export function bodyDefinition(op:Operation,masterType?:string){
  if(op.path==='/api/v1/proposal-templates/{id}'&&op.method==='PATCH')text='name, leadTypeId, sections[], terms, branding, version*';
  if(op.path==='/api/v1/reporting-timings/{employeeId}')text=groups.Timing.replace('employeeId*,','')+', version';
  if((op.path==='/api/v1/reports/{reportId}/run'||op.path==='/api/v1/reports/{reportId}/export')&&!/\bcriterion\b/.test(text))text+=', criterion';
+ if((op.path==='/api/v1/vendors'||op.path==='/api/v1/vendors/{id}')&&['POST','PATCH'].includes(op.method)&&!/\bworksAddress\b/.test(text))text+=', cin, worksAddress, natureOfSupply, paymentTerms, priceValidity, freightTerms, rateContract, agreementNda, insuranceDetails, notes, status, reason, selectedItemIds[], selectedSubcategoryIds[]';
+ if(op.path==='/api/v1/vendors/{id}/quotes'&&op.method==='POST'&&!/\bproductNote\b/.test(text))text+=', fileId, quotationFile, productNote, paymentTerms, gstPercent';
+ if(op.path==='/api/v1/purchase-orders/{id}/ratings'&&op.method==='POST'&&!/\bonTime\b/.test(text))text+=', onTime, qualityRejected, responseDays, dispute, notes';
+ if(op.path==='/api/v1/items/{id}/merge'&&op.method==='POST')text='duplicateItemId*';
  const result=fields(text);
  if(/\bversion\*/.test(op.fields)&&!result.some(x=>x.name==='version'))result.push({name:'version',required:true,array:false});
  return op.method==='PATCH'&&op.path.endsWith('/{id}')?result.map(f=>({...f,required:f.name==='version'})):result;
@@ -86,7 +90,7 @@ export function validateBody(op:Operation,body:Data,masterType?:string):Data{
   else if(['scheduledAt','checkInAt','checkOutAt','contactedAt'].includes(name)) v=z.iso.datetime({offset:true});
   else if(name==='rating') v=z.coerce.number().min(1).max(5);
   else if(name==='version') v=z.number().int().positive();
-  else if(['active','canSignIn','serialTracked','freightIncluded','pinned','halfDay','allowOutsideCheckIn','requiresExpiry','mandatory','closesLead','completesTask','paid','balanceTracked','quietHoursEnabled','urgentBypass','digestEnabled','whatsappEnabled','primary','internal','optional','otherAllowed','objectiveResultRequired','allowHalfDay','appealEnabled'].includes(name)) v=z.boolean();
+  else if(['active','canSignIn','serialTracked','freightIncluded','pinned','halfDay','allowOutsideCheckIn','requiresExpiry','mandatory','closesLead','completesTask','paid','balanceTracked','quietHoursEnabled','urgentBypass','digestEnabled','whatsappEnabled','primary','internal','optional','otherAllowed','objectiveResultRequired','allowHalfDay','appealEnabled','onTime','qualityRejected','dispute'].includes(name)) v=z.boolean();
   else if(name==='footer'&&op.path==='/api/v1/settings/channels') v=z.string().max(64000);
   else if(name==='consumptionNotes') v=z.string().max(64000);
   else if(name==='criterion') v=z.union([z.array(z.unknown()),z.record(z.string(),z.unknown())]);
@@ -94,7 +98,7 @@ export function validateBody(op:Operation,body:Data,masterType?:string):Data{
   else if(name==='locationIntervalMinutes') v=z.number().int().refine(x=>[1,2,5].includes(x),'Choose a supported location interval');
   else if(name==='priceMonth') v=z.string().max(2000);
   else if(/Id$/.test(name)) v=z.string().min(1).max(191);
-  else if(/consumption|quantity|price|cost|tariff|margin|percent|latitude|longitude|radius|graceMinutes|intervalDays|creditDays|padding|nextSequence|annualEntitlement|carryForwardLimit|noticeDays|maxConsecutiveDays|appealDays|maxAppeals|durationSeconds|accuracyMetres|Hours|DaysPerMonth|tenureYears|capacityKg|density|efficiency|Calorific|Conversion|co2Factor|minimumQuantity|factor|rank|sortOrder|netOff|transportPerUnit|standardBoqFunded|adderPerUnit|sellingPrice|marginPerCylinder|steamKgPerHour|heatKcalPerHour/i.test(name)) v=z.union([z.number(),z.string().min(1)]).refine(x=>Number.isFinite(Number(x)),'Finite number required');
+  else if(/consumption|quantity|price|cost|tariff|margin|percent|latitude|longitude|radius|graceMinutes|intervalDays|creditDays|padding|nextSequence|annualEntitlement|carryForwardLimit|noticeDays|maxConsecutiveDays|appealDays|maxAppeals|durationSeconds|accuracyMetres|Hours|DaysPerMonth|tenureYears|capacityKg|density|efficiency|Calorific|Conversion|co2Factor|minimumQuantity|factor|rank|sortOrder|netOff|transportPerUnit|standardBoqFunded|adderPerUnit|sellingPrice|marginPerCylinder|steamKgPerHour|heatKcalPerHour|leadTimeDays|creditLimit|responseDays/i.test(name)) v=z.union([z.number(),z.string().min(1)]).refine(x=>Number.isFinite(Number(x)),'Finite number required');
   else if(name==='password') v=z.string().min(8,'Password needs at least 8 characters').max(2000);
   else v=z.string().max(['text','content','notes','description','message','reason'].includes(name)?64000:2000);
   if(!f.required)v=v.nullable();
