@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import JSZip from 'jszip';
 import { Graph } from '../../common/graph';
 import { Data } from '../../common/types';
-import { storedFile } from '../workflows/files';
+import { storedFile, uploadDirectory } from '../workflows/files';
 
 const V101_SCRIPTS = [
   '00-embed.js',
@@ -213,6 +213,13 @@ function buildV101Input(g: Graph, proposal: Data) {
   if (proposal.customerFuelPrice != null && proposal.customerFuelPrice !== '') {
     inp.customerPrice = Number(proposal.customerFuelPrice);
   }
+  if (proposal.cylinderCountOverride != null && proposal.cylinderCountOverride !== '') {
+    inp.cylinders = Number(proposal.cylinderCountOverride);
+  }
+  if (proposal.vaporiserCountOverride != null && proposal.vaporiserCountOverride !== '') {
+    inp.vaporisers = Number(proposal.vaporiserCountOverride);
+  }
+  if (proposal.area) inp.area = String(proposal.area).trim();
   if (proposal.paymentTerms) inp.payTerms = String(proposal.paymentTerms);
   if (proposal.warranty) inp.warranty = String(proposal.warranty);
   if (proposal.validity) inp.validity = String(proposal.validity);
@@ -222,13 +229,19 @@ function buildV101Input(g: Graph, proposal: Data) {
       const matched = e.equipmentTypeId ? eqTypes.find((t: Data) => t.id === e.equipmentTypeId) : null;
       return {
         eq: 'other',
-        other: matched?.name || e.name || e.other || 'Process heating equipment',
-        qty: Number(e.qty || 1),
+        other: matched?.name || e.otherName || e.name || e.other || 'Process heating equipment',
+        qty: Number(e.qty ?? e.specifications?.qty ?? 1),
+        cap: e.capacity != null && e.capacity !== '' ? Number(e.capacity) : undefined,
+        unit: e.unit || e.specifications?.unit || '',
+        make: e.make || '',
       };
     });
   }
-  if (Array.isArray(proposal.boq) && proposal.boq.length > 0) {
-    inp.boq = proposal.boq.map((r: any) => ({
+  const boqRows = Array.isArray(proposal.boq) && proposal.boq.length > 0
+    ? proposal.boq
+    : (Array.isArray(proposal.boqLines) && proposal.boqLines.length > 0 ? proposal.boqLines : []);
+  if (boqRows.length > 0) {
+    inp.boq = boqRows.map((r: any) => ({
       item: String(r.item || ''),
       qty: String(r.qty || '1'),
       amount: r.amount !== '' && r.amount != null ? Number(r.amount) : '',
@@ -238,22 +251,72 @@ function buildV101Input(g: Graph, proposal: Data) {
   return inp;
 }
 
+function resolveCustomerLogo(g: Graph, proposal: Data) {
+  if (!proposal?.logoFileId) return null;
+  try {
+    const f = g.get('files', proposal.logoFileId);
+    const bytes = fs.readFileSync(path.join(uploadDirectory(), f.storageName));
+    const u = new Uint8Array(bytes);
+    const isPng = /png/i.test(String(f.mimeType || ''));
+    const [w, h] = dims(u);
+    return {
+      bytes: u,
+      type: isPng ? 'png' : 'jpg',
+      w,
+      h,
+      dataUrl: `data:${isPng ? 'image/png' : 'image/jpeg'};base64,${bytes.toString('base64')}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildDbPrices(g: Graph, proposal: Data) {
+  const allBases = g.list('price-bases').slice().sort((a: Data, b: Data) => String(b.effectiveFrom || '').localeCompare(String(a.effectiveFrom || '')));
+  if (!allBases.length) return null;
+  const selected = proposal.priceBasisId ? allBases.find((p: Data) => p.id === proposal.priceBasisId) : null;
+  const filtered = selected ? allBases.filter((p: Data) => String(p.effectiveFrom || '') <= String(selected.effectiveFrom || '')) : allBases;
+  const byMonth = new Map<string, Data>();
+  for (const row of filtered) {
+    const key = String(row.effectiveFrom || '').slice(0, 7);
+    if (key && !byMonth.has(key)) byMonth.set(key, row);
+  }
+  const fuels = g.list('master:fuels');
+  const out = [...byMonth.values()].map((p: Data) => {
+    const entry: Data = {
+      month: String(p.effectiveFrom || '').slice(0, 7),
+      date: String(p.effectiveFrom || ''),
+      LPG: Number(p.lpgPricePerKg),
+    };
+    for (const fp of p.fuelPrices || []) {
+      const f = fuels.find((row: Data) => row.id === fp.fuelId);
+      if (!f) continue;
+      entry[resolveFuelCode(String(f.code || ''), String(f.name || ''))] = Number(fp.benchmarkPrice);
+    }
+    return entry;
+  });
+  return out.length ? out : null;
+}
+
 async function renderV101Documents(
   inp: Record<string, any>,
   formats: Array<'pdf' | 'docx' | 'xlsx'>,
+  options: { prices?: Data[] | null; customerLogo?: Data | null } = {},
 ): Promise<{ pdf?: Buffer; docx?: Buffer; xlsx?: Buffer }> {
   const ctx = getV101Context();
   (ctx as any).__v101_inp = inp;
   (ctx as any).__v101_formats = formats;
+  (ctx as any).__v101_prices = options.prices || null;
+  (ctx as any).__v101_logo = options.customerLogo || null;
 
   const result = await vm.runInContext(
     `(async () => {
       const inp = __v101_inp;
       const formats = __v101_formats;
       const settings = PE.DEFAULT_SETTINGS;
-      const prices = PE.DEFAULT_PRICES;
+      const prices = Array.isArray(__v101_prices) && __v101_prices.length ? __v101_prices : PE.DEFAULT_PRICES;
       const res = PE.compute(inp, prices, settings);
-      const doc = PC.build(res, {});
+      const doc = PC.build(res, __v101_logo ? { logo: __v101_logo } : {});
       const assets = {};
       Object.entries(window.__GRID_EMBED.img || {}).forEach(([n, b64]) => {
         const u = new Uint8Array(Buffer.from(b64, 'base64'));
@@ -306,10 +369,12 @@ export async function exportProposalDocument(g: Graph, proposal: Data, format: s
     throw new BadRequestException('Proposal document format must be pdf, docx, xlsx or zip');
   }
   const inp = buildV101Input(g, proposal);
+  const prices = buildDbPrices(g, proposal);
+  const customerLogo = resolveCustomerLogo(g, proposal);
   const baseName = `Clear_Energy_Proposal_${safeSlug(proposal.companyName || proposal.code || 'Proposal')}`;
 
   if (fmt === 'zip') {
-    const rendered = await renderV101Documents(inp, ['pdf', 'docx', 'xlsx']);
+    const rendered = await renderV101Documents(inp, ['pdf', 'docx', 'xlsx'], { prices, customerLogo });
     const zip = new JSZip();
     if (rendered.pdf) zip.file(`${baseName}.pdf`, rendered.pdf);
     if (rendered.docx) zip.file(`${baseName}.docx`, rendered.docx);
@@ -325,7 +390,7 @@ export async function exportProposalDocument(g: Graph, proposal: Data, format: s
     });
   }
 
-  const rendered = await renderV101Documents(inp, [fmt as 'pdf' | 'docx' | 'xlsx']);
+  const rendered = await renderV101Documents(inp, [fmt as 'pdf' | 'docx' | 'xlsx'], { prices, customerLogo });
   const buffer = rendered[fmt as 'pdf' | 'docx' | 'xlsx'];
   if (!buffer) throw new BadRequestException(`Failed to generate ${fmt.toUpperCase()} document`);
 
