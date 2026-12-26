@@ -94,9 +94,9 @@ export function validateBody(op:Operation,body:Data,masterType?:string):Data{
   else if(['scheduledAt','checkInAt','checkOutAt','contactedAt'].includes(name)) v=z.iso.datetime({offset:true});
   else if(name==='rating') v=z.coerce.number().min(1).max(5);
   else if(name==='version') v=op.path==='/api/v1/reporting-timings/{employeeId}'?z.number().int().min(0):z.number().int().positive();
-  else if(['active','canSignIn','serialTracked','freightIncluded','pinned','halfDay','allowOutsideCheckIn','requiresExpiry','mandatory','closesLead','completesTask','paid','balanceTracked','quietHoursEnabled','urgentBypass','digestEnabled','whatsappEnabled','primary','internal','optional','otherAllowed','objectiveResultRequired','allowHalfDay','appealEnabled','onTime','qualityRejected','dispute'].includes(name)) v=z.boolean();
+  else if(['active','canSignIn','serialTracked','freightIncluded','pinned','manualPin','halfDay','allowOutsideCheckIn','requiresExpiry','mandatory','closesLead','completesTask','paid','balanceTracked','quietHoursEnabled','urgentBypass','digestEnabled','whatsappEnabled','primary','internal','optional','otherAllowed','objectiveResultRequired','allowHalfDay','appealEnabled','onTime','qualityRejected','dispute'].includes(name)) v=z.boolean();
   else if(name==='footer'&&op.path==='/api/v1/settings/channels') v=z.string().max(64000);
-  else if(name==='consumptionNotes') v=z.string().max(64000);
+  else if(name==='consumptionNotes'||name==='outsideRadiusReason') v=z.string().max(64000);
   else if(name==='criterion') v=z.union([z.array(z.unknown()),z.record(z.string(),z.unknown())]);
  else if(['filters','columnMappings','bankDetails','credentialValues','serialSelections','edits','fieldPermissions','branding','header','footer','criteria','quantities','parameters','specifications','testVariables','templateMappings','specificationFields','variableDefinitions','proposedQuote'].includes(name)) v=z.record(z.string(),z.unknown());
   else if(name==='locationIntervalMinutes') v=z.number().int().refine(x=>[1,2,5].includes(x),'Choose a supported location interval');
