@@ -267,9 +267,18 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  if(root==='inventory'&&movementTypes[action]&&method==='POST')return createMovement(g,movementTypes[action],b);
  if(path==='/inventory/reorder-levels'){
   if(read)return list('reorder-levels');
-  g.approval('inventory');const existing=g.list('reorder-levels').find(x=>x.warehouseId===b.warehouseId&&x.itemId===b.itemId);return existing?g.update(existing,b):g.create('reorder-levels',b);
+  g.approval('inventory');const existing=g.list('reorder-levels').find(x=>x.warehouseId===b.warehouseId&&x.itemId===b.itemId);return existing?g.update(existing,{...b,version:b.version??existing.version}):g.create('reorder-levels',b);
  }
- if(path==='/inventory/customer-stock/{leadId}'){get(g,'leads',p.leadId);const rows=g.list('inventory-movements').filter(m=>m.leadId===p.leadId&&m.status==='delivered');return rows.flatMap(m=>m.lines.map((l:Data)=>({...l,movementId:m.id})));}
+ if(path==='/inventory/customer-stock/{leadId}'){
+  get(g,'leads',p.leadId);
+  const delivered=g.list('inventory-movements').filter(m=>m.leadId===p.leadId&&m.status==='delivered');
+  const returned=g.list('inventory-movements').filter(m=>m.leadId===p.leadId&&m.type==='ret'&&m.status==='posted');
+  const netByItem=new Map<string,number>();
+  for(const m of delivered)for(const l of m.lines||[])netByItem.set(l.itemId,(netByItem.get(l.itemId)||0)+Number(l.quantity||0));
+  for(const m of returned)for(const l of m.lines||[])netByItem.set(l.itemId,(netByItem.get(l.itemId)||0)-Number(l.quantity||0));
+  const out=[...netByItem.entries()].filter(([itemId,qty])=>qty>0&&(!q.itemId||itemId===q.itemId)).map(([itemId,quantity])=>({itemId,quantity}));
+  return out;
+ }
  if(path==='/attendance/mark-absent'&&method==='POST')return markAttendanceAbsent(g,b);
  if(root==='attendance'&&['check-in','check-out'].includes(action))return recordAttendance(g,action,b);
  if(path==='/attendance'||path==='/attendance/summary'){
@@ -301,7 +310,18 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   return g.update(r,{...b,status:action==='approve'?'Approved':'Rejected',decidedBy:g.actor.id,decidedAt:new Date().toISOString()},false);
  }
  if(root==='leave'){
-  if(path==='/leave/requests')return read?list('leave-requests'):createLeave(g,b);
+  if(path==='/leave/requests'){
+   if(!read)return createLeave(g,b);
+   const empOffice=new Map(g.list('employees').map(e=>[e.id,e.officeId]));
+   const filtered=permitted(g,'leave-requests').filter(r=>{
+    if(q.typeId&&r.leaveTypeId!==q.typeId)return false;
+    if(q.officeId&&empOffice.get(r.employeeId)!==q.officeId)return false;
+    if(q.fromDate&&r.toDate<q.fromDate)return false;
+    if(q.toDate&&r.fromDate>q.toDate)return false;
+    return true;
+   });
+   return listResult(filtered,{...q,fromDate:undefined,toDate:undefined});
+  }
   if(path==='/leave/requests/{id}')return read?get(g,'leave-requests',p.id):(get(g,'leave-requests',p.id),updateLeave(g,p.id,b));
   if(path.startsWith('/leave/requests/')&&method==='POST'){get(g,'leave-requests',p.id);return leaveAction(g,p.id,action,b);}
   if(action==='balances'){
@@ -310,7 +330,10 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
     const emps=permitted(g,'employees').filter(e=>!q.officeId||String(e.officeId)===String(q.officeId));
     return emps.map(e=>({employeeId:e.id,balances:balance(g,e.id,asOfDate)}));
    }
-   return balance(g,q.employeeId||g.actor.employeeId,q.asOfDate);
+   const targetEmpId=q.employeeId||g.actor.employeeId;
+   if(targetEmpId)assertAccess(g,g.get('employees',targetEmpId));
+   const asOfDate=q.asOfDate||(q.year&&q.year!==today(g.timezone).slice(0,4)?`${q.year}-12-31`:today(g.timezone));
+   return balance(g,targetEmpId,asOfDate);
   }
   if(action==='monthly-report')return monthlyLeaveReport(g,Number(q.year),Number(q.month),q.officeId);
   if(action==='calendar')return list('leave-requests');
@@ -594,7 +617,13 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   if(action==='publish')return publish(g,p.id,b);
   const a=get(g,'announcements',p.id);
   if(action==='schedule'){g.admin();if(new Date(b.scheduledAt)<=new Date())throw new BadRequestException('Schedule must be future');g.update(a,{status:'scheduled',scheduledAt:b.scheduledAt,version:b.version});queue(g,'scheduled-announcement',{announcementId:a.id,scheduledAt:b.scheduledAt});return a;}
-  if(action==='cancel-schedule'){g.admin();return g.update(a,{status:'draft',version:b.version});}
+  if(action==='cancel-schedule'){
+   g.admin();
+   for(const j of g.list('jobs').filter(j=>j.type==='scheduled-announcement'&&j.payload?.announcementId===a.id&&j.status==='queued')){
+    g.update(j,{status:'cancelled'},false);
+   }
+   return g.update(a,{status:'draft',scheduledAt:null,version:b.version});
+  }
   if(action==='read'){const recipient=g.list('announcement-recipients',a.id).find(r=>r.employeeId===g.actor.employeeId);if(!recipient)throw new ForbiddenException();return g.update(recipient,{readAt:new Date().toISOString()},false);}
   if(action==='read-status'){g.admin();return list('announcement-recipients',q,a.id);}
   if(action==='deliveries'){g.admin();return list('notification-deliveries',q,a.id);}
@@ -796,6 +825,8 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   const absences=attendanceRows.filter(row=>row.result.status==='absent');
   const pendingItemRequests=permitted(g,'item-requests').filter(row=>row.status==='pending'&&(!officeId||empIds.has(row.requesterId||row.ownerId)));
   const inventoryApprovals=permitted(g,'inventory-movements').filter(row=>['pending','requested'].includes(row.status));
+  const pendingRegularisations=permitted(g,'attendance-regularisations').filter(row=>row.status==='Pending'&&(!officeId||empIds.has(row.employeeId)));
+  const pendingCompOff=permitted(g,'comp-off-claims').filter(row=>row.status==='Pending'&&(!officeId||empIds.has(row.employeeId)));
   const announcements=permitted(g,'announcements').filter(row=>!['draft','archived','rejected'].includes(String(row.status||'').toLowerCase()));
   const nextDate=plusDays(date,14);
   const upcomingAnnouncements=announcements.filter(row=>{const at=String(row.scheduledAt||row.publishAt||row.createdAt||'').slice(0,10);return at>=date&&at<=nextDate;}).sort((a,b)=>String(a.scheduledAt||a.publishAt||a.createdAt||'').localeCompare(String(b.scheduledAt||b.publishAt||b.createdAt||'')));
@@ -815,7 +846,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
    attendance:attendanceRows,
    upcomingAnnouncements,upcomingHolidays,activeVisits,
    employees,offices:permitted(g,'offices'),leadRows:leads,items:permitted(g,'items'),categories:masterRows('item-categories'),subcategories:masterRows('item-subcategories'),units:masterRows('units'),leaveTypes:masterRows('leave-types'),priorities:masterRows('task-priorities'),
-   pendingItemRequests,inventoryApprovals,
+   pendingItemRequests,inventoryApprovals,pendingRegularisations,pendingCompOff,
   };
  }
  if(root==='search'){required(q,'q');return listResult(g.rows.filter(r=>!r.deletedAt&&canSee(g,r)&&!['settings','jobs','files'].includes(r.kind)),{...q,search:q.q});}

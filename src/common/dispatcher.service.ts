@@ -28,8 +28,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import catalogue from '../../docs/Grid-Backend-API-Catalog.json';
 import definitions from '../../assets/report-definitions.json';
-const TODAY_KINDS = ['roles', 'employees', 'leads', 'tasks', 'leave-requests', 'reporting-timings', 'attendance', 'holidays', 'attendance-regularisations', 'item-requests', 'inventory-movements', 'announcements', 'visits', 'offices', 'items', 'proposals', 'comp-off-claims', 'master:lead-stages', 'master:item-categories', 'master:item-subcategories', 'master:units', 'master:leave-types', 'master:task-priorities', 'master:states'];
-const DASHBOARD_KINDS = ['roles', 'employees', 'leads', 'tasks', 'proposals', 'visits', 'leave-requests', 'reporting-timings', 'attendance', 'holidays', 'attendance-regularisations', 'comp-off-claims', 'item-requests', 'inventory-movements', 'master:lead-stages', 'master:states', 'master:leave-types'];
+const TODAY_KINDS = ['roles', 'employees', 'leads', 'tasks', 'leave-requests', 'reporting-timings', 'attendance', 'holidays', 'attendance-regularisations', 'item-requests', 'inventory-movements', 'announcements', 'visits', 'offices', 'items', 'proposals', 'comp-off-claims', 'price-bases', 'priority-rules', 'master:lead-types', 'master:lead-stages', 'master:item-categories', 'master:item-subcategories', 'master:units', 'master:leave-types', 'master:task-priorities', 'master:states', 'master:fuels', 'master:equipment-types', 'master:cylinder-types', 'master:biomass-types'];
+const DASHBOARD_KINDS = ['roles', 'employees', 'offices', 'leads', 'tasks', 'proposals', 'visits', 'leave-requests', 'reporting-timings', 'attendance', 'holidays', 'attendance-regularisations', 'comp-off-claims', 'item-requests', 'inventory-movements', 'price-bases', 'priority-rules', 'master:lead-types', 'master:lead-stages', 'master:states', 'master:leave-types', 'master:fuels', 'master:units', 'master:equipment-types', 'master:cylinder-types', 'master:biomass-types'];
 const FORM_OPTION_KINDS = ['roles', 'follow-up-rules', 'master:lead-types', 'master:lead-sources', 'master:lead-stages', 'master:plant-types', 'master:equipment-types', 'master:plant-equipment-mappings', 'master:fuels', 'master:units', 'master:brands', 'master:cylinder-types', 'master:retail-business-types', 'master:biomass-types'];
 const FIELD_SUMMARY_KINDS = ['roles', 'settings', 'employees', 'offices', 'visits', 'locations', 'leads', 'tasks', 'follow-ups', 'proposals', 'master:visit-outcomes', 'reporting-timings', 'attendance', 'holidays', 'leave-requests', 'attendance-regularisations'];
 
@@ -73,10 +73,10 @@ function kindsForOperation(route: string, method: string, masterType?: string): 
   if ((route === '/warehouses' || route === '/warehouses/{id}') && method === 'GET') return ['roles', 'employees', 'warehouses'];
   if ((route === '/purchase-orders' || route === '/purchase-orders/{id}') && method === 'GET') return ['roles', 'employees', 'purchase-orders', 'vendors', 'po-ratings'];
   if ((route === '/price-bases' || route === '/price-bases/effective' || route === '/price-bases/{id}') && method === 'GET') return ['roles', 'price-bases'];
-  if ((route === '/attendance' || route === '/attendance/summary') && method === 'GET') return ['roles', 'employees', 'reporting-timings', 'attendance', 'holidays', 'leave-requests', 'attendance-regularisations'];
+  if ((route === '/attendance' || route === '/attendance/summary') && method === 'GET') return ['roles', 'employees', 'offices', 'reporting-timings', 'attendance', 'holidays', 'leave-requests', 'attendance-regularisations'];
   if (route === '/comp-off/claims' && method === 'GET') return ['roles', 'employees', 'comp-off-claims'];
   if ((route === '/visits' || route === '/visits/{id}') && method === 'GET') return ['roles', 'employees', 'visits', 'leads'];
-  if (route === '/organisation/chart' && method === 'GET') return ['roles', 'employees', 'offices'];
+  if (route === '/organisation/chart' && method === 'GET') return ['roles', 'employees', 'offices', 'master:designations'];
   if (route === '/notes' && method === 'GET') return ['roles', 'employees', 'notes'];
   if (route === '/follow-up-rules' && method === 'GET') return ['roles', 'follow-up-rules'];
   if (route === '/priority-rules' && method === 'GET') return ['roles', 'priority-rules'];
@@ -90,7 +90,7 @@ function kindsForOperation(route: string, method: string, masterType?: string): 
   if (route === '/announcements' && method === 'GET') return ['roles', 'employees', 'announcements', 'announcement-recipients'];
   if (route === '/notifications' && method === 'GET') return ['roles', 'employees', 'notifications'];
   if (route === '/holidays' && method === 'GET') return ['roles', 'holidays'];
-  if (route === '/reporting-timings' && method === 'GET') return ['roles', 'employees', 'reporting-timings'];
+  if (route === '/reporting-timings' && method === 'GET') return ['roles', 'employees', 'offices', 'reporting-timings'];
   if (route === '/activity' && method === 'GET') return ['roles', 'employees'];
   return null;
 }
@@ -239,7 +239,7 @@ export class DispatcherService {
     if (!publicAuth.includes(route)) await this.auth.authenticate(req, route === '/auth/me');
     if (route.startsWith('/auth/')) return { data: await this.auth.handle(route, op.method, req, res) };
     const b = validateBody(op, req.body || {}, req.params.masterType), p = req.params || {}, q = req.query || {};
-    const readOnly = op.method === 'GET' || ['/leads/estimate-preview', '/proposals/calculation-preview', '/proposals/sizing-preview'].includes(route);
+    const readOnly = (op.method === 'GET' && !route.endsWith('/challan')) || ['/leads/estimate-preview', '/proposals/calculation-preview', '/proposals/sizing-preview'].includes(route);
     const kinds = kindsForOperation(route, op.method, p.masterType);
     return (this.store.run as any)(req.actor, !readOnly, async (g: Graph) => {
       checkOperation(g, op);

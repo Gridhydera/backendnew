@@ -74,7 +74,11 @@ export class JobsService implements OnModuleInit,OnModuleDestroy{
       }
       const recipients=job.type==='reminder'?root.recipientIds:g.list('announcement-recipients',root.id).filter(x=>job.type!=='remind-unread'||!x.readAt).map(x=>x.employeeId);
       const pending:Data[]=[];
-      for(const recipientId of recipients)for(const channel of root.channels||[]){
+      const activeChannels=Array.isArray(job.payload?.channels)&&job.payload.channels.length?job.payload.channels:(root.channels||[]);
+      const bodyMessage=job.type==='remind-unread'&&job.payload?.message?job.payload.message:(root.message||root.content||'');
+      const entityType=root.entityType||(job.type==='reminder'?'tasks':'announcements');
+      const entityId=root.entityId||root.id;
+      for(const recipientId of recipients)for(const channel of activeChannels){
        const key=job.id+':'+recipientId+':'+channel;
        const previous=g.list('notification-deliveries').find(x=>x.code===key);
        if(previous&&['accepted','delivered','read'].includes(previous.status))continue;
@@ -83,12 +87,20 @@ export class JobsService implements OnModuleInit,OnModuleDestroy{
        const delivery=previous||g.create('notification-deliveries',{code:key,channel,recipientId,status:'pending',ownerId:recipientId},root.id);
        if(channel==='App'){
         const title=root.title||'Reminder';
-        const message=root.message||root.content||'';
-        g.create('notifications',{title,message,recipientIds:[recipientId],entityId:root.entityId,entityType:root.entityType,ownerId:recipientId});
+        g.create('notifications',{title,message:bodyMessage,recipientIds:[recipientId],entityId,entityType,ownerId:recipientId});
         g.update(delivery,{status:'delivered'},false);
-        pushItems.push({title,body:String(message).replace(/\*\*/g,'').trim(),recipientIds:[recipientId],data:{entityType:root.entityType,entityId:root.entityId}});
+        pushItems.push({title,body:String(bodyMessage).replace(/\*\*/g,'').trim(),recipientIds:[recipientId],data:{entityType,entityId}});
        }
-       else pending.push({id:delivery.id,channel,recipient:channel==='Email'?employee?.workEmail:employee?.phone,message:root.message||root.content,title:root.title||'Grid reminder',config:config.encryptedCredentials?decrypt(config.encryptedCredentials):null,templateCode:root.templateCode});
+       else{
+        let decrypted:any=null;
+        const enc=config.encryptedCredentials||config.secret;
+        if(enc){try{decrypted=decrypt(enc);}catch{decrypted=null;}}
+        if(!decrypted&&channel==='Email'&&process.env.SMTP_HOST&&process.env.SMTP_USER&&process.env.SMTP_PASS){
+         const port=Number(process.env.SMTP_PORT||587);
+         decrypted={host:process.env.SMTP_HOST,port,secure:process.env.SMTP_SECURE==='true'||port===465,user:process.env.SMTP_USER,password:process.env.SMTP_PASS,from:process.env.SMTP_FROM||process.env.SMTP_USER};
+        }
+        pending.push({id:delivery.id,channel,recipient:channel==='Email'?employee?.workEmail:employee?.phone,message:bodyMessage,title:root.title||'Grid reminder',config:decrypted,templateCode:root.templateCode});
+       }
       }
       return pending;
      });

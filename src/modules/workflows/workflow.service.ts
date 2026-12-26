@@ -4,7 +4,7 @@ import {zonedTime} from '../../common/clock';
 import {resolveSchedule,timingResult} from './reporting-timings';
 import {Data,RecordRow} from '../../common/types';
 import {syncFollowUp,stageOf} from '../leads/leads.service';
-import {assertAccess} from './access';
+import {assertAccess,canSee} from './access';
 function workingDays(g:Graph,employeeId:string,from:string,to:string,half=false){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to)||!Number.isFinite(Date.parse(from))||!Number.isFinite(Date.parse(to)))throw new BadRequestException('Valid dates required');
  if(to<from)throw new BadRequestException('End date precedes start date');
@@ -26,8 +26,8 @@ export function monthlyLeaveReport(g:Graph,year:number,month:number,officeId?:st
  const lastDay=new Date(Date.UTC(y,m,0)).getUTCDate();
  const mStart=`${y}-${mStr}-01`,mEnd=`${y}-${mStr}-${String(lastDay).padStart(2,'0')}`;
  const types=g.list('master:leave-types');
- const emps=g.list('employees').filter(e=>!officeId||String(e.officeId)===String(officeId));
- const approved=g.list('leave-requests').filter(l=>['Approved','Re-approved'].includes(l.status)&&l.fromDate<=mEnd&&l.toDate>=mStart);
+ const emps=g.list('employees').filter(e=>canSee(g,e)&&(!officeId||String(e.officeId)===String(officeId)));
+ const approved=g.list('leave-requests').filter(l=>canSee(g,l)&&['Approved','Re-approved'].includes(l.status)&&l.fromDate<=mEnd&&l.toDate>=mStart);
  return emps.map(emp=>{
   const byType:Record<string,number>={};
   for(const t of types)byType[t.id]=0;
@@ -247,7 +247,7 @@ export function reminder(g:Graph,b:Data){
 export function publish(g:Graph,id:string,b:Data){
  g.admin();const a=g.get('announcements',id);changedVersion(a,b);
  if(a.status==='published')throw new ConflictException('Already published');required(a,'title','content','audienceType','channels');
- const employees=g.list('employees').filter(e=>a.audienceType==='all'||a.audienceUserIds?.includes(e.id)||a.audienceOfficeIds?.includes(e.officeId)||a.audienceRoleIds?.includes(e.roleId));
+ const employees=g.list('employees').filter(e=>e.active!==false&&(a.audienceType==='all'||a.audienceUserIds?.includes(e.id)||a.audienceOfficeIds?.includes(e.officeId)||a.audienceRoleIds?.includes(e.roleId)));
  for(const e of employees)g.create('announcement-recipients',{employeeId:e.id,recipientIds:[e.id],readAt:null},a.id);
  const r=g.update(a,{status:'published',publishedAt:new Date().toISOString()},false);queue(g,'announcement',{announcementId:a.id});return r;
 }

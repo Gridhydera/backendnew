@@ -804,3 +804,51 @@ test('vendor module: GSTIN validation & duplicate check, quote superseding, enri
  assert.equal(g.get('vendors',v2.id).statusHistory.length,2);
  assert.equal(g.get('vendors',v2.id).statusHistory[1].reason,'Repeated delays');
 });
+test('modules 14-24 fixes: input schemas, announcement read RBAC & cancel-schedule, leave filters, today regularisations, dashboard offices & inventory customer stock',async()=>{
+ const {validateBody}=await import('../src/common/input');
+ const {checkOperation}=await import('../src/modules/workflows/access');
+ const {g,type,source,stage,warehouse}=fixture();
+ const office=g.create('offices',{name:'HQ',code:'HQ'});
+ const emp=g.create('employees',{fullName:'Test Member',officeId:office.id});
+ const lead=saveLead(g,{companyName:'Cust Lead',leadTypeId:type.id,sourceId:source.id,phone:'9000000099',ownerId:emp.id});
+ // 1. validateBody allows version on PATCH /leave/requests/{id}, version:0 on PUT /reporting-timings/{employeeId}, and opening-balances without top-level quantity
+ const patchLeaveOp={path:'/api/v1/leave/requests/{id}',method:'PATCH',fields:'LeaveRequest update',response:'',access:'',module:'Leave'};
+ assert.equal(validateBody(patchLeaveOp,{reason:'Updated reason',version:1}).version,1);
+ const timingOp={path:'/api/v1/reporting-timings/{employeeId}',method:'PUT',fields:'Timing except employeeId from path',response:'',access:'',module:'Reporting timings'};
+ assert.equal(validateBody(timingOp,{startTime:'09:30',endTime:'18:30',graceMinutes:15,workingDays:[1,2,3,4,5,6],effectiveFrom:today(g.timezone),version:0}).version,0);
+ const openBalOp={path:'/api/v1/inventory/opening-balances',method:'POST',fields:'warehouseId*, lines[]* (InventoryLine), effectiveDate*, reason*',response:'',access:'',module:'Inventory'};
+ const wh=warehouse;
+ const cat=g.create('master:item-categories',{code:'VAL',name:'Valves'});
+ const sub=g.create('master:item-subcategories',{code:'BALL',name:'Ball',categoryId:cat.id});
+ const unit=g.create('master:units',{code:'NOS',name:'No.',dimension:'count'});
+ const item=g.create('items',{name:'Ball Valve 1in',categoryId:cat.id,subcategoryId:sub.id,unitId:unit.id,purchaseCost:'500'});
+ assert.equal(validateBody(openBalOp,{warehouseId:wh.id,effectiveDate:today(g.timezone),reason:'Initial',lines:[{itemId:item.id,quantity:10,unitCost:500}]}).lines.length,1);
+
+ // 2. Member with announcements:read can POST /announcements/{id}/read; Admin can cancel-schedule cleanly
+ const memberRole=g.create('roles',{code:'Member',name:'Member',permissions:[{moduleCode:'announcements',actions:['read'],scope:'all'},{moduleCode:'leave',actions:['approve','read'],scope:'all'}]});
+ const memberGraph=Object.assign(Object.create(g),{actor:{id:'u-mem',employeeId:emp.id,roleCode:memberRole.code,fullName:'Member'}});
+ checkOperation(memberGraph,{path:'/api/v1/announcements/{id}/read',method:'POST',fields:'',response:'',access:'',module:'Announcements'});
+ checkOperation(memberGraph,{path:'/api/v1/leave/requests/{id}/reapprove',method:'POST',fields:'',response:'',access:'',module:'Leave'});
+ const ann=g.create('announcements',{title:'Test',content:'Body',audienceType:'all',channels:['App'],status:'scheduled',scheduledAt:new Date(Date.now()+3600000).toISOString()});
+ const schedJob=g.create('jobs',{type:'scheduled-announcement',status:'queued',payload:{announcementId:ann.id}});
+ const cancelledAnn=execute(g,{path:'/api/v1/announcements/{id}/cancel-schedule',method:'POST',fields:'',response:'',access:'',module:'Announcements'},{id:ann.id},{version:ann.version},{});
+ assert.equal(cancelledAnn.status,'draft');
+ assert.equal(cancelledAnn.scheduledAt,null);
+ assert.equal(g.get('jobs',schedJob.id).status,'cancelled');
+
+ // 3. Today includes pendingRegularisations & pendingCompOff; Dashboard includes regularisations in approvals & office filterOptions
+ g.create('attendance-regularisations',{employeeId:emp.id,date:today(g.timezone),checkInAt:new Date().toISOString(),reason:'Traffic',status:'Pending'});
+ g.create('comp-off-claims',{employeeId:emp.id,workedDate:today(g.timezone),reason:'Sunday site',status:'Pending'});
+ const td=execute(g,{path:'/api/v1/today',method:'GET',fields:'',response:'',access:'',module:'Today'},{},{},{});
+ assert.equal(td.pendingRegularisations.length,1);
+ assert.equal(td.pendingCompOff.length,1);
+ assert.equal(td.operations.approvals.regularisations,1);
+ assert.ok(td.filterOptions.offices.some((o:any)=>o.id===office.id));
+
+ // 4. Inventory customer-stock subtracts posted returns
+ g.create('inventory-movements',{type:'issue',warehouseId:wh.id,leadId:lead.id,status:'delivered',lines:[{itemId:item.id,quantity:5}]});
+ g.create('inventory-movements',{type:'ret',warehouseId:wh.id,leadId:lead.id,status:'posted',lines:[{itemId:item.id,quantity:2}]});
+ const custStock=execute(g,{path:'/api/v1/inventory/customer-stock/{leadId}',method:'GET',fields:'',response:'',access:'',module:'Inventory'},{leadId:lead.id},{},{});
+ assert.equal(custStock.length,1);
+ assert.equal(custStock[0].quantity,3);
+});

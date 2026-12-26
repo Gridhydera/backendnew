@@ -4,7 +4,7 @@ import catalogue from '../../docs/Grid-Backend-API-Catalog.json';
 import {Operation,Data} from './types';
 const groups=catalogue.fieldGroups as Record<string,string>;
 function fields(text:string):{name:string;required:boolean;array:boolean}[]{
- text=text.replace(/Path:[^;]+;?/g,'').replace(/Query:[^;]+;?/g,'');
+ text=text.replace(/Path:[^;]+;?/g,'').replace(/Query:[^;]+;?/g,'').replace(/\([A-Z][A-Za-z0-9]+\)/g,'');
  text=text.replace(/\b(?:Body:|Multipart:)\s*/g,'').replace(/\b(?:editable|changed)\s+/gi,'').replace(/\s+fields\b/gi,'').replace(/\s*\+\s*/g,',');
  for(const [name,definition] of Object.entries(groups))text=text.replace(new RegExp('\\b'+name+'\\b','g'),definition);
  return text.split(',').flatMap(part=>{
@@ -34,6 +34,7 @@ export function bodyDefinition(op:Operation,masterType?:string){
  if(op.path==='/api/v1/vendors/{id}/quotes'&&op.method==='POST'&&!/\bproductNote\b/.test(text))text+=', fileId, quotationFile, productNote, paymentTerms, gstPercent';
  if(op.path==='/api/v1/purchase-orders/{id}/ratings'&&op.method==='POST'&&!/\bonTime\b/.test(text))text+=', onTime, qualityRejected, responseDays, dispute, notes';
  if(op.path==='/api/v1/items/{id}/merge'&&op.method==='POST')text='duplicateItemId*';
+ if(op.path==='/api/v1/leave/requests/{id}'&&op.method==='PATCH')text+=', version*';
  const result=fields(text);
  if(/\bversion\*/.test(op.fields)&&!result.some(x=>x.name==='version'))result.push({name:'version',required:true,array:false});
  return op.method==='PATCH'&&op.path.endsWith('/{id}')?result.map(f=>({...f,required:f.name==='version'})):result;
@@ -89,7 +90,7 @@ export function validateBody(op:Operation,body:Data,masterType?:string):Data{
   else if(/Date$/.test(name)||['date','effectiveFrom','effectiveUntil','workedDate','issuedOn','expiresOn','validFrom','validUntil','repeatUntil'].includes(name)) v=z.iso.date();
   else if(['scheduledAt','checkInAt','checkOutAt','contactedAt'].includes(name)) v=z.iso.datetime({offset:true});
   else if(name==='rating') v=z.coerce.number().min(1).max(5);
-  else if(name==='version') v=z.number().int().positive();
+  else if(name==='version') v=op.path==='/api/v1/reporting-timings/{employeeId}'?z.number().int().min(0):z.number().int().positive();
   else if(['active','canSignIn','serialTracked','freightIncluded','pinned','halfDay','allowOutsideCheckIn','requiresExpiry','mandatory','closesLead','completesTask','paid','balanceTracked','quietHoursEnabled','urgentBypass','digestEnabled','whatsappEnabled','primary','internal','optional','otherAllowed','objectiveResultRequired','allowHalfDay','appealEnabled','onTime','qualityRejected','dispute'].includes(name)) v=z.boolean();
   else if(name==='footer'&&op.path==='/api/v1/settings/channels') v=z.string().max(64000);
   else if(name==='consumptionNotes') v=z.string().max(64000);

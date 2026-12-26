@@ -123,7 +123,8 @@ export function dashboardData(g:Graph,q:Data={}){
  const pendingCompOff=rows('comp-off-claims').filter(item=>item.status==='Pending'&&((!officeId&&!ownerId&&!stateId)||empIds.has(item.employeeId)));
  const pendingItemRequests=rows('item-requests').filter(item=>item.status==='pending');
  const pendingInventory=rows('inventory-movements').filter(item=>['pending','requested'].includes(item.status));
- const approvals={leave:pendingLeaves.length,appeals:appeals.length,compOff:pendingCompOff.length,items:pendingItemRequests.length,inventory:pendingInventory.length};
+ const pendingRegularisations=rows('attendance-regularisations').filter(item=>item.status==='Pending'&&((!officeId&&!ownerId&&!stateId)||empIds.has(item.employeeId)));
+ const approvals={leave:pendingLeaves.length,appeals:appeals.length,compOff:pendingCompOff.length,items:pendingItemRequests.length,inventory:pendingInventory.length,regularisations:pendingRegularisations.length};
  const upcomingLeaves=leaveRequests.filter(item=>['Approved','Re-approved'].includes(item.status)&&item.toDate>=current&&item.fromDate<=nextTwoWeeks).map(item=>({id:item.id,employee:empById.get(item.employeeId)?.fullName||'Team member',leaveType:leaveTypeById.get(item.leaveTypeId)?.name||'Leave',fromDate:item.fromDate,toDate:item.toDate,days:number(item.days),outToday:item.fromDate<=current&&item.toDate>=current})).sort((a,b)=>a.fromDate.localeCompare(b.fromDate));
  const team=employees.map(employee=>{
   const owned=created.filter(lead=>lead.ownerId===employee.id),ownedWon=won.filter(lead=>lead.ownerId===employee.id);
