@@ -38,6 +38,8 @@ export function bodyDefinition(op:Operation,masterType?:string){
  if(op.path==='/api/v1/visits/check-in'&&op.method==='POST'&&!/\baddress\b/.test(text))text+=', address, checkInAddress, manualPin, locationSource';
  if(op.path==='/api/v1/visits/{id}/check-out'&&op.method==='POST'&&!/\baddress\b/.test(text))text+=', address, checkOutAddress';
  if((op.path==='/api/v1/announcements'||op.path==='/api/v1/announcements/{id}')&&['POST','PATCH'].includes(op.method)&&!/\bpinned\b/.test(text))text+=', pinned';
+ if((op.path==='/api/v1/notes'||op.path==='/api/v1/notes/{id}')&&['POST','PATCH'].includes(op.method)&&!/\btitle\b/.test(text))text+=', title';
+ if(op.path==='/api/v1/notes/{id}'&&op.method==='PATCH'&&!/\binternal\b/.test(text))text+=', internal';
  const result=fields(text);
  if(/\bversion\*/.test(op.fields)&&!result.some(x=>x.name==='version'))result.push({name:'version',required:true,array:false});
  return op.method==='PATCH'&&op.path.endsWith('/{id}')?result.map(f=>({...f,required:f.name==='version'})):result;

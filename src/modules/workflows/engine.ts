@@ -953,6 +953,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
    if(read)return root==='leads'?projectLeadCalculation(g,r):r;
    if(method==='DELETE'){changedVersion(r,{version:q.version});return g.remove(r);}
    if(method==='PATCH'){
+    if(root==='notes'&&b.internal===true&&!isManagerOrAdmin(g.actor.roleCode))throw new ForbiddenException('Only managers and admins can mark internal notes');
     const updated=g.update(r,b);
     if(root==='proposals')syncProposalWithLead(g,updated);
     return updated;

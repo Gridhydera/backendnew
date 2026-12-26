@@ -939,3 +939,39 @@ test('Leave appeal appends to journey with proof attachments, re-approval notifi
     const annValidated = validateBody({ path: '/api/v1/announcements/{id}', method: 'PATCH', fields: 'Path: id; Body: editable Announcement fields + version*', response: '', access: '', module: 'Announcements' }, { pinned: true, version: 1 });
     assert.equal(annValidated.pinned, true);
 });
+
+test('Standalone notes accept title, default to visible for Members, and restrict internal flag on create/update', async () => {
+    const { validateBody } = await import('../src/common/input');
+    const { g } = fixture();
+    const memRole = g.create('roles', { code: 'Member', name: 'Member', permissions: [{ moduleCode: 'notes', actions: ['read', 'write', 'delete'], scope: 'own' }] });
+    const emp = g.create('employees', { fullName: 'Neha Rep', roleId: memRole.id, roleCode: 'Member' });
+    const postOp = { path: '/api/v1/notes', method: 'POST', fields: 'entityType*, entityId*, text*, attachmentIds[], internal', response: '', access: '', module: 'Comments, notes, files and reminders' };
+    const patchOp = { path: '/api/v1/notes/{id}', method: 'PATCH', fields: 'text, attachmentIds[], version*', response: '', access: '', module: 'Comments, notes, files and reminders' };
+    const getOp = { path: '/api/v1/notes', method: 'GET', fields: 'Query: entityType*, entityId*, page, pageSize', response: '', access: '', module: 'Comments, notes, files and reminders' };
+    const delOp = { path: '/api/v1/notes/{id}', method: 'DELETE', fields: 'Query: version*', response: '', access: '', module: 'Comments, notes, files and reminders' };
+
+    g.actor = { id: 'u-neha', organizationId: 'org', employeeId: emp.id, roleCode: 'Member', fullName: 'Neha Rep' };
+    const createBody = validateBody(postOp, { entityType: 'general', entityId: 'general', title: 'Weekly check', text: 'Call supplier', internal: false });
+    const created = execute(g, postOp, {}, createBody, {});
+    assert.equal(created.title, 'Weekly check');
+    assert.equal(created.authorName, 'Neha Rep');
+    assert.equal(created.internal, false);
+
+    // Member cannot create or escalate internal notes
+    assert.throws(() => execute(g, postOp, {}, { entityType: 'general', entityId: 'general', text: 'Hidden', internal: true }, {}), /managers and admins/i);
+    const patchBad = validateBody(patchOp, { text: 'Updated', internal: true, version: created.version });
+    assert.throws(() => execute(g, patchOp, { id: created.id }, patchBad, {}), /managers and admins/i);
+
+    // Member can list and update own note (including title)
+    const listed = execute(g, getOp, {}, {}, { entityType: 'general', entityId: 'general' });
+    assert.equal(listed.data.length, 1);
+    const patchOk = validateBody(patchOp, { title: 'Weekly check v2', text: 'Called supplier', version: created.version });
+    const updated = execute(g, patchOp, { id: created.id }, patchOk, {});
+    assert.equal(updated.title, 'Weekly check v2');
+    assert.equal(updated.text, 'Called supplier');
+
+    // Member can delete own note
+    execute(g, delOp, { id: updated.id }, {}, { version: String(updated.version) });
+    const afterDel = execute(g, getOp, {}, {}, { entityType: 'general', entityId: 'general' });
+    assert.equal(afterDel.data.length, 0);
+});
