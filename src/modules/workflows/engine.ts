@@ -12,6 +12,8 @@ import {createLeave,updateLeave,leaveAction,balance,monthlyLeaveReport,recordAtt
 import {changeReportingTimings,resolveSchedule,timingResult,validTimingDate} from './reporting-timings';
 import {zonedTime} from '../../common/clock';
 import {dashboardData} from './dashboard';
+import {encrypt,decrypt} from './secrets';
+import {sendProvider} from './provider';
 const unsupported=(message:string):never=>{throw new NotImplementedException({code:'NOT_IMPLEMENTED',message});};
 const publicKinds=['leads','tasks','vendors','items','employees','offices','warehouses','roles','announcements','comments','proposals','proposal-templates','document-templates','notification-templates','price-bases','priority-rules','follow-up-rules','holidays','notes','item-requests','purchase-orders','reporting-timings','comp-off-claims','visits','reminders','notifications','jobs','quotes','field','leave','attendance','inventory','comp-off','today','dashboard','reports','masters','trash','activity','settings','search','files'];
 function get(g:Graph,kind:string,id:string,deleted=false){const r=g.get(kind,id,deleted);assertAccess(g,r);return r;}
@@ -496,15 +498,101 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  }
  if(root==='settings'){
   g.admin();const section=path.split('/')[2];
-  if(path.includes('credentials'))return unsupported('Provider secret storage is not implemented. Configure process environment instead.');
-  if(action==='test')return unsupported('Live channel adapter must be configured before delivery tests');
+  if(path.includes('credentials')&&method==='PUT'){
+   const rawChannel=String(p.channel||path.split('/')[3]||'').toLowerCase();
+   const channelName=rawChannel==='email'?'Email':rawChannel==='whatsapp'?'WhatsApp':'';
+   if(!channelName)throw new BadRequestException('Channel must be email or whatsapp');
+   const provider=String(b.provider||(channelName==='Email'?'smtp':'whatsapp_cloud')).trim().toLowerCase();
+   const vals=(b.credentialValues&&typeof b.credentialValues==='object'?b.credentialValues:b) as Data;
+   const credCode=`channel-credentials:${channelName}`;
+   const existingCred=g.setting(credCode);
+   let existingSecret:Data={};
+   if(existingCred?.secret){try{existingSecret=decrypt(existingCred.secret)||{};}catch{existingSecret={};}}
+   const channelsSetting=g.setting('channels');
+   if(channelName==='Email'){
+    const isZoho=provider==='zoho_mail'||provider==='zoho';
+    const host=String(vals.host||(isZoho?'smtp.zoho.in':existingSecret.host||'')).trim();
+    const port=Number(vals.port||(isZoho?465:existingSecret.port||587));
+    const secure=vals.secure!==undefined?Boolean(vals.secure):port===465;
+    const user=String(vals.user||vals.username||vals.email||existingSecret.user||'').trim();
+    const password=String(vals.password||vals.appPassword||existingSecret.password||'').trim();
+    const from=String(vals.from||vals.fromEmail||channelsSetting?.fromEmail||existingSecret.from||user||'').trim();
+    if(!host||!user)throw new BadRequestException('SMTP host and username/email are required');
+    if(!password)throw new BadRequestException('SMTP password or app password is required');
+    const secret=encrypt({provider,host,port,secure,user,password,from});
+    const payload={code:credCode,channel:channelName,provider,host,port,secure,user,from,secret};
+    if(existingCred.id)g.update(existingCred as any,payload,false);else g.create('settings',payload);
+    const meta={emailConfigured:true,emailProvider:provider,emailHost:host,emailPort:port,emailSecure:secure,emailUser:user};
+    if(channelsSetting.id)g.update(channelsSetting as any,meta,false);else g.create('settings',{...meta,code:'channels'});
+    return {channel:'email',provider,host,port,secure,user,from,configured:true};
+   }else{
+    const apiVersion=String(vals.apiVersion||existingSecret.apiVersion||'v20.0').trim();
+    const phoneNumberId=String(vals.phoneNumberId||existingSecret.phoneNumberId||'').trim();
+    const token=String(vals.token||vals.accessToken||existingSecret.token||'').trim();
+    const templateName=String(vals.templateName||existingSecret.templateName||'').trim();
+    const language=String(vals.language||existingSecret.language||'en').trim();
+    if(!phoneNumberId||!token)throw new BadRequestException('WhatsApp phoneNumberId and access token are required');
+    const secret=encrypt({provider,apiVersion,phoneNumberId,token,templateName,language});
+    const payload={code:credCode,channel:channelName,provider,apiVersion,phoneNumberId,templateName,language,secret};
+    if(existingCred.id)g.update(existingCred as any,payload,false);else g.create('settings',payload);
+    const meta={whatsappConfigured:true,whatsappPhoneNumberId:phoneNumberId};
+    if(channelsSetting.id)g.update(channelsSetting as any,meta,false);else g.create('settings',{...meta,code:'channels'});
+    return {channel:'whatsapp',provider,phoneNumberId,configured:true};
+   }
+  }
+  if(action==='test'&&method==='POST'){
+   const rawChannel=String(p.channel||b.channel||path.split('/')[3]||'').toLowerCase();
+   const channelName=rawChannel==='email'?'Email':rawChannel==='whatsapp'?'WhatsApp':'';
+   if(!channelName)throw new BadRequestException('Channel must be email or whatsapp');
+   const actorEmail=g.actor.employeeId?(g.list('employees').find(e=>e.id===g.actor.employeeId)?.workEmail||''):'';
+   const recipient=String(b.recipient||actorEmail||'').trim();
+   if(!recipient)throw new BadRequestException('Recipient is required');
+   const cred=g.setting(`channel-credentials:${channelName}`);
+   let config:any=null;
+   if(cred?.secret){try{config=decrypt(cred.secret);}catch{config=null;}}
+   if(!config&&channelName==='Email'&&process.env.SMTP_HOST&&process.env.SMTP_USER&&process.env.SMTP_PASS){
+    const port=Number(process.env.SMTP_PORT||587);
+    config={host:process.env.SMTP_HOST,port,secure:process.env.SMTP_SECURE==='true'||port===465,user:process.env.SMTP_USER,password:process.env.SMTP_PASS,from:process.env.SMTP_FROM||process.env.SMTP_USER};
+   }
+   if(!config)throw new BadRequestException(`Configure ${channelName} credentials before sending a test message`);
+   const channelsSetting=g.setting('channels');
+   if(channelName==='Email'){
+    const rawFrom=channelsSetting?.fromEmail||config.from||config.user;
+    const senderName=channelsSetting?.senderName?String(channelsSetting.senderName).replace(/"/g,''):'';
+    config={...config,from:senderName&&rawFrom&&!String(rawFrom).includes('<')?`"${senderName}" <${rawFrom}>`:rawFrom};
+   }else if(b.templateCode&&!config.templateName){
+    config={...config,templateName:b.templateCode};
+   }
+   const subject=String(b.subject||'Clear Energy Grid — Test Email');
+   const body=String(b.message||`This is a test ${channelName} notification from Clear Energy Grid.`);
+   return sendProvider(channelName,recipient,subject,body,config)
+    .then(messageId=>({sent:true,channel:rawChannel,recipient,messageId:messageId||null}))
+    .catch(err=>{throw new BadRequestException(err?.message||`${channelName} delivery failed`);});
+  }
   if(section==='leave-policy'){
    if(read)return list('leave-policies');
    const existing=g.list('leave-policies').find(x=>x.leaveTypeId===p.leaveTypeId&&x.effectiveFrom===b.effectiveFrom);return existing?g.update(existing,b):g.create('leave-policies',{...b,leaveTypeId:p.leaveTypeId});
   }
   if(section==='numbering'&&p.documentType){const code='numbering:'+p.documentType;const current=g.setting(code);return current.id?g.update(current as any,b):g.create('settings',{...b,code});}
   const r=g.setting(section);
-  if(read)return r;
+  if(read){
+   if(section==='channels'){
+    const emailCred=g.setting('channel-credentials:Email');
+    const waCred=g.setting('channel-credentials:WhatsApp');
+    return {
+     ...r,
+     emailConfigured:Boolean(emailCred?.secret||(process.env.SMTP_HOST&&process.env.SMTP_USER&&process.env.SMTP_PASS)),
+     emailProvider:emailCred?.provider||r.emailProvider||(process.env.SMTP_HOST?'smtp':''),
+     emailHost:emailCred?.host||r.emailHost||'',
+     emailPort:emailCred?.port||r.emailPort||'',
+     emailSecure:emailCred?.secure??r.emailSecure??true,
+     emailUser:emailCred?.user||r.emailUser||'',
+     whatsappConfigured:Boolean(waCred?.secret),
+     whatsappPhoneNumberId:waCred?.phoneNumberId||r.whatsappPhoneNumberId||'',
+    };
+   }
+   return r;
+  }
   return r.id?g.update(r as any,b):g.create('settings',{...b,code:section});
  }
  if(path==='/roles/{id}/permissions'){

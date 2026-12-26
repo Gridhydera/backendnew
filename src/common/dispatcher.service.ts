@@ -472,7 +472,7 @@ export class DispatcherService {
           else if (route === '/employees/{id}/leave-balances') result = [];
           else result = synthetic;
         } else {
-          result = execute(g, op, p, b, q);
+          result = await execute(g, op, p, b, q);
         }
       } else if (route === '/employees/{id}/status' && op.method === 'PATCH') {
         const employee = g.get('employees', p.id); assertAccess(g, employee); changedVersion(employee, b);
@@ -647,7 +647,7 @@ export class DispatcherService {
           }
           validateEmployeeHierarchy(g, p.id, b, existing);
         }
-        result = execute(g, op, p, b, q);
+        result = await execute(g, op, p, b, q);
       }
       if (op.method === 'GET' && (route.startsWith('/tasks') || route === '/trash' && q.kind === 'tasks')) {
         const rows = Array.isArray(result) ? result : Array.isArray(result?.data) ? result.data : result?.kind === 'tasks' ? [result] : [];
