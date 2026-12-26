@@ -127,6 +127,8 @@ export function runReport(g:Graph,id:string,b:Data,overrideRows?:Data[]){
   const val=hasTime(rawVal)?rawVal.replace(' ','T').slice(0,16):rawVal.slice(0,10)+'T00:00';
   return (!fromBound||val>=fromBound)&&(!toBound||val<=toBound);
  });
+ const filterFields:string[]=Array.isArray(def.filters)?def.filters:[];
+ const filterDefs=filterFields.map(f=>({key:f,label:String((def.cols as any[]).find(c=>c[0]===f)?.[1]||f),options:[...new Set(rows.map(r=>String(r[f]??'').trim()).filter(Boolean))].sort((x,y)=>x.localeCompare(y))}));
  rows=rows.filter(row=>Object.entries(b.filters||{}).every(([key,value])=>value==null||value===''||String(row[key])===String(value)));
  if(b.criterion)rows=rows.filter(row=>matches(row,b.criterion));
  if(b.sortBy)rows.sort((a,c)=>String(a[b.sortBy]??'').localeCompare(String(c[b.sortBy]??''))*(b.sortOrder==='desc'?-1:1));
@@ -134,5 +136,5 @@ export function runReport(g:Graph,id:string,b:Data,overrideRows?:Data[]){
  const charts=(def.breakdowns as Data[]).map(d=>breakdown(rows,d));
  const periodLabel=from&&to?`${from} to ${to}`:(b.period&&b.period!=='all'?String(b.period):(def.period||`As on ${current}`));
  const filterLabel=Object.entries(b.filters||{}).filter(([,v])=>v!=null&&v!=='').map(([k,v])=>`${k}: ${v}`).join(' · ')||'No filters (everything)';
- return {reportId:id,title:def.title,subtitle:def.sub||'',periodLabel,filterLabel,asOfDate:current,columns:def.cols,data:rows,kpis,charts,total:rows.length,unavailableColumns:def.cols.map(c=>c[0]).filter(key=>rows.length&&rows.every(row=>row[key]==null))};
+ return {reportId:id,title:def.title,subtitle:def.sub||'',periodLabel,filterLabel,asOfDate:current,filterFields:filterDefs,columns:def.cols,data:rows,kpis,charts,total:rows.length,unavailableColumns:def.cols.map(c=>c[0]).filter(key=>rows.length&&rows.every(row=>row[key]==null))};
 }
