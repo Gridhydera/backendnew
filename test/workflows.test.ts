@@ -648,3 +648,36 @@ test('FS01 tasks export/calendar/timeline, historical office delete protection, 
  const mUsage=masterRequest(g,'GET',{masterType:'fuels',id:fuel.id},{},{},'/masters/fuels/'+fuel.id+'/usage');
  assert.ok(!mUsage.references.some((r:any)=>r.id===otherLead.id));
 });
+test('leads dynamic rules: unassigned owner, GSTIN state code, form-options follow-up rules, and KL/MT import conversion',async()=>{
+ const {importPreview,storedFile}=await import('../src/modules/workflows/files');
+ const {g,type,source,stage,fuel}=fixture();
+ g.update(fuel,{density:'0.95'},false);
+ g.create('master:units',{code:'L',name:'Litre',dimension:'volume',conversionMultiplier:1});
+ g.create('master:units',{code:'KL',name:'Kilolitre',dimension:'volume',conversionMultiplier:1000});
+ g.create('follow-up-rules',{stageId:stage.id,intervalDays:4,active:true});
+ // Explicit ownerId: null persists as Unassigned and matches ownerId='unassigned' filter
+ const unassigned=saveLead(g,{companyName:'Unassigned Plant',leadTypeId:type.id,sourceId:source.id,phone:'9000000001',ownerId:null});
+ assert.equal(unassigned.ownerId,null);
+ const assigned=saveLead(g,{companyName:'Assigned Plant',leadTypeId:type.id,sourceId:source.id,phone:'9000000002'});
+ assert.ok(assigned.ownerId);
+ const onlyUnassigned=filterRows(g.list('leads'),{ownerId:'unassigned'});
+ assert.deepEqual(onlyUnassigned.map(x=>x.id),[unassigned.id]);
+ // GSTIN invalid state code & invalid check digit rejected; valid GSTIN accepted
+ assert.throws(()=>saveLead(g,{companyName:'Bad GST State',leadTypeId:type.id,sourceId:source.id,phone:'9000000003',gstin:'50AAPFU0939F1Z0'}),/GSTIN/i);
+ assert.throws(()=>saveLead(g,{companyName:'Bad GST Check',leadTypeId:type.id,sourceId:source.id,phone:'9000000003',gstin:'27AAPFU0939F1Z0'}),/GSTIN/i);
+ const validGst=saveLead(g,{companyName:'Valid GST Plant',leadTypeId:type.id,sourceId:source.id,phone:'9000000009',gstin:'27AAPFU0939F1ZV'});
+ assert.equal(validGst.gstin,'27AAPFU0939F1ZV');
+ // /leads/form-options returns follow-up-rules
+ const formOpts=execute(g,{path:'/api/v1/leads/form-options',method:'GET',fields:'',response:'',access:'',module:'Leads'},{},{},{});
+ assert.ok(Array.isArray(formOpts['follow-up-rules']));
+ assert.equal(formOpts['follow-up-rules'][0].intervalDays,4);
+ // Lead import converts KL and MT columns to litres
+ const csvText='Company,Phone,Fuel,Daily KL,Monthly MT,Owner\nImport KL Co,9000000004,FO,2.5,,Unassigned\nImport MT Co,9000000005,FO,,19,Unassigned\n';
+ const fileRec=await storedFile(g,'leads.csv','text/csv',Buffer.from(csvText,'utf8'));
+ const preview=await importPreview(g,'leads',{fileId:fileRec.id,defaultLeadTypeId:type.id});
+ assert.equal(preview.errors.length,0);
+ assert.equal(preview.rows.length,2);
+ assert.equal(Number(preview.rows[0].dailyConsumption),2500);
+ assert.equal(preview.rows[0].ownerId,null);
+ assert.equal(Number(preview.rows[1].monthlyConsumption),20000);
+});

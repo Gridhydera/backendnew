@@ -120,6 +120,7 @@ export function filterRows(rows:Data[],q:Data){
   for(const key of ['ownerId','stateId','officeId','stageId','leadTypeId','sourceId','status','priorityId','assigneeId','employeeId','itemId','warehouseId','vendorId','channel','entityType','entityId','date','kind','priorityBand','leadId','categoryId']){
    if(q[key]==null||q[key]==='')continue;
    if(key==='assigneeId'){if(!r.assigneeIds?.includes(q[key]))return false;}
+   else if(key==='ownerId'&&String(q[key]).toLowerCase()==='unassigned'){if(r.ownerId)return false;}
    else if(String(r[key]??'')!==String(q[key]))return false;
   }
   if(q.active!=null&&r.active!==(['true',true].includes(q.active)))return false;

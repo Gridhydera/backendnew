@@ -50,6 +50,81 @@ export async function exportFile(g:Graph,name:string,rows:Data[],format:string,c
  const file=await storedFile(g,name+'.'+format,mime,buffer);
  return g.create('jobs',{type:'export',status:'completed',resultFileId:file.id,progress:100,ownerId:g.actor.employeeId||g.actor.id});
 }
+function normalizeImportedLeadRow(g:Graph,raw:Data,defaultLeadTypeId?:string){
+ const fuels=g.list('master:fuels');
+ const units=g.list('master:units');
+ const litreUnit=units.find(u=>String(u.code||'').toUpperCase()==='L');
+ const states=g.list('master:states');
+ const plants=g.list('master:plant-types');
+ const sources=g.list('master:lead-sources');
+ const employees=g.list('employees');
+ const out:Data={...raw};
+ const pick=(...patterns:RegExp[])=>{
+  for(const [k,v] of Object.entries(raw)){
+   if(v==null||String(v).trim()==='')continue;
+   if(patterns.some(p=>p.test(k.trim())))return {key:k,val:String(v).trim()};
+  }
+  return null;
+ };
+ if(!out.companyName){const m=pick(/^company/i,/^customer/i,/^name$/i);if(m)out.companyName=m.val;}
+ if(!out.phone){const m=pick(/phone|mobile/i);if(m)out.phone=m.val;}
+ if(!out.email){const m=pick(/email/i);if(m)out.email=m.val;}
+ if(!out.city){const m=pick(/^city/i,/location/i);if(m)out.city=m.val;}
+ if(!out.contactName){const m=pick(/contact/i);if(m)out.contactName=m.val;}
+ if(!out.designation){const m=pick(/designation|role/i);if(m)out.designation=m.val;}
+ if(!out.fuelId){
+  const m=pick(/^fuel/i);
+  if(m){
+   const hit=fuels.find(f=>String(f.code||'').toLowerCase()===m.val.toLowerCase()||String(f.name||'').toLowerCase().includes(m.val.toLowerCase()));
+   if(hit)out.fuelId=hit.id;
+  }
+ }
+ if(!out.stateId){
+  const m=pick(/^state$/i);
+  if(m){
+   const hit=states.find(s=>String(s.name||'').toLowerCase()===m.val.toLowerCase()||String(s.code||'').toLowerCase()===m.val.toLowerCase());
+   if(hit)out.stateId=hit.id;
+  }
+ }
+ if(!out.plantTypeId){
+  const m=pick(/plant\s*type|industry/i);
+  if(m){
+   const hit=plants.find(p=>String(p.name||'').toLowerCase().includes(m.val.toLowerCase()));
+   if(hit)out.plantTypeId=hit.id;
+  }
+ }
+ if(!out.sourceId){
+  const m=pick(/source/i);
+  const hit=m?sources.find(s=>String(s.name||'').toLowerCase().includes(m.val.toLowerCase())):sources[0];
+  if(hit)out.sourceId=hit.id;
+ }
+ if(!out.ownerId){
+  const m=pick(/owner|engineer/i);
+  if(m&&m.val.toLowerCase()!=='unassigned'){
+   const hit=employees.find(e=>String(e.fullName||'').toLowerCase()===m.val.toLowerCase());
+   if(hit)out.ownerId=hit.id;
+  }else if(m&&m.val.toLowerCase()==='unassigned'){
+   out.ownerId=null;
+  }
+ }
+ const fuel=out.fuelId?fuels.find(f=>f.id===out.fuelId):null;
+ const density=Number(fuel?.density||0);
+ const parseNum=(s:string)=>{const n=Number(s.replace(/,/g,'').trim());return Number.isFinite(n)&&n>0?n:null;};
+ const dailyKl=pick(/daily.*kl|\bkl\s*\/\s*day/i);
+ const monthlyKl=pick(/monthly.*kl|\bkl\s*\/\s*m|consumption.*\bkl\b|^\s*kl\s*$/i);
+ const dailyMt=pick(/daily.*mt|\bmt\s*\/\s*day/i);
+ const monthlyMt=pick(/monthly.*mt|\bmt\s*\/\s*m|consumption.*\bmt\b/i);
+ if(dailyKl&&!out.dailyConsumption){const n=parseNum(dailyKl.val);if(n){out.dailyConsumption=String(n*1000);if(litreUnit)out.dailyUnitId=litreUnit.id;}}
+ if(monthlyKl&&!out.monthlyConsumption){const n=parseNum(monthlyKl.val);if(n){out.monthlyConsumption=String(n*1000);if(litreUnit)out.monthlyUnitId=litreUnit.id;}}
+ if(dailyMt&&!out.dailyConsumption&&density>0){const n=parseNum(dailyMt.val);if(n){out.dailyConsumption=String(Math.round((n*1000)/density));if(litreUnit)out.dailyUnitId=litreUnit.id;}}
+ if(monthlyMt&&!out.monthlyConsumption&&density>0){const n=parseNum(monthlyMt.val);if(n){out.monthlyConsumption=String(Math.round((n*1000)/density));if(litreUnit)out.monthlyUnitId=litreUnit.id;}}
+ if(!out.dailyConsumption&&out.monthlyConsumption){
+  const days=Number(out.workingDaysPerMonth||30);
+  const mVal=parseNum(String(out.monthlyConsumption));
+  if(mVal&&days>0){out.dailyConsumption=String(Math.round(mVal/days));if(out.monthlyUnitId)out.dailyUnitId=out.monthlyUnitId;}
+ }
+ return {...out,leadTypeId:out.leadTypeId||defaultLeadTypeId};
+}
 export async function importPreview(g:Graph,root:string,b:Data){
  required(b,'fileId');const file=g.get('files',b.fileId);
  if(!canSee(g,file))throw new BadRequestException('File access denied');
@@ -61,7 +136,10 @@ export async function importPreview(g:Graph,root:string,b:Data){
   sheet.eachRow((row,n)=>{if(n>1)rows.push(Object.fromEntries(headers.map((h,i)=>[h,row.getCell(i+1).text])));});
  }else throw new BadRequestException('Import CSV or XLSX only');
  if(rows.length>10000)throw new BadRequestException('At most 10000 import rows');
- const mapped=rows.map(row=>Object.fromEntries(Object.entries(row).map(([key,value])=>[b.columnMappings?.[key]||key,value])));
+ const mapped=rows.map(row=>{
+  const remapped=Object.fromEntries(Object.entries(row).map(([key,value])=>[b.columnMappings?.[key]||key,value]));
+  return root==='leads'?normalizeImportedLeadRow(g,remapped,b.defaultLeadTypeId):remapped;
+ });
  return g.create('import-previews',{module:root,rows:mapped,status:'preview',defaultLeadTypeId:b.defaultLeadTypeId,ownerId:g.actor.employeeId||g.actor.id,errors:mapped.flatMap((r,i)=>!r.companyName&&root==='leads'||!r.name&&root==='vendors'?[{row:i+2,error:'Name required'}]:[])});
 }
 export function importCommit(g:Graph,root:string,b:Data){

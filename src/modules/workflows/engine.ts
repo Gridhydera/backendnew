@@ -78,7 +78,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  if(root==='masters')return masterRequest(g,method,p,b,q,path);
  if(root==='permissions')return {modules:[...new Set(publicKinds)],actions:['read','write','approve','export','delete','restore','purge'],scopes:['own','team','all']};
  if(path==='/leads/check-duplicate'){required(q,'companyName');const l=permitted(g,'leads').find(x=>x.id!==q.excludeLeadId&&x.companyName.toLowerCase()===q.companyName.trim().toLowerCase());return {duplicate:!!l,lead:l?{id:l.id,companyName:l.companyName,code:l.code}:null};}
- if(path==='/leads/form-options')return Object.fromEntries(['lead-types','lead-sources','lead-stages','plant-types','equipment-types','plant-equipment-mappings','fuels','units','brands','cylinder-types','retail-business-types','biomass-types'].map(k=>[k,g.list('master:'+k).filter(x=>x.active)]));
+ if(path==='/leads/form-options')return {...Object.fromEntries(['lead-types','lead-sources','lead-stages','plant-types','equipment-types','plant-equipment-mappings','fuels','units','brands','cylinder-types','retail-business-types','biomass-types'].map(k=>[k,g.list('master:'+k).filter(x=>x.active)])),'follow-up-rules':g.list('follow-up-rules')};
  if(root==='leads'&&['estimate-preview','estimate','score'].includes(action)){
   const input=p.id?get(g,'leads',p.id):b;
   try{return calculate(g,{...input,asOfDate:q.asOfDate||b.asOfDate});}

@@ -18,12 +18,26 @@ export function syncFollowUp(g:Graph,l:RecordRow,stageChanged=false){
   g.create('tasks',{title:(l.ownerId?'Follow up · ':'Assign an owner · ')+l.companyName,leadId:l.id,followUpOf:l.id,assigneeIds:[owner],ownerId:owner,dueDate:l.followUpDate,priorityBand:l.priorityBand||'Medium',status:'todo',automatic:true,code:'TSK-'+String(g.list('tasks',undefined,true).length+1).padStart(5,'0')});
  }
 }
+const VALID_GST_STATES=new Set(['01','02','03','04','05','06','07','08','09','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','97','99']);
+const GST_CHARS='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+function validGstinChecksum(code:string){
+ let sum=0;
+ for(let i=0;i<14;i++){
+  const idx=GST_CHARS.indexOf(code[i]);if(idx<0)return false;
+  const prod=idx*(i%2===0?1:2);
+  sum+=Math.floor(prod/36)+(prod%36);
+ }
+ return code[14]===GST_CHARS[(36-(sum%36))%36];
+}
 export function validateLead(g:Graph,b:Data,currentId?:string){
  if(typeof b.companyName==='string')b.companyName=b.companyName.trim();
  required(b,'companyName','leadTypeId','sourceId');g.get('master:lead-types',b.leadTypeId);g.get('master:lead-sources',b.sourceId);
  if(g.list('leads').some(l=>l.id!==currentId&&l.companyName.trim().toLowerCase()===b.companyName.trim().toLowerCase()))throw new ConflictException('Company already exists');
  if(!currentId&&!b.phone&&!b.email)throw new BadRequestException('Phone or email required');
- if(b.gstin&&!/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(b.gstin.toUpperCase()))throw new BadRequestException('Invalid GSTIN');
+ if(b.gstin){
+  const code=String(b.gstin).trim().toUpperCase();
+  if(!/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(code)||!VALID_GST_STATES.has(code.slice(0,2))||!validGstinChecksum(code))throw new BadRequestException('Invalid GSTIN');
+ }
 }
 /** One read projection for preview/list/detail/export; no persistence or fabricated fallback score. */
 export function projectLeadCalculation(g:Graph,lead:Data):Data{
@@ -35,7 +49,8 @@ export function saveLead(g:Graph,b:Data,id?:string){
  const st=prior?.stageId||g.list('master:lead-stages').find(x=>x.code==='New')?.id;
  if(!st)throw new BadRequestException('New stage must be configured');
  let l:RecordRow;
- if(prior)l=g.update(prior,b);else l=g.create('leads',{...b,stageId:st,ownerId:b.ownerId||g.actor.employeeId||g.actor.id,code:'L-'+String(g.list('leads',undefined,true).length+1).padStart(5,'0'),followUpDate:plusDays(today(g.timezone),cadence(g,stageOf(g,st)))});
+ const resolvedOwner=b.ownerId===null||b.ownerId===''?null:(b.ownerId||g.actor.employeeId||g.actor.id);
+ if(prior)l=g.update(prior,b);else l=g.create('leads',{...b,stageId:st,ownerId:resolvedOwner,code:'L-'+String(g.list('leads',undefined,true).length+1).padStart(5,'0'),followUpDate:plusDays(today(g.timezone),cadence(g,stageOf(g,st)))});
  // Incomplete inputs can be saved; an explicit estimate request reports missing price/consumption.
  try{const calculation=calculate(g,l);g.update(l,{calculation,score:calculation.score,priorityBand:calculation.priorityBand,calculationStatus:'complete',calculationError:null},false);}catch(e:any){g.update(l,{calculation:null,score:null,priorityBand:null,calculationStatus:'incomplete',calculationError:e.message},false);}
  syncFollowUp(g,l);return l;
