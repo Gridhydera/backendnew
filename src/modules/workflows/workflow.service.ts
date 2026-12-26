@@ -1,4 +1,4 @@
-import {BadRequestException,ConflictException} from '@nestjs/common';
+import {BadRequestException,ConflictException,ForbiddenException} from '@nestjs/common';
 import {Graph,required,today,plusDays,changedVersion,finite,positive} from '../../common/graph';
 import {zonedTime} from '../../common/clock';
 import {resolveSchedule,timingResult} from './reporting-timings';
@@ -122,16 +122,45 @@ export function attendance(g:Graph,employee:RecordRow,date:string){
  const events=g.list('attendance').filter(x=>x.employeeId===employee.id&&x.date===date);
  const leave=g.list('leave-requests').find(x=>x.employeeId===employee.id&&['Approved','Re-approved'].includes(x.status)&&x.fromDate<=date&&x.toDate>=date);
  const holiday=g.list('holidays').find(h=>h.date===date&&(!h.officeIds?.length||h.officeIds.includes(employee.officeId)));
- if(leave)return {employeeId:employee.id,date,status:'leave',leaveId:leave.id};
- if(holiday)return {employeeId:employee.id,date,status:'holiday',holidayId:holiday.id};
+ if(leave)return {employeeId:employee.id,date,status:'leave',leaveId:leave.id,schedule};
+ if(holiday)return {employeeId:employee.id,date,status:'holiday',holidayId:holiday.id,schedule};
  const weekday=new Date(date+'T12:00:00Z').getUTCDay();
- if(!schedule.workingDays.includes(weekday))return {employeeId:employee.id,date,status:'off'};
- if(date>today(g.timezone))return {employeeId:employee.id,date,status:'future'};
+ if(!schedule.workingDays.includes(weekday))return {employeeId:employee.id,date,status:'off',schedule};
+ if(date>today(g.timezone))return {employeeId:employee.id,date,status:'future',schedule};
  const regularised=g.list('attendance-regularisations').filter(x=>x.employeeId===employee.id&&x.date===date&&x.status==='Approved').sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))[0];
- const checkIn=regularised?.checkInAt?{createdAt:regularised.checkInAt}:events.find(x=>x.type==='check-in'),checkOut=regularised?.checkOutAt?{createdAt:regularised.checkOutAt}:events.find(x=>x.type==='check-out');
- if(!checkIn)return {employeeId:employee.id,date,status:'absent'};
+ const rawCheckIn=events.find(x=>x.type==='check-in');
+ const checkIn=regularised?.checkInAt?{createdAt:regularised.checkInAt}:rawCheckIn,checkOut=regularised?.checkOutAt?{createdAt:regularised.checkOutAt}:events.find(x=>x.type==='check-out');
+ if(!checkIn){
+  const markedAbsent=events.find(x=>x.type==='absent');
+  return {employeeId:employee.id,date,status:'absent',markedAbsent:!!markedAbsent,absentReason:markedAbsent?.reason||'',schedule};
+ }
  const calculated=timingResult(g,schedule,date,checkIn.createdAt,checkOut?.createdAt||null);
- return {employeeId:employee.id,date,status:calculated.late?'late':'present',lateMinutes:calculated.lateMinutes,earlyLeave:calculated.earlyLeave,earlyLeaveMinutes:calculated.earlyLeaveMinutes,checkInAt:checkIn.createdAt,checkOutAt:checkOut?.createdAt||null,schedule};
+ const officeId=rawCheckIn?.officeId||employee.officeId||null;
+ const office=officeId?g.list('offices').find(o=>o.id===officeId):undefined;
+ let insideRadius:boolean|undefined=rawCheckIn?.insideRadius;
+ if(insideRadius===undefined&&rawCheckIn?.latitude!=null&&rawCheckIn?.longitude!=null&&office?.latitude!=null&&office?.longitude!=null){
+  const metres=distance(Number(rawCheckIn.latitude),Number(rawCheckIn.longitude),Number(office.latitude),Number(office.longitude));
+  insideRadius=metres<=Number(office.geofenceRadiusMetres||120);
+ }
+ return {employeeId:employee.id,date,status:calculated.late?'late':'present',lateMinutes:calculated.lateMinutes,earlyLeave:calculated.earlyLeave,earlyLeaveMinutes:calculated.earlyLeaveMinutes,checkInAt:checkIn.createdAt,checkOutAt:checkOut?.createdAt||null,officeId,insideRadius,outsideRadiusReason:rawCheckIn?.outsideRadiusReason||'',locationUnavailableReason:rawCheckIn?.locationUnavailableReason||'',latitude:rawCheckIn?.latitude??null,longitude:rawCheckIn?.longitude??null,schedule};
+}
+export function markAttendanceAbsent(g:Graph,b:Data){
+ required(b,'employeeId');
+ const date=String(b.date||today(g.timezone));
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date>today(g.timezone))throw new BadRequestException('Use a valid date on or before today');
+ if(g.actor.roleCode!=='Admin'){
+  const role=g.list('roles').find(r=>r.code===g.actor.roleCode||r.name===g.actor.roleCode);
+  const perm=role?.permissions?.find((p:any)=>['attendance','field','employees'].includes(p.moduleCode)&&(p.actions?.includes('approve')||p.actions?.includes('write'))&&p.scope!=='own'&&p.scope!=='none');
+  if(!perm)throw new ForbiddenException('Manager or Admin permission required to mark absent');
+ }
+ const employee=g.get('employees',b.employeeId);
+ assertAccess(g,employee);
+ const current=attendance(g,employee,date);
+ if(['present','late'].includes(current.status))throw new ConflictException('Employee has already checked in for this date');
+ if(['leave','holiday','off'].includes(current.status))throw new ConflictException(`Cannot mark absent on a ${current.status} day`);
+ const existing=g.list('attendance').find(x=>x.employeeId===employee.id&&x.date===date&&x.type==='absent');
+ if(existing)return existing;
+ return g.create('attendance',{type:'absent',date,employeeId:employee.id,ownerId:employee.id,reason:String(b.reason||'Marked absent from Field Activity check-ins').trim(),markedBy:g.actor.id});
 }
 export function recordAttendance(g:Graph,type:string,b:Data){
  const employeeId=g.actor.employeeId;if(!employeeId)throw new BadRequestException('Account needs an employee profile');
@@ -145,10 +174,13 @@ export function recordAttendance(g:Graph,type:string,b:Data){
  if(events.some(x=>x.type===type))throw new ConflictException('Already '+type);
  if(type==='check-in'){
   required(b,'officeId');const office=g.get('offices',b.officeId);
+  let insideRadius:boolean|undefined;
   if(b.latitude!=null&&b.longitude!=null&&office.latitude!=null&&office.longitude!=null){
    const metres=distance(Number(b.latitude),Number(b.longitude),Number(office.latitude),Number(office.longitude));
-   if(metres>Number(office.geofenceRadiusMetres||120)&&!office.allowOutsideCheckIn&&!b.outsideRadiusReason)throw new BadRequestException('Outside office radius. A reason is required.');
+   insideRadius=metres<=Number(office.geofenceRadiusMetres||120);
+   if(!insideRadius&&!office.allowOutsideCheckIn&&!b.outsideRadiusReason)throw new BadRequestException('Outside office radius. A reason is required.');
   }else if(!b.locationUnavailableReason)throw new BadRequestException('Provide location or locationUnavailableReason');
+  return g.create('attendance',{...b,insideRadius,type,date:attendanceDate,employeeId,ownerId:employeeId});
  }
  return g.create('attendance',{...b,type,date:attendanceDate,employeeId,ownerId:employeeId});
 }

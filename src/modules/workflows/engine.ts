@@ -8,7 +8,7 @@ import {masterRequest} from '../masters/masters.service';
 import {projectLeadCalculation,saveLead,syncFollowUp,stageOf,cadence} from '../leads/leads.service';
 import {calculate,calculateProposal,effectivePrice,proposalSizing} from '../leads/calculations';
 import {stock,createMovement,inventoryAction} from '../inventory/inventory.service';
-import {createLeave,updateLeave,leaveAction,balance,monthlyLeaveReport,recordAttendance,attendance,visitAction,queue,reminder,publish} from './workflow.service';
+import {createLeave,updateLeave,leaveAction,balance,monthlyLeaveReport,recordAttendance,markAttendanceAbsent,attendance,visitAction,queue,reminder,publish} from './workflow.service';
 import {changeReportingTimings,resolveSchedule,timingResult,validTimingDate} from './reporting-timings';
 import {zonedTime} from '../../common/clock';
 import {dashboardData} from './dashboard';
@@ -71,7 +71,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  if(path==='/settings/field-policy'){
   g.admin();
   let policy=g.setting('field-policy');
-  if(!policy.id)policy=g.create('settings',{code:'field-policy',siteRadiusMetres:200,unplannedStopMinutes:10,stopNotificationMinutes:20,missingSignalMinutes:30,locationIntervalMinutes:2});
+  if(!policy.id)policy=g.create('settings',{code:'field-policy',siteRadiusMetres:200,unplannedStopMinutes:10,stopNotificationMinutes:20,missingSignalMinutes:15,locationIntervalMinutes:2});
   if(read)return policy;
   if(method==='PUT'){changedVersion(policy as any,b);return g.update(policy as any,b,false);}
  }
@@ -231,7 +231,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   if(action==='live'){
    const latest=new Map<string,Data>();
    const staleMs=Math.max(30,Number(process.env.TRACKING_STALE_AFTER_SECONDS)||180)*1000;
-   const offlineMs=Math.max(staleMs,Number(g.setting('field-policy').missingSignalMinutes||30)*60*1000);
+   const offlineMs=Math.max(staleMs,Number(g.setting('field-policy').missingSignalMinutes||15)*60*1000);
    const upsert=(pt:Data)=>{
     if(!pt?.employeeId||pt.latitude==null||pt.longitude==null)return;
     const ts=String(pt.capturedAt||pt.timestamp||pt.createdAt||'');
@@ -270,6 +270,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   g.approval('inventory');const existing=g.list('reorder-levels').find(x=>x.warehouseId===b.warehouseId&&x.itemId===b.itemId);return existing?g.update(existing,b):g.create('reorder-levels',b);
  }
  if(path==='/inventory/customer-stock/{leadId}'){get(g,'leads',p.leadId);const rows=g.list('inventory-movements').filter(m=>m.leadId===p.leadId&&m.status==='delivered');return rows.flatMap(m=>m.lines.map((l:Data)=>({...l,movementId:m.id})));}
+ if(path==='/attendance/mark-absent'&&method==='POST')return markAttendanceAbsent(g,b);
  if(root==='attendance'&&['check-in','check-out'].includes(action))return recordAttendance(g,action,b);
  if(path==='/attendance'||path==='/attendance/summary'){
   const date=q.date||today(g.timezone);

@@ -317,3 +317,74 @@ test('GET /api/v1/activity and POST /api/v1/activity/export filter by fromDate, 
  assert.doesNotMatch(csvText,/a-2/);
  await fs.rm(path.join(uploadDirectory(),fileRow.data.storageName),{force:true});
 });
+
+test('POST /api/v1/attendance/mark-absent marks un-checked-in employee absent and prevents overwriting check-ins',async()=>{
+ const day='2026-12-21';
+ const resources=[
+  ...baseRoles,
+  {id:'off-1',kind:'offices',data:{name:'Mansoorabad',latitude:17.35,longitude:78.55,geofenceRadiusMetres:120}},
+  {id:'emp-1',kind:'employees',ownerId:'emp-1',data:{fullName:'Rep One',officeId:'off-1',active:true}},
+  {id:'emp-2',kind:'employees',ownerId:'emp-2',data:{fullName:'Rep Two',officeId:'off-1',active:true}},
+  {id:'att-2',kind:'attendance',ownerId:'emp-2',data:{employeeId:'emp-2',officeId:'off-1',type:'check-in',date:day,latitude:17.35,longitude:78.55,insideRadius:true}},
+ ];
+ const adminHarness=makeTestHarness({actor:{id:'u-admin',organizationId:'o',employeeId:null,roleCode:'Admin'},resources});
+ const marked=await adminHarness.dispatcher.handle(
+  {module:'People and attendance',method:'POST',path:'/api/v1/attendance/mark-absent',fields:'employeeId*, date, reason',response:'',access:''},
+  {headers:{},query:{},params:{},body:{employeeId:'emp-1',date:day,reason:'No show'}},
+  {setHeader:()=>{},status:()=>{}},
+ );
+ assert.equal(marked.data.type,'absent');
+ assert.equal(marked.data.employeeId,'emp-1');
+
+ const list=await adminHarness.dispatcher.handle(
+  {module:'People and attendance',method:'GET',path:'/api/v1/attendance',fields:'',response:'',access:''},
+  {headers:{},query:{date:day},params:{},body:{}},
+  {setHeader:()=>{}},
+ );
+ const rep1=list.data.find((r:any)=>r.employeeId==='emp-1');
+ assert.equal(rep1.status,'absent');
+ assert.equal(rep1.markedAbsent,true);
+
+ // Cannot mark already checked-in employee absent
+ await assert.rejects(adminHarness.dispatcher.handle(
+  {module:'People and attendance',method:'POST',path:'/api/v1/attendance/mark-absent',fields:'employeeId*, date, reason',response:'',access:''},
+  {headers:{},query:{},params:{},body:{employeeId:'emp-2',date:day}},
+  {setHeader:()=>{},status:()=>{}},
+ ));
+});
+
+test('GET /api/v1/field/routes/:employeeId returns customerStops and /field/performance returns tasks, follow-ups, and dailyBreakdown',async()=>{
+ const from='2026-12-20';
+ const to='2026-12-21';
+ const resources=[
+  ...baseRoles,
+  {id:'off-1',kind:'offices',data:{name:'Mansoorabad'}},
+  {id:'emp-1',kind:'employees',ownerId:'emp-1',data:{fullName:'Rep One',officeId:'off-1',phone:'+919876543210',active:true}},
+  {id:'lead-1',kind:'leads',ownerId:'emp-1',data:{companyName:'Alpha Dairy',city:'Hyderabad',siteLatitude:17.395,siteLongitude:78.4967}},
+  {id:'visit-1',kind:'visits',ownerId:'emp-1',data:{employeeId:'emp-1',leadId:'lead-1',latitude:17.395,longitude:78.4967,checkInAt:'2026-12-20T04:35:00.000Z',checkOutAt:'2026-12-20T05:05:00.000Z',insideRadius:true,status:'completed'}},
+  {id:'task-1',kind:'tasks',ownerId:'emp-1',data:{title:'Send quote',assigneeIds:['emp-1'],status:'done',dueDate:'2026-12-20',completedAt:'2026-12-20T06:00:00.000Z'}},
+  {id:'task-2',kind:'tasks',ownerId:'emp-1',data:{title:'Check site',assigneeIds:['emp-1'],status:'open',dueDate:'2026-12-19'}},
+  {id:'fu-1',kind:'tasks',ownerId:'emp-1',data:{title:'Follow up Alpha',followUpOf:'lead-1',assigneeIds:['emp-1'],status:'open',dueDate:'2026-12-19'}},
+ ];
+ const adminHarness=makeTestHarness({actor:{id:'u-admin',organizationId:'o',employeeId:null,roleCode:'Admin'},resources});
+ const routeRes=await adminHarness.dispatcher.handle(
+  {module:'Visits and Field Activity',method:'GET',path:'/api/v1/field/routes/{employeeId}',fields:'Query: fromDate*, toDate*',response:'',access:''},
+  {headers:{},query:{fromDate:from,toDate:from},params:{employeeId:'emp-1'},body:{}},
+  {setHeader:()=>{}},
+ );
+ assert.equal(routeRes.data.customerStops.length,1);
+ assert.equal(routeRes.data.customerStops[0].number,1);
+ assert.equal(routeRes.data.customerStops[0].radiusMetres,200);
+ assert.equal(routeRes.data.customerStops[0].customerName,'Alpha Dairy');
+
+ const perfRes=await adminHarness.dispatcher.handle(
+  {module:'Visits and Field Activity',method:'GET',path:'/api/v1/field/performance',fields:'Query: fromDate*, toDate*',response:'',access:''},
+  {headers:{},query:{fromDate:from,toDate:to},params:{},body:{}},
+  {setHeader:()=>{}},
+ );
+ const row=perfRes.data.find((r:any)=>r.employeeId==='emp-1');
+ assert.equal(row.tasksDone,1);
+ assert.equal(row.tasksOverdue,1);
+ assert.equal(row.followUpsMissed,1);
+ assert.equal(row.dailyBreakdown.length,2);
+});

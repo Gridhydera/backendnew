@@ -18,6 +18,12 @@ export class PeopleAndAttendanceController {
  @Post("attendance/check-out")
  @HttpCode(200)
  async operation1(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"People and attendance","method":"POST","path":"/api/v1/attendance/check-out","fields":"latitude, longitude, accuracyMetres, locationUnavailableReason","response":"Server-timestamped check-out","access":"Own/team scope; regularisation decisions require approval permission"},req,res);}
+ @ApiOperation({"summary":"/api/v1/attendance/mark-absent","description":"employeeId*, date, reason | Manager/Admin attendance permission"})
+ @ApiResponse({"status":200,"description":"Marked absent record"})
+ @ApiBody({"schema":{"type":"object","description":"employeeId*, date, reason","properties":{"employeeId":{"type":"string"},"date":{"type":"string"},"reason":{"type":"string"}},"required":["employeeId"],"additionalProperties":false}})
+ @Post("attendance/mark-absent")
+ @HttpCode(200)
+ async operationMarkAbsent(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"People and attendance","method":"POST","path":"/api/v1/attendance/mark-absent","fields":"employeeId*, date, reason","response":"Marked absent record","access":"Manager/Admin attendance permission"},req,res);}
  @ApiOperation({"summary":"/api/v1/attendance/check-in","description":"officeId*, latitude, longitude, accuracyMetres, outsideRadiusReason, locationUnavailableReason | Own/team scope; regularisation decisions require approval permission"})
  @ApiResponse({"status":200,"description":"Server-timestamped check-in"})
  @ApiBody({"schema":{"type":"object","description":"officeId*, latitude, longitude, accuracyMetres, outsideRadiusReason, locationUnavailableReason","properties":{"officeId":{"type":"string"},"latitude":{"type":"string"},"longitude":{"type":"string"},"accuracyMetres":{"type":"string"},"outsideRadiusReason":{"type":"string"},"locationUnavailableReason":{"type":"string"}},"required":["officeId"],"additionalProperties":false}})
