@@ -4,6 +4,12 @@ import {Data} from '../../common/types';
 import {canSee} from './access';
 import {attendance,distance} from './workflow.service';
 
+function normalizeIsoDate(value:string){
+ const raw=String(value||'').trim();
+ const match=raw.match(/^(\d{4}-\d{2}-\d{2})(?:$|[T\s])/);
+ return match?match[1]:raw;
+}
+
 function isValidIsoDate(value:string){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
  const parsed=new Date(`${value}T00:00:00.000Z`);
@@ -104,8 +110,8 @@ function enrichVisitsWithTravel(visits:Data[],points:Data[],leadsById:Map<string
 export function buildEmployeeRoute(g:Graph,employeeId:string,q:Data){
  const employee=g.get('employees',employeeId);
  if(!canSee(g,{...employee,kind:'visits',employeeId:employee.id,ownerId:employee.id,createdBy:undefined} as any))throw new ForbiddenException('Record access denied');
- const from=String(q.fromDate||q.date||today(g.timezone));
- const to=String(q.toDate||q.date||from);
+ const from=normalizeIsoDate(String(q.fromDate||q.date||today(g.timezone)));
+ const to=normalizeIsoDate(String(q.toDate||q.date||from));
  if(!isValidIsoDate(from)||!isValidIsoDate(to)||from>to)throw new BadRequestException('Invalid date range');
  const policy=g.setting('field-policy');
  const siteRadius=Number(policy.siteRadiusMetres||200),stopMinutes=Number(policy.unplannedStopMinutes||10);
@@ -176,7 +182,7 @@ export function buildEmployeeRoute(g:Graph,employeeId:string,q:Data){
 }
 
 export function fieldSummary(g:Graph,q:Data){
- const from=String(q.fromDate||q.date||today(g.timezone)),to=String(q.toDate||q.date||from),policy=g.setting('field-policy');
+ const from=normalizeIsoDate(String(q.fromDate||q.date||today(g.timezone))),to=normalizeIsoDate(String(q.toDate||q.date||from)),policy=g.setting('field-policy');
  const siteRadius=Number(policy.siteRadiusMetres||200),stopMinutes=Number(policy.unplannedStopMinutes||10),missingMinutes=Number(policy.missingSignalMinutes||15);
  const fmt=new Intl.DateTimeFormat('en-CA',{timeZone:g.timezone});
  const calendarDate=(value:string)=>{const ms=Date.parse(value);return Number.isFinite(ms)?fmt.format(new Date(ms)):'';};

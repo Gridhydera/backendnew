@@ -387,4 +387,12 @@ test('GET /api/v1/field/routes/:employeeId returns customerStops and /field/perf
  assert.equal(row.tasksOverdue,1);
  assert.equal(row.followUpsMissed,1);
  assert.equal(row.dailyBreakdown.length,2);
+
+ const dtRouteRes=await adminHarness.dispatcher.handle(
+  {module:'Visits and Field Activity',method:'GET',path:'/api/v1/field/routes/{employeeId}',fields:'Query: fromDate*, toDate*',response:'',access:''},
+  {headers:{},query:{fromDate:`${from}T00:00`,toDate:`${from}T23:59`},params:{employeeId:'emp-1'},body:{}},
+  {setHeader:()=>{}},
+ );
+ assert.equal(dtRouteRes.data.fromDate,from);
+ assert.equal(dtRouteRes.data.toDate,from);
 });
