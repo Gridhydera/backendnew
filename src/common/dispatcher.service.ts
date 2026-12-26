@@ -413,7 +413,7 @@ export class DispatcherService {
         if (route === '/reporting-timings/history') rows = rows.filter((e: any) => { const employee = g.list('employees').find(x => x.id === (e.changes as Data)?.employeeId); return e.actionCode === 'timing-change' && !!employee && canSee(g, employee); });
         const sanitizedRows = redact(g, rows);
         result = route.endsWith('/export') ? await exportFile(g, 'Activity', sanitizedRows, b.format) : listResult(sanitizedRows, { ...q, ...filterSrc, officeId: undefined });
-      } else if (route === '/reports') result = definitions.map(x => ({ id: String(x.no), name: x.title, description: x.sub }));
+      } else if (route === '/reports') result = definitions.filter(x => x.no !== 17 || g.actor.roleCode === 'Admin').map(x => ({ id: String(x.no), name: x.title, description: x.sub }));
       else if (route.startsWith('/reports/')) {
         const def = definitions.find(x => String(x.no) === p.reportId); if (!def) throw new BadRequestException('Unknown report');
         if (route.endsWith('/definition')) result = def;
