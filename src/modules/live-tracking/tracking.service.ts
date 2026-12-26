@@ -29,7 +29,7 @@ export class TrackingService implements OnModuleInit,OnModuleDestroy{
   const roleRows=await this.db.resource.findMany({where:{organizationId:actor.organizationId,kind:'roles',deletedAt:null},select:{id:true,code:true,data:true}});
   const role=roleRows.find((r:any)=>{const d=r.data as any;return r.code===actor.roleCode||d?.code===actor.roleCode||d?.name===actor.roleCode;});
   const permissions=Array.isArray((role?.data as any)?.permissions)?(role?.data as any).permissions:[];
-  const permission=permissions.find((p:any)=>p?.moduleCode==='field');
+  const permission=permissions.find((p:any)=>p?.moduleCode==='field')||permissions.find((p:any)=>p?.moduleCode==='visits');
   if(!permission||permission.scope==='none'||!['own','team','all'].includes(permission.scope))return {canRead:false,canWrite:false,scope:'none'};
   const actions=Array.isArray(permission.actions)?permission.actions:[];
   return {canRead:actions.includes('read'),canWrite:actions.includes('write'),scope:permission.scope};

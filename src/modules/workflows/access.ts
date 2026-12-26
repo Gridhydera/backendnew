@@ -20,7 +20,7 @@ export function checkOperation(g:Graph,op:Operation){
   if(!role?.permissions?.some((p:any)=>p.actions?.includes('read')&&p.scope!=='none'))throw new ForbiddenException('No module permission assigned');
   return;
  }
- const permission=role?.permissions?.find((p:any)=>p.moduleCode===root)||role?.permissions?.find((p:any)=>p.moduleCode===routeRoot);
+ const permission=role?.permissions?.find((p:any)=>p.moduleCode===root)||role?.permissions?.find((p:any)=>p.moduleCode===routeRoot)||(root==='field'?role?.permissions?.find((p:any)=>p.moduleCode==='visits'):undefined);
  if(!permission)throw new ForbiddenException('No module permission assigned');
  if(!permission.actions?.includes(action)||permission.scope==='none')throw new ForbiddenException();
 }
@@ -50,7 +50,8 @@ function getTeamIds(g:Graph,cache:AccessCache):Set<string>{
 export function canSee(g:Graph,r:RecordRow,seen=new Set<string>()):boolean{
  if(g.actor.roleCode==='Admin')return true;
  const cache=getAccessCache(g);
- const permission=cache.permByModule.get(moduleForKind(r.kind))||cache.permByModule.get(r.kind);
+ const mod=moduleForKind(r.kind);
+ const permission=cache.permByModule.get(mod)||cache.permByModule.get(r.kind)||(mod==='field'?cache.permByModule.get('visits'):undefined);
  if(!permission||!permission.actions?.includes('read')||!['own','team','all'].includes(permission.scope))return false;
  if(seen.has(r.id))return false;seen.add(r.id);
  if(r.kind==='announcements')return r.status==='published'&&(r.audienceType==='all'||r.audienceUserIds?.includes(g.actor.id)||r.audienceUserIds?.includes(g.actor.employeeId)||r.audienceRoleIds?.includes(cache.role?.id)||r.audienceOfficeIds?.includes(cache.officeId));
