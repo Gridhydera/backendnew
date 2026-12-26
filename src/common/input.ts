@@ -29,12 +29,14 @@ export function bodyDefinition(op:Operation,masterType?:string){
  if(op.path.endsWith('/contacts/{contactId}')&&op.method==='PATCH')text='name, designation, phone, email, primary, version*';
  if(op.path==='/api/v1/proposal-templates/{id}'&&op.method==='PATCH')text='name, leadTypeId, sections[], terms, branding, version*';
  if(op.path==='/api/v1/reporting-timings/{employeeId}')text=groups.Timing.replace('employeeId*,','')+', version';
+ if((op.path==='/api/v1/reports/{reportId}/run'||op.path==='/api/v1/reports/{reportId}/export')&&!/\bcriterion\b/.test(text))text+=', criterion';
  const result=fields(text);
  if(/\bversion\*/.test(op.fields)&&!result.some(x=>x.name==='version'))result.push({name:'version',required:true,array:false});
  return op.method==='PATCH'&&op.path.endsWith('/{id}')?result.map(f=>({...f,required:f.name==='version'})):result;
 }
 export function validateBody(op:Operation,body:Data,masterType?:string):Data{
  if(['GET','DELETE'].includes(op.method)||op.path.startsWith('/api/v1/auth/')||op.path.includes('/webhooks/')||op.path==='/api/v1/files')return body;
+ if(op.path.startsWith('/api/v1/reports/')&&op.method==='POST'&&(!body||body.period===undefined||body.period===''))body={...(body||{}),period:'all'};
  if(op.path==='/api/v1/roles/{id}/permissions'&&op.method==='PUT'){
   const result=z.object({permissions:z.array(z.object({moduleCode:z.string().min(1).max(191),actions:z.array(z.enum(['read','write','approve','export','delete','restore','purge'])),scope:z.enum(['own','team','all']),fieldPermissions:z.record(z.string(),z.unknown()).optional()}).strict()),version:z.number().int().positive()}).strict().safeParse(body);
   if(!result.success)throw new BadRequestException({code:'VALIDATION_ERROR',message:'Invalid request fields',fields:result.error.flatten()});
@@ -87,7 +89,8 @@ export function validateBody(op:Operation,body:Data,masterType?:string):Data{
   else if(['active','canSignIn','serialTracked','freightIncluded','pinned','halfDay','allowOutsideCheckIn','requiresExpiry','mandatory','closesLead','completesTask','paid','balanceTracked','quietHoursEnabled','urgentBypass','digestEnabled','whatsappEnabled','primary','internal','optional','otherAllowed','objectiveResultRequired','allowHalfDay','appealEnabled'].includes(name)) v=z.boolean();
   else if(name==='footer'&&op.path==='/api/v1/settings/channels') v=z.string().max(64000);
   else if(name==='consumptionNotes') v=z.string().max(64000);
-  else if(['filters','columnMappings','bankDetails','credentialValues','serialSelections','edits','fieldPermissions','branding','header','footer','criteria','criterion','quantities','parameters','specifications','testVariables','templateMappings','specificationFields','variableDefinitions','proposedQuote'].includes(name)) v=z.record(z.string(),z.unknown());
+  else if(name==='criterion') v=z.union([z.array(z.unknown()),z.record(z.string(),z.unknown())]);
+ else if(['filters','columnMappings','bankDetails','credentialValues','serialSelections','edits','fieldPermissions','branding','header','footer','criteria','quantities','parameters','specifications','testVariables','templateMappings','specificationFields','variableDefinitions','proposedQuote'].includes(name)) v=z.record(z.string(),z.unknown());
   else if(name==='locationIntervalMinutes') v=z.number().int().refine(x=>[1,2,5].includes(x),'Choose a supported location interval');
   else if(name==='priceMonth') v=z.string().max(2000);
   else if(/Id$/.test(name)) v=z.string().min(1).max(191);
