@@ -102,7 +102,8 @@ export function leaveAction(g:Graph,id:string,action:string,b:Data){
   required(b,'reason');
   const policy=g.list('leave-policies').filter(p=>p.leaveTypeId===r.leaveTypeId&&p.effectiveFrom<=today(g.timezone)).sort((a,b)=>b.effectiveFrom.localeCompare(a.effectiveFrom))[0];
   if(policy?.appealEnabled===false||r.status!=='Rejected'||Number(r.appealCount||0)>=Number(policy?.maxAppeals??1)||today(g.timezone)>plusDays(r.rejectedDate,Number(policy?.appealDays??7)))throw new ConflictException('Appeal unavailable');
-  return g.update(r,{status:'Appealed',appealUsed:true,appealCount:Number(r.appealCount||0)+1,appealReason:b.reason,attachmentIds:b.attachmentIds||r.attachmentIds},false);
+  const mergedAttachments=[...new Set([...(Array.isArray(r.attachmentIds)?r.attachmentIds:[]),...(Array.isArray(b.attachmentIds)?b.attachmentIds:[])])];
+  return g.update(r,{status:'Appealed',appealUsed:true,appealCount:Number(r.appealCount||0)+1,appealReason:b.reason,attachmentIds:mergedAttachments,journey:[...(r.journey||[]),{action:'appeal',by:g.actor.id,at:new Date().toISOString(),reason:b.reason,attachmentIds:Array.isArray(b.attachmentIds)?b.attachmentIds:[]}]},false);
  }
  g.approval('leave');
  const expected=['approve','reject'].includes(action)?'Pending':'Appealed';
@@ -115,7 +116,12 @@ export function leaveAction(g:Graph,id:string,action:string,b:Data){
  }
  const status=({approve:'Approved',reject:'Rejected',reapprove:'Re-approved','keep-rejection':'Rejected'} as Data)[action];
  if(!status)throw new BadRequestException('Unknown decision');
- return g.update(r,{status,approvedBy:g.actor.id,approvedName:g.actor.fullName,approvedAt:new Date().toISOString(),rejectedDate:status==='Rejected'?today(g.timezone):r.rejectedDate,journey:[...(r.journey||[]),{action,by:g.actor.id,at:new Date().toISOString(),reason:b.reason||b.note||''}]},false);
+ const updated=g.update(r,{status,approvedBy:g.actor.id,approvedName:g.actor.fullName,approvedAt:new Date().toISOString(),rejectedDate:status==='Rejected'?today(g.timezone):r.rejectedDate,journey:[...(r.journey||[]),{action,by:g.actor.id,at:new Date().toISOString(),reason:b.reason||b.note||''}]},false);
+ if(r.employeeId&&r.employeeId!==g.actor.employeeId){
+  const label=action==='reapprove'?'re-approved after appeal':action==='keep-rejection'?'kept rejected after appeal':status.toLowerCase();
+  g.create('notifications',{title:`Leave request ${label}`,message:`Your leave request (${r.fromDate}${r.toDate&&r.toDate!==r.fromDate?` to ${r.toDate}`:''}) was ${label} by ${g.actor.fullName}.${b.reason?` Note: ${b.reason}`:''}`,recipientIds:[r.employeeId],entityType:'leave-requests',entityId:r.id,notificationType:'leave-decision',ownerId:r.employeeId});
+ }
+ return updated;
 }
 export function attendance(g:Graph,employee:RecordRow,date:string){
  const schedule=resolveSchedule(g.list('reporting-timings'),employee.id,date);
