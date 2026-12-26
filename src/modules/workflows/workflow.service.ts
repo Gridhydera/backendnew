@@ -232,11 +232,17 @@ export function visitAction(g:Graph,id:string|undefined,action:string,b:Data){
 export function queue(g:Graph,type:string,payload:Data){return g.create('jobs',{type,payload,status:'queued',attempts:0,ownerId:g.actor.employeeId||g.actor.id});}
 export function reminder(g:Graph,b:Data){
  required(b,'entityType','entityId','recipientIds','channels','message','scheduleType');
+ if(!['admin','manager'].includes(String(g.actor.roleCode||'').toLowerCase()))throw new ForbiddenException('Only managers and admins can send reminders');
  if(!['now','once','daily'].includes(b.scheduleType))throw new BadRequestException('Unknown scheduleType');
  if(b.scheduleType==='once')required(b,'scheduledAt');
  if(b.scheduleType==='daily')required(b,'repeatTime','repeatUntil');
  if(b.channels.some((c:string)=>!['App','Email','WhatsApp'].includes(c)))throw new BadRequestException('Unsupported channel');
- const record=g.create('reminders',{...b,status:b.scheduleType==='now'?'queued':'scheduled',ownerId:g.actor.employeeId||g.actor.id});
+ const recipients=[...new Set((Array.isArray(b.recipientIds)?b.recipientIds:[]).filter(Boolean).map(String))];
+ if(!recipients.length)throw new BadRequestException('Select at least one recipient');
+ const parent=g.rows.find(x=>x.id===b.entityId&&x.kind===b.entityType);
+ const parentName=parent?.title||parent?.companyName||parent?.code||'';
+ const title=String(b.title||'').trim()||(parentName?`Reminder · ${parentName}`:'Reminder');
+ const record=g.create('reminders',{...b,recipientIds:recipients,title,createdByName:g.actor.fullName,status:b.scheduleType==='now'?'queued':'scheduled',ownerId:g.actor.employeeId||g.actor.id});
  let scheduledAt=b.scheduledAt;
  if(b.scheduleType==='daily'){
   const date=today(g.timezone);scheduledAt=zonedTime(date,b.repeatTime,g.timezone);

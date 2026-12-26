@@ -3,7 +3,7 @@ import {Graph,required,today,plusDays,changedVersion,positive,finite} from '../.
 import {Data,Operation} from '../../common/types';
 import {listResult,filterRows} from '../../common/input';
 import {fieldSummary,buildEmployeeRoute} from './field';
-import {canSee,assertAccess,checkOperation,redact} from './access';
+import {canSee,assertAccess,checkOperation,redact,isManagerOrAdmin} from './access';
 import {masterRequest} from '../masters/masters.service';
 import {projectLeadCalculation,saveLead,syncFollowUp,syncProposalWithLead,stageOf,cadence,isValidGstin} from '../leads/leads.service';
 import {calculate,calculateProposal,effectivePrice,proposalSizing} from '../leads/calculations';
@@ -607,12 +607,27 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   const deliveryTask=g.create('tasks',{title:`PO Delivery · ${poCode} · ${vendor.name}`,dueDate,purchaseOrderId:po.id,vendorId:vendor.id,leadId:b.leadId||undefined,automatic:true,status:'todo',ownerId:g.actor.employeeId||g.actor.id});
   return g.update(po,{deliveryTaskId:deliveryTask.id},false);
  }
+ if(path==='/reminders'&&read){
+  let rows=permitted(g,'reminders');
+  if(q.entityType)rows=rows.filter(r=>r.entityType===q.entityType);
+  if(q.entityId)rows=rows.filter(r=>r.entityId===q.entityId);
+  if(q.status)rows=rows.filter(r=>r.status===q.status);
+  if(q.scheduledFrom)rows=rows.filter(r=>String(r.scheduledAt||r.createdAt||'').slice(0,10)>=String(q.scheduledFrom).slice(0,10));
+  if(q.scheduledTo)rows=rows.filter(r=>String(r.scheduledAt||r.createdAt||'').slice(0,10)<=String(q.scheduledTo).slice(0,10));
+  return listResult(rows,q);
+ }
  if(path==='/reminders'&&method==='POST'){get(g,b.entityType,b.entityId);return reminder(g,b);}
  if(path==='/reminders/{id}'&&read){
   const r=get(g,'reminders',p.id);
   return {...r,deliveries:g.list('notification-deliveries',r.id),jobs:g.list('jobs').filter(j=>j.payload?.reminderId===r.id).map(j=>({id:j.id,status:j.status,error:j.error,attempts:j.attempts}))};
  }
- if(root==='reminders'&&action==='cancel'){const r=get(g,'reminders',p.id);return g.update(r,{status:'cancelled',version:b.version});}
+ if(root==='reminders'&&action==='cancel'){
+  const r=get(g,'reminders',p.id);
+  for(const j of g.list('jobs').filter(j=>j.type==='reminder'&&j.payload?.reminderId===r.id&&j.status==='queued')){
+   g.update(j,{status:'cancelled'},false);
+  }
+  return g.update(r,{status:'cancelled',version:b.version});
+ }
  if(root==='announcements'&&p.id){
   if(action==='publish')return publish(g,p.id,b);
   const a=get(g,'announcements',p.id);
@@ -630,12 +645,18 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   if(action==='remind-unread'){g.admin();return queue(g,'remind-unread',{announcementId:a.id,...b});}
  }
  if(root==='comments'&&!p.id&&read){
-  const rows=permitted(g,'comments').map(comment=>({...comment,reactions:g.list('reactions',comment.id)}));
+  let rows=permitted(g,'comments');
+  if(q.entityType)rows=rows.filter(c=>c.entityType===q.entityType);
+  if(q.entityId)rows=rows.filter(c=>c.entityId===q.entityId);
+  if(q.internal==='true'||q.internal===true)rows=rows.filter(c=>c.internal===true);
+  else if(q.internal==='false'||q.internal===false)rows=rows.filter(c=>!c.internal);
+  rows=rows.map(comment=>({...comment,reactions:g.list('reactions',comment.id)}));
   return listResult(rows,q);
  }
  if(root==='comments'&&p.id){
   const c=get(g,'comments',p.id);
   if(action==='pin'){
+   if(!isManagerOrAdmin(g.actor.roleCode))throw new ForbiddenException('Only managers and admins can pin comments');
    if(typeof b.pinned!=='boolean')throw new BadRequestException('Pinned state is required');
    return g.update(c,{pinned:b.pinned,version:b.version});
   }
@@ -644,13 +665,56 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
    if(method==='DELETE'){if(existing)g.remove(existing);return {removed:true};}
    return existing||g.create('reactions',{code},c.id);
   }
+  if(method==='PATCH'&&b.internal===true&&!isManagerOrAdmin(g.actor.roleCode)){
+   throw new ForbiddenException('Only managers and admins can mark internal notes');
+  }
  }
  if(root==='comments'&&method==='POST'&&!p.id||root==='notes'&&method==='POST'&&!p.id){
   const isStandaloneNote=root==='notes'&&(!b.entityType||b.entityType==='general');
-  if(!isStandaloneNote)get(g,b.entityType,b.entityId);
+  const parent=!isStandaloneNote?get(g,b.entityType,b.entityId):null;
+  if(b.internal===true&&!isManagerOrAdmin(g.actor.roleCode))throw new ForbiddenException('Only managers and admins can create internal notes');
   if(!b.text&&!b.attachmentIds?.length&&!b.voiceFileId)throw new BadRequestException('Text or attachment required');
-  if(root==='comments'&&b.parentCommentId){const parent=get(g,'comments',b.parentCommentId);if(parent.entityType!==b.entityType||parent.entityId!==b.entityId)throw new BadRequestException('Reply must belong to the same record as its parent comment');}
-  return g.create(root,{...b,entityType:isStandaloneNote?'general':b.entityType,entityId:isStandaloneNote?(b.entityId||'general'):b.entityId,ownerId:g.actor.employeeId||g.actor.id},isStandaloneNote?'general':b.entityId);
+  let parentComment:Data|null=null;
+  if(root==='comments'&&b.parentCommentId){parentComment=get(g,'comments',b.parentCommentId);if(parentComment.entityType!==b.entityType||parentComment.entityId!==b.entityId)throw new BadRequestException('Reply must belong to the same record as its parent comment');}
+  const activeEmps=g.list('employees').filter(e=>e.active!==false);
+  const roleById=new Map(g.list('roles').map(r=>[r.id,String(r.code||r.name||'')]));
+  const isEmpManagerOrAdmin=(emp:Data)=>isManagerOrAdmin(emp.roleCode||roleById.get(emp.roleId));
+  const rawMentions=Array.isArray(b.mentionedUserIds)?b.mentionedUserIds:[];
+  const mentionedIds=new Set<string>();
+  for(const mid of rawMentions){
+   const emp=activeEmps.find(e=>e.id===mid||e.userId===mid);
+   if(emp)mentionedIds.add(emp.id);
+  }
+  if(root==='comments'&&typeof b.text==='string'&&b.text.includes('@')){
+   const lowerText=b.text.toLowerCase();
+   for(const emp of activeEmps){
+    const name=String(emp.fullName||'').trim();
+    if(name.length>=2&&lowerText.includes(`@${name.toLowerCase()}`))mentionedIds.add(emp.id);
+   }
+  }
+  const created=g.create(root,{...b,authorName:g.actor.fullName,entityType:isStandaloneNote?'general':b.entityType,entityId:isStandaloneNote?(b.entityId||'general'):b.entityId,...(root==='comments'?{mentionedUserIds:[...mentionedIds]}:{}),ownerId:g.actor.employeeId||g.actor.id},isStandaloneNote?'general':b.entityId);
+  if(root==='comments'&&parent){
+   const selfIds=new Set([g.actor.id,g.actor.employeeId].filter(Boolean));
+   const parentLabel=parent.title||parent.companyName||parent.code||b.entityType;
+   const snippet=String(b.text||'Shared an attachment').replace(/\*\*/g,'').trim().slice(0,140);
+   const notified=new Set<string>();
+   for(const empId of mentionedIds){
+    const emp=activeEmps.find(e=>e.id===empId);
+    if(!emp||selfIds.has(emp.id)||(emp.userId&&selfIds.has(emp.userId)))continue;
+    if(b.internal===true&&!isEmpManagerOrAdmin(emp))continue;
+    notified.add(emp.id);
+    g.create('notifications',{title:`${g.actor.fullName} mentioned you`,message:`${parentLabel}: ${snippet}`,recipientIds:[emp.id],entityType:b.entityType,entityId:b.entityId,commentId:created.id,notificationType:'mention',ownerId:emp.id});
+   }
+   if(parentComment){
+    const replyEmp=activeEmps.find(e=>e.id===parentComment!.ownerId||e.userId===parentComment!.createdBy);
+    if(replyEmp&&!selfIds.has(replyEmp.id)&&(!replyEmp.userId||!selfIds.has(replyEmp.userId))&&!notified.has(replyEmp.id)){
+     if(!(b.internal===true&&!isEmpManagerOrAdmin(replyEmp))){
+      g.create('notifications',{title:`${g.actor.fullName} replied to your comment`,message:`${parentLabel}: ${snippet}`,recipientIds:[replyEmp.id],entityType:b.entityType,entityId:b.entityId,commentId:created.id,notificationType:'comment-reply',ownerId:replyEmp.id});
+     }
+    }
+   }
+  }
+  return created;
  }
  if(path==='/notifications/{id}/read'){const r=get(g,'notifications',p.id);return g.update(r,{readAt:new Date().toISOString()},false);}
  if(root==='trash'){

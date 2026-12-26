@@ -852,3 +852,134 @@ test('modules 14-24 fixes: input schemas, announcement read RBAC & cancel-schedu
  assert.equal(custStock.length,1);
  assert.equal(custStock[0].quantity,3);
 });
+
+test('CR-29 & CR-30: internal notes RBAC, @mention and reply notifications, Expo push dispatch, reminder title/cancel/filters',async()=>{
+ const {execute}=await import('../src/modules/workflows/engine');
+ const {sendExpoPushMessages}=await import('../src/modules/notifications/expo-push.service');
+ const {g}=fixture();
+ const op=(path:string,method:string)=>({path:'/api/v1'+path,method,fields:'',response:'',access:'',module:'Comments'});
+ const mgrRole=g.create('roles',{code:'Manager',name:'Manager',permissions:[{moduleCode:'tasks',actions:['read','write'],scope:'all'},{moduleCode:'comments',actions:['read','write'],scope:'all'},{moduleCode:'notes',actions:['read','write'],scope:'all'},{moduleCode:'reminders',actions:['read','write'],scope:'all'}]});
+ const memRole=g.create('roles',{code:'Member',name:'Member',permissions:[{moduleCode:'tasks',actions:['read','write'],scope:'all'},{moduleCode:'comments',actions:['read','write'],scope:'all'},{moduleCode:'notes',actions:['read','write'],scope:'all'},{moduleCode:'reminders',actions:['read','write'],scope:'all'}]});
+ const mgrEmp=g.create('employees',{fullName:'Priya Manager',roleId:mgrRole.id,roleCode:'Manager',userId:'u-mgr'});
+ const memEmp=g.create('employees',{fullName:'Ravi Member',roleId:memRole.id,roleCode:'Member',userId:'u-mem'});
+ const task=g.create('tasks',{title:'Boiler inspection',ownerId:memEmp.id,assigneeIds:[memEmp.id],status:'todo',dueDate:'2026-12-30'});
+
+ // 1. Admin creates an internal comment mentioning BOTH Ravi (Member) and Priya (Manager) -> only Priya gets notified
+ const intCmt=execute(g,op('/comments','POST'),{},{entityType:'tasks',entityId:task.id,text:'Internal check @Ravi Member @Priya Manager',internal:true,mentionedUserIds:[memEmp.id,mgrEmp.id]},{});
+ assert.equal(intCmt.internal,true);
+ const intNotifs=g.list('notifications').filter((n:any)=>n.commentId===intCmt.id);
+ assert.equal(intNotifs.length,1);
+ assert.deepEqual(intNotifs[0].recipientIds,[mgrEmp.id]);
+
+ // 2. Member cannot see internal comment or create internal comment/note
+ const origActor=g.actor;
+ g.actor={id:'u-mem',organizationId:'org',employeeId:memEmp.id,roleCode:'Member',fullName:'Ravi Member'};
+ const memVisible=execute(g,op('/comments','GET'),{},{},{entityType:'tasks',entityId:task.id});
+ assert.equal(memVisible.data.length,0);
+ assert.throws(()=>execute(g,op('/comments','POST'),{},{entityType:'tasks',entityId:task.id,text:'Sneaky internal',internal:true},{}),/managers and admins/);
+ assert.throws(()=>execute(g,op('/notes','POST'),{},{entityType:'tasks',entityId:task.id,text:'Sneaky note',internal:true},{}),/managers and admins/);
+ assert.throws(()=>execute(g,op('/reminders','POST'),{},{entityType:'tasks',entityId:task.id,recipientIds:[mgrEmp.id],channels:['App'],message:'Ping',scheduleType:'now'},{}),/managers and admins/);
+
+ // 3. Public comment & reply notifications
+ g.actor=origActor;
+ const pubCmt=execute(g,op('/comments','POST'),{},{entityType:'tasks',entityId:task.id,text:'Hello @Ravi Member please upload photos',internal:false},{});
+ assert.ok(g.list('notifications').some((n:any)=>n.commentId===pubCmt.id&&n.recipientIds.includes(memEmp.id)&&n.notificationType==='mention'));
+ g.actor={id:'u-mem',organizationId:'org',employeeId:memEmp.id,roleCode:'Member',fullName:'Ravi Member'};
+ const reply=execute(g,op('/comments','POST'),{},{entityType:'tasks',entityId:task.id,text:'On it!',parentCommentId:pubCmt.id},{});
+ assert.ok(g.list('comments').some((c:any)=>c.id===reply.id));
+ // Parent author is Admin (ownerId=null/createdBy=origActor.id); verify reply created cleanly
+ assert.equal(reply.parentCommentId,pubCmt.id);
+
+ // 4. Reminder stores descriptive title, filters by entityType/entityId, and cancels queued job
+ g.actor=origActor;
+ const rem=execute(g,op('/reminders','POST'),{},{entityType:'tasks',entityId:task.id,recipientIds:[memEmp.id],channels:['App'],message:'Please finish today',scheduleType:'once',scheduledAt:new Date(Date.now()+3600000).toISOString()},{});
+ assert.equal(rem.title,'Reminder · Boiler inspection');
+ assert.equal(rem.createdByName,origActor.fullName);
+ const filtered=execute(g,op('/reminders','GET'),{},{},{entityType:'tasks',entityId:task.id,status:'scheduled'});
+ assert.equal(filtered.data.length,1);
+ const queuedJob=g.list('jobs').find((j:any)=>j.payload?.reminderId===rem.id);
+ assert.equal(queuedJob?.status,'queued');
+ execute(g,op('/reminders/{id}/cancel','POST'),{id:rem.id},{version:rem.version},{});
+ assert.equal(g.get('jobs',queuedJob!.id).status,'cancelled');
+
+ // 5. Expo push sends to registered push-tokens matching employeeId & counts tickets
+ const sentBodies:any[]=[];
+ const fakeDb={resource:{findMany:async()=>[{ownerId:'u-mem',data:{token:'ExponentPushToken[xxxxxxxxxxxxxxxxxxxx]',userId:'u-mem',employeeId:memEmp.id,platform:'android'}}]}};
+ const pushResult=await sendExpoPushMessages(fakeDb,'org',[{title:rem.title,body:'Please finish today',recipientIds:[memEmp.id],data:{entityType:'tasks',entityId:task.id}}],(async(_url:any,init:any)=>{
+  sentBodies.push(JSON.parse(init.body));
+  return {ok:true,json:async()=>({data:[{status:'ok'}]})};
+ }) as any);
+ assert.equal(pushResult.sent,1);
+ assert.equal(pushResult.failed,0);
+ assert.equal(sentBodies[0][0].to,'ExponentPushToken[xxxxxxxxxxxxxxxxxxxx]');
+ assert.equal(sentBodies[0][0].title,'Reminder · Boiler inspection');
+});
+
+test('System Activity: /activity/{id} returns single entry, roleCode/search/actorId expansion work, and exports log auditEvent',async()=>{
+ const {DispatcherService}=await import('../src/common/dispatcher.service');
+ const {StoreService}=await import('../src/database/store.service');
+ const {g}=fixture();
+ const mgrRole=g.create('roles',{code:'Manager',name:'Manager',permissions:[{moduleCode:'activity',actions:['read','approve'],scope:'all'}]});
+ const emp1=g.create('employees',{fullName:'Asha Rao',roleId:mgrRole.id,roleCode:'Manager',userId:'u-asha'});
+ const emp2=g.create('employees',{fullName:'Bala Singh',roleCode:'Member',userId:'u-bala'});
+ const auditRows:any[]=[
+  {id:'ev-1',organizationId:'org',actorId:'u-asha',moduleCode:'leads',actionCode:'update',entityId:'lead-1',changes:{before:{phone:'111'},after:{phone:'222',passwordHash:'secret'}},createdAt:new Date('2026-12-26T05:00:00Z')},
+  {id:'ev-2',organizationId:'org',actorId:'u-bala',moduleCode:'tasks',actionCode:'create',entityId:'task-1',changes:{title:'Follow up'},createdAt:new Date('2026-12-26T06:00:00Z')},
+ ];
+ const resources:any[]=g.rows.map(r=>({id:r.id,organizationId:'org',kind:r.kind,code:r.code||null,parentId:r.parentId||null,ownerId:r.ownerId||null,version:r.version||1,active:r.active!==false,deletedAt:null,createdAt:new Date(),updatedAt:new Date(),createdBy:'sys',updatedBy:'sys',data:r}));
+ const fakeDb:any={
+  organization:{findUnique:async()=>({id:'org',timezone:'Asia/Kolkata'}),findUniqueOrThrow:async()=>({id:'org',timezone:'Asia/Kolkata'})},
+  user:{findMany:async()=>[{id:'u-asha',roleCode:'Manager',employeeId:emp1.id},{id:'u-bala',roleCode:'Member',employeeId:emp2.id}]},
+  resource:{
+   findMany:async(q:any)=>resources.filter(r=>(!q?.where?.kind||q.where.kind===r.kind||(Array.isArray(q.where.kind?.in)&&q.where.kind.in.includes(r.kind)))&&!r.deletedAt),
+   create:async(args:any)=>{const row={...args.data,id:args.data.id||'res-'+Math.random().toString(36).slice(2),createdAt:new Date(),updatedAt:new Date()};resources.push(row);return row;},
+   upsert:async(args:any)=>{const idx=resources.findIndex(r=>r.id===args.where.id);if(idx>=0){resources[idx]={...resources[idx],...args.update};return resources[idx];}resources.push(args.create);return args.create;},
+   update:async(args:any)=>{const idx=resources.findIndex(r=>r.id===args.where.id);if(idx>=0)resources[idx]={...resources[idx],...args.data};return resources[idx];},
+  },
+  auditEvent:{
+   findMany:async(q:any)=>auditRows.filter(e=>{
+    const w=q?.where||{};
+    if(w.id&&e.id!==w.id)return false;
+    if(typeof w.actorId==='string'&&e.actorId!==w.actorId)return false;
+    if(w.actorId?.in&&!w.actorId.in.includes(e.actorId))return false;
+    if(w.moduleCode&&e.moduleCode!==w.moduleCode)return false;
+    if(w.actionCode&&e.actionCode!==w.actionCode)return false;
+    return true;
+   }),
+   createMany:async(args:any)=>{for(const d of args.data)auditRows.push({...d,id:'ev-new-'+auditRows.length,createdAt:new Date()});},
+   create:async(args:any)=>{auditRows.push({...args.data,id:'ev-new-'+auditRows.length,createdAt:new Date()});},
+  },
+  $queryRaw:async()=>[],
+  $transaction:async(fn:any)=>fn(fakeDb),
+ };
+ const store=new StoreService(fakeDb);
+ const auth:any={authenticate:async()=>{},getSignInSettings:async()=>({allowedDomains:['clearenergy.in']})};
+ const dispatcher=new DispatcherService(auth,store,fakeDb);
+ const adminReq=(query:any={},params:any={},body:any={})=>({actor:{id:'u-admin',organizationId:'org',employeeId:null,roleCode:'Admin',fullName:'Admin'},headers:{},query,params,body});
+
+ // 1. GET /activity/{id} returns single redacted entry
+ const single=await dispatcher.handle({module:'Audit',method:'GET',path:'/api/v1/activity/{id}',fields:'',response:'',access:''},adminReq({},{id:'ev-1'}),{setHeader:()=>{},status:()=>{}});
+ assert.equal(single.data.id,'ev-1');
+ assert.equal(single.data.changes.after.phone,'222');
+ assert.equal(single.data.changes.after.passwordHash,undefined);
+
+ // 2. actorId passed as employeeId expands to linked userId
+ const byEmp=await dispatcher.handle({module:'Audit',method:'GET',path:'/api/v1/activity',fields:'',response:'',access:''},adminReq({actorId:emp1.id}),{setHeader:()=>{},status:()=>{}});
+ assert.equal(byEmp.data.length,1);
+ assert.equal(byEmp.data[0].id,'ev-1');
+
+ // 3. roleCode & search filters work
+ const byRole=await dispatcher.handle({module:'Audit',method:'GET',path:'/api/v1/activity',fields:'',response:'',access:''},adminReq({roleCode:'Member'}),{setHeader:()=>{},status:()=>{}});
+ assert.equal(byRole.data.length,1);
+ assert.equal(byRole.data[0].id,'ev-2');
+
+ const bySearch=await dispatcher.handle({module:'Audit',method:'GET',path:'/api/v1/activity',fields:'',response:'',access:''},adminReq({search:'Asha'}),{setHeader:()=>{},status:()=>{}});
+ assert.equal(bySearch.data.length,1);
+ assert.equal(bySearch.data[0].id,'ev-1');
+
+ // 4. POST /activity/export records an export auditEvent
+ const beforeCount=auditRows.length;
+ await dispatcher.handle({module:'Audit',method:'POST',path:'/api/v1/activity/export',fields:'Export',response:'',access:''},adminReq({},{},{format:'csv',filters:{roleCode:'Manager'}}),{setHeader:()=>{},status:()=>{}});
+ assert.ok(auditRows.length>beforeCount);
+ assert.ok(auditRows.some((e:any)=>e.actionCode==='export'&&e.moduleCode==='activity'));
+});

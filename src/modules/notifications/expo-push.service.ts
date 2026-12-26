@@ -108,8 +108,8 @@ export async function sendExpoPushMessages(
   organizationId: string,
   items: ExpoPushItem[],
   fetchImpl: typeof fetch = fetch,
-): Promise<{ sent: number }> {
-  if (!items.length || !db?.resource?.findMany) return { sent: 0 };
+): Promise<{ sent: number; failed: number }> {
+  if (!items.length || !db?.resource?.findMany) return { sent: 0, failed: 0 };
   try {
     const rows = await db.resource.findMany({
       where: {
@@ -120,7 +120,7 @@ export async function sendExpoPushMessages(
       },
       select: { ownerId: true, data: true },
     });
-    if (!rows.length) return { sent: 0 };
+    if (!rows.length) return { sent: 0, failed: 0 };
 
     const messages: Array<Record<string, unknown>> = [];
     for (const item of items) {
@@ -146,21 +146,41 @@ export async function sendExpoPushMessages(
       }
     }
 
-    if (!messages.length) return { sent: 0 };
+    if (!messages.length) return { sent: 0, failed: 0 };
+    let sent = 0;
+    let failed = 0;
     for (let i = 0; i < messages.length; i += 100) {
       const chunk = messages.slice(i, i + 100);
-      await fetchImpl(EXPO_PUSH_URL, {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(chunk),
-        signal: AbortSignal.timeout(5000),
-      }).catch(() => {});
+      try {
+        const res = await fetchImpl(EXPO_PUSH_URL, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(chunk),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!res || res.ok === false) {
+          failed += chunk.length;
+          continue;
+        }
+        const payload = await res.json?.().catch(() => null);
+        const tickets = Array.isArray(payload?.data) ? payload.data : null;
+        if (tickets) {
+          for (const ticket of tickets) {
+            if (ticket?.status === 'error') failed += 1;
+            else sent += 1;
+          }
+        } else {
+          sent += chunk.length;
+        }
+      } catch {
+        failed += chunk.length;
+      }
     }
-    return { sent: messages.length };
+    return { sent, failed };
   } catch {
-    return { sent: 0 };
+    return { sent: 0, failed: 0 };
   }
 }

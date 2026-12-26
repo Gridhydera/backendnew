@@ -2,6 +2,7 @@ import {ForbiddenException} from '@nestjs/common';
 import {Graph} from '../../common/graph';
 import {RecordRow,Operation} from '../../common/types';
 const settingsRoots=['masters','roles','settings','price-bases','priority-rules','follow-up-rules','offices','warehouses','reporting-timings','holidays','notification-templates','document-templates'];
+export const isManagerOrAdmin=(roleCode?:string|null)=>['admin','manager'].includes(String(roleCode||'').toLowerCase());
 const moduleForKind=(kind:string)=>kind.startsWith('master:')?'masters':['visits','locations'].includes(kind)?'field':kind==='leave-requests'?'leave':kind==='inventory-movements'?'inventory':kind==='comp-off-claims'?'comp-off':kind;
 export function checkOperation(g:Graph,op:Operation){
  const path=op.path.toLowerCase();
@@ -55,6 +56,7 @@ export function canSee(g:Graph,r:RecordRow,seen=new Set<string>()):boolean{
  if(!permission||!permission.actions?.includes('read')||!['own','team','all'].includes(permission.scope))return false;
  if(seen.has(r.id))return false;seen.add(r.id);
  if(r.kind==='announcements')return r.status==='published'&&(r.audienceType==='all'||r.audienceUserIds?.includes(g.actor.id)||r.audienceUserIds?.includes(g.actor.employeeId)||r.audienceRoleIds?.includes(cache.role?.id)||r.audienceOfficeIds?.includes(cache.officeId));
+ if((r.kind==='comments'||r.kind==='notes')&&r.internal===true&&!isManagerOrAdmin(g.actor.roleCode))return false;
  if(['settings','roles'].includes(r.kind))return false;
  if(permission.scope==='all')return true;
  const mine=permission.scope==='team'?getTeamIds(g,cache):new Set([g.actor.id,g.actor.employeeId].filter(Boolean));

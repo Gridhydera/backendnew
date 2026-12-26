@@ -1,4 +1,4 @@
-import { Injectable, Inject, BadRequestException, ForbiddenException, ServiceUnavailableException, NotImplementedException } from '@nestjs/common';
+import { Injectable, Inject, Optional, forwardRef, BadRequestException, ForbiddenException, ServiceUnavailableException, NotImplementedException } from '@nestjs/common';
 import { StoreService } from '../database/store.service';
 import { PrismaService } from '../database/prisma.service';
 import { hashToken, passwordHash, isAllowedEmailDomain } from '../modules/auth/auth.service';
@@ -24,6 +24,8 @@ import { encrypt, decrypt } from '../modules/workflows/secrets';
 import { sendProvider } from '../modules/workflows/provider';
 import { runReport } from '../modules/workflows/reports';
 import { exportFormattedReport } from '../modules/workflows/report-export';
+import { JobsService } from '../modules/workflows/jobs.service';
+import { ExpoPushItem, sendExpoPushMessages } from '../modules/notifications/expo-push.service';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import catalogue from '../../docs/Grid-Backend-API-Catalog.json';
@@ -91,7 +93,8 @@ function kindsForOperation(route: string, method: string, masterType?: string): 
   if (route === '/notifications' && method === 'GET') return ['roles', 'employees', 'notifications'];
   if (route === '/holidays' && method === 'GET') return ['roles', 'holidays'];
   if (route === '/reporting-timings' && method === 'GET') return ['roles', 'employees', 'offices', 'reporting-timings'];
-  if (route === '/activity' && method === 'GET') return ['roles', 'employees'];
+  if ((route === '/activity' || route === '/activity/{id}') && method === 'GET') return ['roles', 'employees'];
+  if (route === '/activity/export' && method === 'POST') return ['roles', 'employees'];
   return null;
 }
 
@@ -212,7 +215,7 @@ export function validateEmployeeHierarchy(g: Graph, employeeId: string | null, b
 
 @Injectable()
 export class DispatcherService {
-  constructor(@Inject(AuthService) private auth: AuthService, @Inject(StoreService) private store: StoreService, @Inject(PrismaService) private db: PrismaService) { }
+  constructor(@Inject(AuthService) private auth: AuthService, @Inject(StoreService) private store: StoreService, @Inject(PrismaService) private db: PrismaService, @Optional() @Inject(forwardRef(() => JobsService)) private jobs?: JobsService) { }
   async handle(op: Operation, req: any, res: any) {
     const route = op.path.slice(7);
     if (route === '/health/live') return { status: 'ok' };
@@ -376,7 +379,7 @@ export class DispatcherService {
         if (route === '/settings/history') { g.admin(); where.moduleCode = 'settings'; }
         if (route === '/reporting-timings/history') where.moduleCode = 'reporting-timings';
         if (route.startsWith('/activity')) g.approval('activity');
-        const filterSrc = route.endsWith('/export') ? { ...q, ...(b.filters || {}), fromDate: b.fromDate || b.date || q.fromDate || (b.filters as any)?.fromDate, toDate: b.toDate || b.date || q.toDate || (b.filters as any)?.toDate, officeId: b.officeId || q.officeId || (b.filters as any)?.officeId, actorId: b.actorId || q.actorId || (b.filters as any)?.actorId, moduleCode: b.moduleCode || q.moduleCode || (b.filters as any)?.moduleCode, actionCode: b.actionCode || q.actionCode || (b.filters as any)?.actionCode, entityId: b.entityId || q.entityId || (b.filters as any)?.entityId, sortOrder: b.sortOrder || q.sortOrder } : q;
+        const filterSrc = route.endsWith('/export') ? { ...q, ...(b.filters || {}), fromDate: b.fromDate || b.date || q.fromDate || (b.filters as any)?.fromDate, toDate: b.toDate || b.date || q.toDate || (b.filters as any)?.toDate, officeId: b.officeId || q.officeId || (b.filters as any)?.officeId, actorId: b.actorId || q.actorId || (b.filters as any)?.actorId, roleCode: b.roleCode || q.roleCode || (b.filters as any)?.roleCode, search: b.search || q.search || (b.filters as any)?.search, moduleCode: b.moduleCode || q.moduleCode || (b.filters as any)?.moduleCode, actionCode: b.actionCode || q.actionCode || (b.filters as any)?.actionCode, entityId: b.entityId || q.entityId || (b.filters as any)?.entityId, sortOrder: b.sortOrder || q.sortOrder } : q;
         const fromDate = filterSrc.fromDate ? String(filterSrc.fromDate) : '';
         const toDate = filterSrc.toDate ? String(filterSrc.toDate) : '';
         if (fromDate && !/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) throw new BadRequestException('Invalid fromDate');
@@ -387,32 +390,67 @@ export class DispatcherService {
           if (fromDate) where.createdAt.gte = new Date(zonedTime(fromDate, '00:00', g.timezone));
           if (toDate) where.createdAt.lt = new Date(zonedTime(plusDays(toDate, 1), '00:00', g.timezone));
         }
+        const allEmps = g.list('employees');
+        const expandActorIds = (id: string): string[] => {
+          const matched = allEmps.filter((e: any) => e.id === id || e.userId === id);
+          const ids = new Set<string>([id]);
+          for (const emp of matched) { if (emp.id) ids.add(emp.id); if (emp.userId) ids.add(emp.userId); }
+          return [...ids];
+        };
         let allowedActorIds: string[] | null = null;
         if (filterSrc.officeId) {
-          const officeEmpIds = g.list('employees').filter(e => e.officeId === filterSrc.officeId).map(e => e.id);
+          const officeEmpIds = allEmps.filter(e => e.officeId === filterSrc.officeId).map(e => e.id);
           const linkedUsers = officeEmpIds.length && g.transaction?.user?.findMany
             ? await g.transaction.user.findMany({ where: { organizationId: g.actor.organizationId, employeeId: { in: officeEmpIds } }, select: { id: true } })
             : [];
           allowedActorIds = [...new Set([...officeEmpIds, ...linkedUsers.map((u: any) => u.id)])];
         }
-        const requestedActor = filterSrc.actorId || p.employeeId;
-        if (allowedActorIds !== null) {
-          if (requestedActor) {
-            where.actorId = allowedActorIds.includes(requestedActor) ? requestedActor : '__no_matching_actor__';
-          } else {
-            where.actorId = { in: allowedActorIds.length ? allowedActorIds : ['__no_matching_actor__'] };
+        if (filterSrc.roleCode && String(filterSrc.roleCode).toLowerCase() !== 'all') {
+          const roleNorm = String(filterSrc.roleCode).trim().toLowerCase();
+          const roleRows = g.list('roles');
+          const roleById = new Map(roleRows.map((r: any) => [r.id, String(r.code || r.name || '').toLowerCase()]));
+          const roleEmps = allEmps.filter((e: any) => String(e.roleCode || roleById.get(e.roleId) || '').toLowerCase() === roleNorm);
+          const roleIds = new Set<string>();
+          for (const emp of roleEmps) { if (emp.id) roleIds.add(emp.id); if (emp.userId) roleIds.add(emp.userId); }
+          if (g.transaction?.user?.findMany) {
+            const roleUsers = await g.transaction.user.findMany({ where: { organizationId: g.actor.organizationId }, select: { id: true, roleCode: true } });
+            for (const u of roleUsers) if (String(u.roleCode || '').toLowerCase() === roleNorm) roleIds.add(u.id);
           }
-        } else if (requestedActor) {
-          where.actorId = requestedActor;
+          allowedActorIds = allowedActorIds === null ? [...roleIds] : allowedActorIds.filter(id => roleIds.has(id));
         }
-        if (filterSrc.moduleCode) where.moduleCode = filterSrc.moduleCode;
-        if (filterSrc.actionCode) where.actionCode = filterSrc.actionCode;
+        const requestedActor = filterSrc.actorId || p.employeeId;
+        if (requestedActor) {
+          const expanded = expandActorIds(String(requestedActor));
+          const finalIds = allowedActorIds !== null ? expanded.filter(id => allowedActorIds!.includes(id)) : expanded;
+          where.actorId = finalIds.length === 1 ? finalIds[0] : { in: finalIds.length ? finalIds : ['__no_matching_actor__'] };
+        } else if (allowedActorIds !== null) {
+          where.actorId = { in: allowedActorIds.length ? allowedActorIds : ['__no_matching_actor__'] };
+        }
+        if (filterSrc.moduleCode && String(filterSrc.moduleCode) !== 'All') where.moduleCode = filterSrc.moduleCode;
+        if (filterSrc.actionCode && String(filterSrc.actionCode) !== 'All') where.actionCode = filterSrc.actionCode;
         if (filterSrc.entityId) where.entityId = filterSrc.entityId;
         if (p.id && route === '/activity/{id}') where.id = p.id;
         let rows = await g.transaction.auditEvent.findMany({ where, orderBy: { createdAt: filterSrc.sortOrder === 'asc' ? 'asc' : 'desc' }, take: 10000 });
-        if (route === '/reporting-timings/history') rows = rows.filter((e: any) => { const employee = g.list('employees').find(x => x.id === (e.changes as Data)?.employeeId); return e.actionCode === 'timing-change' && !!employee && canSee(g, employee); });
+        if (route === '/reporting-timings/history') rows = rows.filter((e: any) => { const employee = allEmps.find(x => x.id === (e.changes as Data)?.employeeId); return e.actionCode === 'timing-change' && !!employee && canSee(g, employee); });
+        if (filterSrc.search && String(filterSrc.search).trim()) {
+          const qLower = String(filterSrc.search).trim().toLowerCase();
+          const nameById = new Map<string, string>();
+          for (const emp of allEmps) {
+            if (emp.id) nameById.set(emp.id, String(emp.fullName || emp.name || ''));
+            if (emp.userId) nameById.set(emp.userId, String(emp.fullName || emp.name || ''));
+          }
+          rows = rows.filter((e: any) => `${nameById.get(e.actorId) || e.actorId || ''} ${e.moduleCode || ''} ${e.actionCode || ''} ${e.entityId || ''} ${JSON.stringify(e.changes || {})}`.toLowerCase().includes(qLower));
+        }
         const sanitizedRows = redact(g, rows);
-        result = route.endsWith('/export') ? await exportFile(g, 'Activity', sanitizedRows, b.format) : listResult(sanitizedRows, { ...q, ...filterSrc, officeId: undefined });
+        if (p.id && route === '/activity/{id}') {
+          if (!sanitizedRows.length) throw new BadRequestException('Activity entry not found');
+          result = sanitizedRows[0];
+        } else if (route.endsWith('/export')) {
+          g.events.push({ moduleCode: 'activity', actionCode: 'export', entityId: null, changes: { format: b.format || 'csv', rowCount: sanitizedRows.length, filters: { fromDate: fromDate || undefined, toDate: toDate || undefined, actorId: requestedActor || undefined, roleCode: filterSrc.roleCode || undefined, moduleCode: filterSrc.moduleCode || undefined, actionCode: filterSrc.actionCode || undefined, officeId: filterSrc.officeId || undefined, search: filterSrc.search || undefined } } });
+          result = await exportFile(g, 'Activity', sanitizedRows, b.format);
+        } else {
+          result = listResult(sanitizedRows, { ...q, ...filterSrc, officeId: undefined, roleCode: undefined, search: undefined });
+        }
       } else if (route === '/reports') result = definitions.filter(x => x.no !== 17 || g.actor.roleCode === 'Admin').map(x => ({ id: String(x.no), name: x.title, description: x.sub }));
       else if (route.startsWith('/reports/')) {
         const def = definitions.find(x => String(x.no) === p.reportId); if (!def) throw new BadRequestException('Unknown report');
@@ -811,7 +849,32 @@ export class DispatcherService {
           }
           validateEmployeeHierarchy(g, p.id, b, existing);
         }
+        const beforeNotifIds = op.method !== 'GET' ? new Set(g.list('notifications').map((n: any) => n.id)) : null;
         result = await execute(g, op, p, b, q);
+        if (beforeNotifIds) {
+          const pushItems: ExpoPushItem[] = [];
+          for (const row of g.rows) {
+            if (g.dirty.has(row.id) && row.kind === 'notifications' && !row.deletedAt && !beforeNotifIds.has(row.id) && Array.isArray(row.recipientIds) && row.recipientIds.length) {
+              pushItems.push({
+                title: row.title || 'Grid notification',
+                body: String(row.message || '').replace(/\*\*/g, '').trim(),
+                recipientIds: row.recipientIds,
+                data: {
+                  entityType: row.entityType,
+                  entityId: row.entityId,
+                  ...(row.commentId ? { commentId: row.commentId } : {}),
+                  ...(row.notificationType ? { notificationType: row.notificationType } : {}),
+                },
+              });
+            }
+          }
+          if (pushItems.length) {
+            setImmediate(() => { void sendExpoPushMessages(this.db, g.actor.organizationId, pushItems); });
+          }
+          if (route === '/reminders' && op.method === 'POST' && b.scheduleType === 'now' && this.jobs) {
+            setImmediate(() => { void this.jobs!.tick(); });
+          }
+        }
       }
       if (op.method === 'GET' && (route.startsWith('/tasks') || route === '/trash' && q.kind === 'tasks')) {
         const rows = Array.isArray(result) ? result : Array.isArray(result?.data) ? result.data : result?.kind === 'tasks' ? [result] : [];
@@ -820,6 +883,10 @@ export class DispatcherService {
         const names = new Map(creators.map((user: any) => [user.id, user.fullName]));
         const decorate = (task: Data) => ({ ...task, createdByName: task.createdByName || names.get(task.createdBy) || (task.createdBy === g.actor.id ? g.actor.fullName : null) });
         if (Array.isArray(result)) result = result.map(decorate); else if (Array.isArray(result?.data)) result = { ...result, data: result.data.map(decorate) }; else if (result?.kind === 'tasks') result = decorate(result);
+      }
+      if (op.method === 'POST' && route.endsWith('/export') && !route.startsWith('/activity/')) {
+        const exportModule = route.split('/')[1] || 'system';
+        g.events.push({ moduleCode: exportModule, actionCode: 'export', entityId: p.id || null, changes: { format: b.format || 'csv', route } });
       }
       if (op.method === 'POST') {
         if (result?.kind === 'jobs') res.status(202);

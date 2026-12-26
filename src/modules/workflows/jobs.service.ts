@@ -7,6 +7,7 @@ import {decrypt} from './secrets';
 import {zonedTime} from '../../common/clock';
 import {today,plusDays} from '../../common/graph';
 import {publish} from './workflow.service';
+import {stageOf} from '../leads/leads.service';
 import {ExpoPushItem,sendExpoPushMessages} from '../notifications/expo-push.service';
 @Injectable()
 export class JobsService implements OnModuleInit,OnModuleDestroy{
@@ -68,7 +69,8 @@ export class JobsService implements OnModuleInit,OnModuleDestroy{
       if(root.status==='cancelled'||root.status==='stopped')return [];
       if(job.type==='reminder'){
        const parent=g.rows.find(x=>x.id===root.entityId&&x.kind===root.entityType);
-       if(parent&&(parent.deletedAt||parent.status==='done'||parent.status==='completed')){
+       const isClosedLead=parent&&root.entityType==='leads'&&parent.stageId&&stageOf(g,parent.stageId)?.closesLead;
+       if(parent&&(parent.deletedAt||parent.status==='done'||parent.status==='completed'||isClosedLead)){
         g.update(root,{status:'stopped'},false);return [];
        }
       }
@@ -106,8 +108,12 @@ export class JobsService implements OnModuleInit,OnModuleDestroy{
      });
      if(pushItems.length){void sendExpoPushMessages(this.db,org.id,pushItems);}
      for(const delivery of deliveries){
-      const providerId=await sendProvider(delivery.channel,delivery.recipient,delivery.title,delivery.message,delivery.config);
-      await this.store.run(actor,true,g=>g.update(g.get('notification-deliveries',delivery.id),{status:'accepted',providerMessageId:providerId},false));
+      try{
+       const providerId=await sendProvider(delivery.channel,delivery.recipient,delivery.title,delivery.message,delivery.config);
+       await this.store.run(actor,true,g=>g.update(g.get('notification-deliveries',delivery.id),{status:'accepted',providerMessageId:providerId},false));
+      }catch(channelErr:any){
+       await this.store.run(actor,true,g=>g.update(g.get('notification-deliveries',delivery.id),{status:'failed',error:String(channelErr?.message||channelErr).slice(0,200)},false));
+      }
      }
      await this.store.run(actor,true,g=>{
       const current=g.get('jobs',job.id);
@@ -119,7 +125,11 @@ export class JobsService implements OnModuleInit,OnModuleDestroy{
        g.create('jobs',{type:'reminder',payload:{reminderId:rem.id,scheduledAt:next},status:'queued',attempts:0,ownerId:rem.ownerId});
       }
       if(rem&&!['cancelled','stopped','scheduled'].includes(rem.status)){
-       const deliveries=g.list('notification-deliveries',rem.id);g.update(rem,{status:deliveries.some(d=>d.status==='accepted')?'accepted':'delivered',lastRunAt:new Date().toISOString()},false);
+       const dRows=g.list('notification-deliveries',rem.id);
+       const okCount=dRows.filter(d=>['accepted','delivered','read'].includes(d.status)).length;
+       const failCount=dRows.filter(d=>d.status==='failed').length;
+       const status=okCount&&failCount?'partial':dRows.some(d=>d.status==='accepted')?'accepted':okCount?'delivered':failCount?'blocked':rem.status;
+       g.update(rem,{status,lastRunAt:new Date().toISOString()},false);
       }
       g.update(current,{status:'completed',completedAt:new Date().toISOString()},false);
      });
