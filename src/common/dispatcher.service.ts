@@ -20,7 +20,8 @@ import { createTaskOnce } from '../modules/workflows/task-idempotency';
 import { assertAccess, canSee, redact, checkOperation } from '../modules/workflows/access';
 import { storedFile, uploadDirectory, exportFile, importPreview, importCommit } from '../modules/workflows/files';
 import { exportProposalDocument } from '../modules/proposals/proposal-export';
-import { encrypt } from '../modules/workflows/secrets';
+import { encrypt, decrypt } from '../modules/workflows/secrets';
+import { sendProvider } from '../modules/workflows/provider';
 import { runReport } from '../modules/workflows/reports';
 import { exportFormattedReport } from '../modules/workflows/report-export';
 import fs from 'node:fs/promises';
@@ -436,21 +437,94 @@ export class DispatcherService {
         const setting = g.setting('organisation');
         result = setting.id ? g.update(setting as any, b) : g.create('settings', { ...b, code: 'organisation' });
       } else if (route === '/settings/channels' && op.method === 'GET') {
-        g.admin(); result = { ...g.setting('channels'), configured: { Email: !!g.setting('channel-credentials:Email').encryptedCredentials, WhatsApp: !!g.setting('channel-credentials:WhatsApp').encryptedCredentials } };
+        g.admin();
+        const ch = g.setting('channels');
+        const emailCred = g.setting('channel-credentials:Email');
+        const waCred = g.setting('channel-credentials:WhatsApp');
+        const envSmtp = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+        const emailConfigured = Boolean(emailCred?.encryptedCredentials || emailCred?.secret || envSmtp);
+        const whatsappConfigured = Boolean(waCred?.encryptedCredentials || waCred?.secret);
+        result = {
+          ...ch,
+          configured: { Email: emailConfigured, WhatsApp: whatsappConfigured },
+          emailConfigured,
+          emailProvider: emailCred?.provider || ch?.emailProvider || (envSmtp ? 'smtp' : ''),
+          emailHost: emailCred?.host || ch?.emailHost || '',
+          emailPort: emailCred?.port || ch?.emailPort || '',
+          emailSecure: emailCred?.secure ?? ch?.emailSecure ?? true,
+          emailUser: emailCred?.user || ch?.emailUser || '',
+          whatsappConfigured,
+          whatsappPhoneNumberId: waCred?.phoneNumberId || ch?.whatsappPhoneNumberId || '',
+        };
       } else if (route.includes('/credentials')) {
         g.admin();
-        if (!['Email', 'WhatsApp'].includes(p.channel)) throw new BadRequestException('channel must be Email or WhatsApp');
+        const rawChannel = String(p.channel || '').toLowerCase();
+        const channelName = rawChannel === 'email' ? 'Email' : rawChannel === 'whatsapp' ? 'WhatsApp' : '';
+        if (!channelName) throw new BadRequestException('channel must be Email or WhatsApp');
         if (!b.credentialValues || typeof b.credentialValues !== 'object') throw new BadRequestException('credentialValues required');
-        if (p.channel === 'Email') required(b.credentialValues, 'host', 'from'); else required(b.credentialValues, 'apiVersion', 'phoneNumberId', 'token', 'templateName');
-        const section = 'channel-credentials:' + p.channel;
-        const existing = g.setting(section); const data = { code: section, provider: b.provider, encryptedCredentials: encrypt(b.credentialValues) };
-        if (existing.id) g.update(existing as any, data, false); else g.create('settings', data);
-        result = { configured: true, channel: p.channel };
+        const provider = String(b.provider || (channelName === 'Email' ? 'smtp' : 'whatsapp_cloud')).trim().toLowerCase();
+        const section = 'channel-credentials:' + channelName;
+        const existing = g.setting(section);
+        let existingSecret: any = {};
+        if (existing?.encryptedCredentials || existing?.secret) {
+          try { existingSecret = decrypt(existing.encryptedCredentials || existing.secret) || {}; } catch { existingSecret = {}; }
+        }
+        const channelsSetting = g.setting('channels');
+        if (channelName === 'Email') {
+          const isZoho = provider === 'zoho_mail' || provider === 'zoho';
+          const vals = b.credentialValues;
+          const host = String(vals.host || (isZoho ? 'smtp.zoho.in' : existingSecret.host || '')).trim();
+          const port = Number(vals.port || (isZoho ? 465 : existingSecret.port || 587));
+          const secure = vals.secure !== undefined ? Boolean(vals.secure) : port === 465;
+          const user = String(vals.user || vals.username || vals.email || existingSecret.user || '').trim();
+          const password = String(vals.password || vals.appPassword || existingSecret.password || '').trim();
+          const from = String(vals.from || vals.fromEmail || channelsSetting?.fromEmail || existingSecret.from || user || '').trim();
+          if (!host || !from) throw new BadRequestException('host and from email are required');
+          if (user && !password) throw new BadRequestException('SMTP password or Zoho App Password is required');
+          const encryptedCredentials = encrypt({ provider, host, port, secure, user, password, from });
+          const data = { code: section, provider, host, port, secure, user, from, encryptedCredentials };
+          if (existing.id) g.update(existing as any, data, false); else g.create('settings', data);
+          const meta = { emailConfigured: true, emailProvider: provider, emailHost: host, emailPort: port, emailSecure: secure, emailUser: user };
+          if (channelsSetting.id) g.update(channelsSetting as any, meta, false); else g.create('settings', { ...meta, code: 'channels' });
+          result = { configured: true, channel: channelName, provider, host, port, secure, user, from };
+        } else {
+          required(b.credentialValues, 'apiVersion', 'phoneNumberId', 'token', 'templateName');
+          const encryptedCredentials = encrypt(b.credentialValues);
+          const data = { code: section, provider, phoneNumberId: b.credentialValues.phoneNumberId, encryptedCredentials };
+          if (existing.id) g.update(existing as any, data, false); else g.create('settings', data);
+          if (channelsSetting.id) g.update(channelsSetting as any, { whatsappConfigured: true, whatsappPhoneNumberId: b.credentialValues.phoneNumberId }, false);
+          result = { configured: true, channel: channelName };
+        }
       } else if (route === '/settings/channels/{channel}/test') {
-        g.admin(); required(b, 'recipient');
-        if (p.channel === 'Email') result = g.create('jobs', { type: 'account-email', status: 'queued', ownerId: g.actor.employeeId || g.actor.id, payload: { recipient: b.recipient, title: 'Grid email configuration test', encryptedMessage: encrypt('Grid email delivery test') } });
-        else if (p.channel === 'WhatsApp') result = g.create('jobs', { type: 'channel-test', status: 'queued', ownerId: g.actor.employeeId || g.actor.id, payload: { channel: 'WhatsApp', recipient: b.recipient, message: 'Grid WhatsApp delivery test' } });
-        else throw new BadRequestException('Unknown channel');
+        g.admin();
+        const rawChannel = String(p.channel || '').toLowerCase();
+        const channelName = rawChannel === 'email' ? 'Email' : rawChannel === 'whatsapp' ? 'WhatsApp' : '';
+        if (!channelName) throw new BadRequestException('Unknown channel');
+        const actorEmail = g.actor.employeeId ? (g.list('employees').find((e: any) => e.id === g.actor.employeeId)?.workEmail || '') : '';
+        const recipient = String(b.recipient || actorEmail || '').trim();
+        if (!recipient) throw new BadRequestException('recipient is required');
+        const cred = g.setting('channel-credentials:' + channelName);
+        let config: any = null;
+        if (cred?.encryptedCredentials || cred?.secret) {
+          try { config = decrypt(cred.encryptedCredentials || cred.secret); } catch { config = null; }
+        }
+        if (!config && channelName === 'Email' && process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+          const port = Number(process.env.SMTP_PORT || 587);
+          config = { host: process.env.SMTP_HOST, port, secure: process.env.SMTP_SECURE === 'true' || port === 465, user: process.env.SMTP_USER, password: process.env.SMTP_PASS, from: process.env.SMTP_FROM || process.env.SMTP_USER };
+        }
+        if (!config) throw new BadRequestException(`Configure ${channelName} credentials before sending a test message`);
+        const ch = g.setting('channels');
+        if (channelName === 'Email') {
+          const rawFrom = ch?.fromEmail || config.from || config.user;
+          const senderName = ch?.senderName ? String(ch.senderName).replace(/"/g, '') : '';
+          config = { ...config, from: senderName && rawFrom && !String(rawFrom).includes('<') ? `"${senderName}" <${rawFrom}>` : rawFrom };
+        }
+        try {
+          const messageId = await sendProvider(channelName, recipient, String(b.subject || 'Clear Energy Grid — Test Email'), String(b.message || `This is a test ${channelName} message from Clear Energy Grid.`), config);
+          result = { sent: true, channel: rawChannel, recipient, messageId: messageId || null };
+        } catch (err: any) {
+          throw new BadRequestException(err?.message || `${channelName} delivery failed`);
+        }
       } else if ((route === '/employees/{id}' || route === '/employees/{id}/profile' || route === '/employees/{id}/attendance' || route === '/employees/{id}/leave-balances') && op.method === 'GET') {
         const existingEmployee = g.list('employees').find((e: any) => e.id === p.id || e.code === p.id);
         if (existingEmployee) {
