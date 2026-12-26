@@ -107,7 +107,7 @@ export function runReport(g:Graph,id:string,b:Data,overrideRows?:Data[]){
   case 'lastweek':from=plusDays(current,-weekday-7);to=plusDays(current,-weekday-1);break;
   case 'thismonth':from=monthStart(0);to=current;break;
   case 'lastmonth':from=monthStart(-1);to=monthEnd(-1);break;
-  case 'last3':from=monthStart(-3);to=monthEnd(-1);break;
+  case 'last3':from=monthStart(-3);to=current;break;
   case 'custom':if(!from||!to)throw new BadRequestException('Custom period requires fromDate and toDate');break;
  }
  if(from&&to&&to<from)throw new BadRequestException('Invalid date range');

@@ -24,7 +24,7 @@ function period(g:Graph,q:Data){
   const weekday=(asDate(current).getUTCDay()+6)%7;to=plusDays(current,-weekday-1);from=plusDays(to,-6);
  }else{
   const months=range==='3'?3:range==='12'?12:6;
-  from=monthStart(current,-months);to=monthEnd(current,-1);
+  from=monthStart(current,-months);to=current;
  }
  const days=Math.max(1,Math.floor((asDate(to).getTime()-asDate(from).getTime())/DAY)+1);
  const previousTo=plusDays(from,-1),previousFrom=shift(previousTo,-days+1);
