@@ -29,7 +29,7 @@ export async function exportFile(g:Graph,name:string,rows:Data[],format:string,c
   return g.create('jobs',{type:'export',status:'completed',resultFileId:file.id,progress:100,ownerId:g.actor.employeeId||g.actor.id});
  }
  if(!['csv','xlsx','pdf','docx'].includes(format))throw new BadRequestException('format must be csv, xlsx, pdf, docx or zip');
- const keys=columns||[...new Set(rows.flatMap(row=>Object.keys(row)))].filter(k=>!['storageName','encryptedCredentials','payload','bankDetails','internalNetOffPerKg','monthlyMargin','annualMargin','idempotencyKeyHash','idempotencyPayloadHash'].includes(k));
+ const keys=columns||[...new Set(rows.flatMap(row=>Object.keys(row)))].filter(k=>!['storageName','encryptedCredentials','payload','bankDetails','internalNetOffPerKg','discount','monthlyMargin','annualMargin','idempotencyKeyHash','idempotencyPayloadHash'].includes(k));
  const cell=(v:any)=>typeof v==='object'?JSON.stringify(v):v??'';
  let buffer:Buffer,mime:string;
  if(format==='csv'){buffer=Buffer.from('\ufeff'+[keys,...rows.map(row=>keys.map(k=>cell(row[k])))].map(row=>row.map(csvEscape).join(',')).join('\r\n'));mime='text/csv';}

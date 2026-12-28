@@ -357,6 +357,7 @@ export class DispatcherService {
           const bytes = await fs.readFile(filename);
           res.setHeader('Content-Type', f.mimeType);
           res.setHeader('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(f.originalName));
+          res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
           res.setHeader('Cache-Control', 'private, no-store'); res.send(bytes); return undefined;
         } else if (route.endsWith('/preview')) {
           if (!/^(image|audio|video)\//.test(String(f.mimeType || ''))) throw new BadRequestException('This file type cannot be previewed');
@@ -365,6 +366,7 @@ export class DispatcherService {
           res.setHeader('Content-Type', f.mimeType);
           res.setHeader('Content-Disposition', 'inline; filename="' + path.basename(f.originalName).replace(/["\\\r\n]/g, '_') + '"');
           res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
           res.setHeader('Cache-Control', 'private, no-store'); res.send(bytes); return undefined;
         } else result = f;
       } else if (route.includes('/import/preview')) result = await importPreview(g, route.split('/')[1], b);

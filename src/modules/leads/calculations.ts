@@ -209,10 +209,12 @@ export function calculate(g:Graph,input:Data):Data{
  const configured=applyRules(scoreParts,{volume:kg,savings:saving,fuelFit:fuel.code,contact:scoreParts.contact,stage:input.stageId?g.get('master:lead-stages',input.stageId).code:'New'},rule);
  const score=Object.values(configured).reduce((a:number,b:any)=>a+Number(b),0);
  const co2AvoidedKg=monthly*Number(fuel.co2Factor||0)-kg*2.9816;
+ const fuelCo2Baseline=monthly*Number(fuel.co2Factor||0);
+ const co2ReductionPercent=fuelCo2Baseline>0?(co2AvoidedKg/fuelCo2Baseline)*100:null;
  const fuelKey=normalizeFuelKeyCode(fuel.code,fuel.name);
- const sharedSizing=proposalSizing({dailyConsumption:dailyLitres,operatingHoursPerDay:hours,fuelCode:fuelKey,equipment:input.equipment},g,asOfDate);
+ const sharedSizing=proposalSizing({dailyConsumption:dailyLitres,operatingHoursPerDay:hours,fuelId:fuel.id,fuelCode:fuelKey,priceBasisId:price.id,equipment:input.equipment},g,asOfDate);
  const cylKg=Number(sharedSizing?.cylKg||425);
- return {dailyConsumptionBase:dailyBase,monthlyConsumptionBase:monthly,lpgKgPerMonth:kg,monthlySavings:saving.toFixed(2),annualSavings:(saving*12).toFixed(2),hourlySavings:hours?(savingPerUnit*dailyLitres/hours).toFixed(2):null,co2AvoidedKg,fuelName:fuel.name,fuelUnitCode,customerFuelPrice:customerPrice,fuelAllInCostPerUnit:liquid,lpgEquivalentCostPerUnit:lpgUnit,savingPerUnit,savingPercent:liquid?savingPerUnit/liquid*100:0,liquidFuelPerDay:dailyLitres,liquidFuelPerHour:hours?dailyLitres/hours:null,lpgKgPerDay:lpgKgPerDay,lpgKgPerHour:hours?lpgKgPerDay/hours:null,cylindersPerDay:lpgKgPerDay/cylKg,sizing:sharedSizing,lpgConversionFactor:factor,score,priorityBand:band(score),thresholds:{high,medium},parts:configured,priceBasisId:price.id};
+ return {dailyConsumptionBase:dailyBase,monthlyConsumptionBase:monthly,lpgKgPerMonth:kg,monthlySavings:saving.toFixed(2),annualSavings:(saving*12).toFixed(2),hourlySavings:hours?(savingPerUnit*dailyLitres/hours).toFixed(2):null,co2AvoidedKg,co2ReductionPercent,fuelName:fuel.name,fuelUnitCode,customerFuelPrice:customerPrice,fuelAllInCostPerUnit:liquid,lpgEquivalentCostPerUnit:lpgUnit,savingPerUnit,savingPercent:liquid?savingPerUnit/liquid*100:0,liquidFuelPerDay:dailyLitres,liquidFuelPerHour:hours?dailyLitres/hours:null,lpgKgPerDay:lpgKgPerDay,lpgKgPerHour:hours?lpgKgPerDay/hours:null,cylindersPerDay:lpgKgPerDay/cylKg,sizing:sharedSizing,lpgConversionFactor:factor,score,priorityBand:band(score),thresholds:{high,medium},parts:configured,priceBasisId:price.id};
 }
 
 function proposalUnitFactor(g:Graph,unitId:string|undefined,fuel:Data,label:string){
@@ -342,7 +344,10 @@ export function proposalSizing(input:Data,g?:Graph,asOfDate?:string){
  const daily=numeric(input,'dailyConsumption','Daily consumption',{min:0}),hours=numeric(input,'operatingHoursPerDay','Operating hours per day',{min:0,max:24});
  if(daily!==undefined&&daily<=0)throw new BadRequestException('Daily consumption must be greater than zero when provided');
  if(hours!==undefined&&hours<=0)throw new BadRequestException('Operating hours per day must be greater than zero when provided');
- const masterSettings=sizingSettingsFromMasters(g,asOfDate);
+ const selectedPriceBasis=g&&input.priceBasisId?g.get('price-bases',input.priceBasisId):undefined;
+ const resolvedFuel=g&&input.fuelId?g.get('master:fuels',input.fuelId):null;
+ const resolvedFuelCode=resolvedFuel?normalizeFuelKeyCode(resolvedFuel.code,resolvedFuel.name):normalizeFuelKeyCode(input.fuelCode||'FO','');
+ const masterSettings=sizingSettingsFromMasters(g,asOfDate,selectedPriceBasis);
  const mergedSettings={
   ...masterSettings,
   ...(input.settings||{}),
@@ -356,7 +361,8 @@ export function proposalSizing(input:Data,g?:Graph,asOfDate?:string){
   cap:numeric(line,'capacity','Equipment capacity',{min:0}),
   unit:line.unit||line.specifications?.unit||'',
  })):undefined);
- return PE.sizing({industry:input.industry,plantType:input.plantType,dailyL:daily,hours,fuel:input.fuelCode||'FO',items,equipment:input.equipment},mergedSettings);
+ const sized=PE.sizing({industry:input.industry,plantType:input.plantType,dailyL:daily,hours,fuel:resolvedFuelCode,items,equipment:input.equipment},mergedSettings);
+ return {...sized,fuelCode:resolvedFuelCode,effectiveSettings:mergedSettings};
 }
 export function calculateProposal(g:Graph,input:Data){
  const date=proposalDate(g),plant=input.plantTypeId?g.get('master:plant-types',input.plantTypeId):null;
@@ -404,5 +410,6 @@ export function calculateProposal(g:Graph,input:Data){
  if(sizing.dailyKg>0&&result.cylinders*PE.CYL_KG<sizing.dailyKg*sizing.storeDays)capacityWarnings.push(`Cylinder storage covers ${(result.cylinders*PE.CYL_KG/sizing.dailyKg).toFixed(2)} days, below the ${sizing.storeDays}-day sizing target.`);
  const warnings=[...result.warnings,...capacityWarnings,...boqResult.warnings];
  const defaultBoq=PE.defaultBoq(inp,result.cylinders,result.vaporisers,installDays??PE.DEFAULT_SETTINGS.installDays);
- return {engine:'Original HTML proposal engine',priceBasisId:selected.id,sizing,cylinders:result.cylinders,vaporisers:result.vaporisers,manifolds:result.manifolds,monthlyLpgKg:result.emissions.monthlyKg,co2AvoidedTonnesPerYear:result.emissions.co2YearT,savingsComparison:result.tableA,historicalPeriodsAvailable:result.tableA?.n??0,customerPriceComparison:result.tableB,boq:boq.length?result.boq:null,defaultBoq,pricingStatus:boq.length?'priced':'incomplete',warnings,paybackMonths:boq.length?result.payback:null};
+ const effectiveSettings={...masterSizing,factor,preheat,transport:transportVal,maintPct:maintVal,discount:discountVal,installDays:installDays??PE.DEFAULT_SETTINGS.installDays};
+ return {engine:'Original HTML proposal engine',priceBasisId:selected.id,fuelCode:code,fuelName:fuel.name,sizing:{...sizing,factor:factor[code]??sizing?.factor,fuelCode:code},effectiveSettings,cylinders:result.cylinders,vaporisers:result.vaporisers,manifolds:result.manifolds,monthlyLpgKg:result.emissions.monthlyKg,co2AvoidedTonnesPerYear:result.emissions.co2YearT,co2ReductionPercent:Number.isFinite(Number(result.emissions.pct?.co2))?Number(result.emissions.pct.co2):null,savingsComparison:result.tableA,historicalPeriodsAvailable:result.tableA?.n??0,customerPriceComparison:result.tableB,boq:boq.length?result.boq:null,defaultBoq,pricingStatus:boq.length?'priced':'incomplete',warnings,paybackMonths:boq.length?result.payback:null};
 }

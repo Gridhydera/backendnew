@@ -53,8 +53,18 @@ export function canSee(g:Graph,r:RecordRow,seen=new Set<string>()):boolean{
  const cache=getAccessCache(g);
  const mod=moduleForKind(r.kind);
  const permission=cache.permByModule.get(mod)||cache.permByModule.get(r.kind)||(mod==='field'?cache.permByModule.get('visits'):undefined);
- if(!permission||!permission.actions?.includes('read')||!['own','team','all'].includes(permission.scope))return false;
  if(seen.has(r.id))return false;seen.add(r.id);
+ if(r.kind==='files'){
+  const parentId=r.leadId||r.entityId||r.parentId;
+  const parent=parentId?g.rows.find(x=>x.id===parentId):undefined;
+  if(parent&&canSee(g,parent,seen))return true;
+  if(!parentId){
+   const referencing=g.rows.find(x=>!x.deletedAt&&(x.logoFileId===r.id||x.fileId===r.id||x.voiceFileId===r.id||(Array.isArray(x.attachmentIds)&&x.attachmentIds.includes(r.id))));
+   if(referencing&&canSee(g,referencing,seen))return true;
+  }
+  if(r.purpose==='proposal_logo'&&cache.permByModule.get('proposals')?.actions?.includes('read'))return true;
+ }
+ if(!permission||!permission.actions?.includes('read')||!['own','team','all'].includes(permission.scope))return false;
  if(r.kind==='announcements')return r.status==='published'&&(r.audienceType==='all'||r.audienceUserIds?.includes(g.actor.id)||r.audienceUserIds?.includes(g.actor.employeeId)||r.audienceRoleIds?.includes(cache.role?.id)||r.audienceOfficeIds?.includes(cache.officeId));
  if((r.kind==='comments'||r.kind==='notes')&&r.internal===true&&!isManagerOrAdmin(g.actor.roleCode))return false;
  if(['settings','roles'].includes(r.kind))return false;
@@ -73,7 +83,8 @@ export function redact(g:Graph,value:any):any {
  const result:any={};
  for(const [key,val] of Object.entries(value)){
   if(['password','passwordHash','token','tokenHash','csrfHash','secret','apiKey','credentialValues','encryptedCredentials','ciphertext','storageName'].includes(key)||/password|tokenHash|csrfHash|credential|ciphertext|secret/i.test(key))continue;
-  if(g.actor.roleCode!=='Admin'&&['bankDetails','internalNetOffPerKg','marginPerCylinder','monthlyMargin','annualMargin','discount','lpgNet','privateSettings'].includes(key))continue;
+  if(g.actor.roleCode!=='Admin'&&['bankDetails','internalNetOffPerKg','marginPerCylinder','monthlyMargin','annualMargin','lpgNet','privateSettings'].includes(key))continue;
+  if(!isManagerOrAdmin(g.actor.roleCode)&&key==='discount')continue;
   result[key]=redact(g,val);
  }
  return result;

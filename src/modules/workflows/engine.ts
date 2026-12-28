@@ -845,7 +845,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   const fuel=b.fuelId?g.get('master:fuels',b.fuelId):null;
   const raw=`${fuel?.code||''} ${fuel?.name||''} ${b.fuelCode||''}`.toUpperCase();
   const normCode=/TYRE|PYROLYSIS/.test(raw)?'TYRE':(/\bLDO\b|LIGHT.?DIESEL/.test(raw)?'LDO':(/\bHSD\b|HIGH.?SPEED.?DIESEL/.test(raw)?'HSD':(/\bFO\b|FURNACE/.test(raw)?'FO':String(b.fuelCode||fuel?.code||'FO').toUpperCase())));
-  return proposalSizing({...b,fuelCode:normCode,settings:fuel?{factor:{[normCode]:Number(fuel.lpgConversionFactor)}}:undefined},g);
+  return proposalSizing({...b,fuelId:fuel?.id||b.fuelId,fuelCode:normCode},g);
  }
  if(path==='/proposals/calculation-preview')return calculateProposal(g,b);
  if(path==='/proposals/from-lead/{leadId}'){

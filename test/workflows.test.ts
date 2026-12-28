@@ -975,3 +975,52 @@ test('Standalone notes accept title, default to visible for Members, and restric
     const afterDel = execute(g, getOp, {}, {}, { entityType: 'general', entityId: 'general' });
     assert.equal(afterDel.data.length, 0);
 });
+
+test('Bug report 28 Dec regressions: LDO/HSD sizing ignores missing fuelCode, Manager retains proposal discount, and Manager sees team visit/logo files', async () => {
+    const { proposalSizing } = await import('../src/modules/leads/calculations');
+    const { canSee, redact } = await import('../src/modules/workflows/access');
+    const { g } = fixture();
+    const litre = g.create('master:units', { code: 'L', name: 'Litre', dimension: 'volume', conversionMultiplier: 1 });
+    const fo = g.create('master:fuels', { code: 'FO', name: 'Furnace oil (FO)', unitId: litre.id, lpgConversionFactor: '0.60', co2Factor: '3.12' });
+    const ldo = g.create('master:fuels', { code: 'LDO', name: 'Light diesel oil (LDO)', unitId: litre.id, lpgConversionFactor: '0.68', co2Factor: '2.68' });
+    const hsd = g.create('master:fuels', { code: 'HSD', name: 'HSD / diesel', unitId: litre.id, lpgConversionFactor: '0.65', co2Factor: '2.68' });
+    assert.ok(fo.id);
+
+    // Bug 01: LDO & HSD sizing from fuelId without fuelCode (never falls back to FO 120 kg/hr)
+    const ldoSized = proposalSizing({ dailyConsumption: 2000, operatingHoursPerDay: 10, fuelId: ldo.id }, g);
+    assert.equal(ldoSized.fuelCode, 'LDO');
+    assert.equal(ldoSized.kgph, 136);
+    assert.ok(ldoSized.effectiveSettings?.factor?.LDO === 0.68);
+    const hsdSized = proposalSizing({ dailyConsumption: 2000, operatingHoursPerDay: 10, fuelId: hsd.id }, g);
+    assert.equal(hsdSized.fuelCode, 'HSD');
+    assert.equal(hsdSized.kgph, 130);
+
+    // Bug 03: redact keeps proposal discount for Manager, strips internalNetOffPerKg, strips discount for Member
+    const sample = { id: 'p1', discount: '15', internalNetOffPerKg: '12', monthlySavings: '820362' };
+    g.actor = { id: 'u-mgr', organizationId: 'org', employeeId: 'mgr-1', roleCode: 'Manager', fullName: 'Mgr' };
+    const mgrView = redact(g, sample);
+    assert.equal(mgrView.discount, '15');
+    assert.equal(mgrView.internalNetOffPerKg, undefined);
+    g.actor = { id: 'u-mem', organizationId: 'org', employeeId: 'mem-1', roleCode: 'Member', fullName: 'Mem' };
+    const memView = redact(g, sample);
+    assert.equal(memView.discount, undefined);
+
+    // Bugs 06 & 07: Manager can see team member's visit attachment and proposal logo even without direct 'files' permission
+    const mgrRole = g.create('roles', {
+        code: 'Manager',
+        name: 'Manager',
+        permissions: [
+            { moduleCode: 'field', actions: ['read', 'write'], scope: 'team' },
+            { moduleCode: 'visits', actions: ['read', 'write'], scope: 'team' },
+            { moduleCode: 'proposals', actions: ['read', 'write'], scope: 'team' },
+        ],
+    });
+    const mgrEmp = g.create('employees', { fullName: 'Mgr Emp', roleId: mgrRole.id, roleCode: 'Manager' });
+    const repEmp = g.create('employees', { fullName: 'Rep Emp', reportingManagerId: mgrEmp.id, roleCode: 'Member' });
+    const visit = g.create('visits', { employeeId: repEmp.id, ownerId: repEmp.id, leadId: 'lead-x', checkInAt: '2026-12-28T05:00:00.000Z' });
+    const visitFile = g.create('files', { originalName: 'site.jpg', mimeType: 'image/jpeg', purpose: 'visit-photo', entityType: 'visits', entityId: visit.id, ownerId: repEmp.id });
+    const logoFile = g.create('files', { originalName: 'logo.png', mimeType: 'image/png', purpose: 'proposal_logo', ownerId: repEmp.id });
+    g.actor = { id: 'u-mgr-2', organizationId: 'org', employeeId: mgrEmp.id, roleCode: 'Manager', fullName: 'Mgr Emp' };
+    assert.equal(canSee(g, visitFile), true);
+    assert.equal(canSee(g, logoFile), true);
+});

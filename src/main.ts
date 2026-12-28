@@ -37,7 +37,7 @@ export async function bootstrap(){
  const app=await NestFactory.create(AppModule,{logger:['error','warn'],rawBody:true});
  app.use('/api/v1',preventPublicApiCaching);
  app.use('/api/v1',compressJsonResponses);
- app.use(cookieParser());app.use(helmet());app.useGlobalFilters(new Errors());
+ app.use(cookieParser());app.use(helmet({crossOriginResourcePolicy:{policy:'cross-origin'}}));app.useGlobalFilters(new Errors());
  const origins=(process.env.CORS_ORIGINS||'http://localhost:3000').split(',').map(x=>x.trim());
  app.enableCors({origin:origins,credentials:true});
  const buckets=new Map<string,{count:number,until:number}>();
