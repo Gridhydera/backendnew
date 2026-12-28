@@ -8,7 +8,7 @@ import {zonedTime} from '../../common/clock';
 import {today,plusDays} from '../../common/graph';
 import {publish} from './workflow.service';
 import {stageOf} from '../leads/leads.service';
-import {ExpoPushItem,sendExpoPushMessages} from '../notifications/expo-push.service';
+import {ExpoPushItem,pushChannelForEvent,sendExpoPushMessages} from '../notifications/expo-push.service';
 @Injectable()
 export class JobsService implements OnModuleInit,OnModuleDestroy{
  private timer?:NodeJS.Timeout;private busy=false;
@@ -39,8 +39,16 @@ export class JobsService implements OnModuleInit,OnModuleDestroy{
       const from=notificationPolicy.quietFrom||'21:00',to=notificationPolicy.quietUntil||'08:00';
       const quiet=from>to?(localTime>=from||localTime<to):(localTime>=from&&localTime<to);
       if(quiet){
-       const date=from>to&&localTime>=from?plusDays(today(g.timezone),1):today(g.timezone);
-       g.update(selected,{payload:{...selected.payload,scheduledAt:zonedTime(date,to,g.timezone)}},false);return null;
+       const urgentBypass=notificationPolicy.urgentBypass!==false;
+       let isUrgentJob=false;
+       if(urgentBypass&&selected.type==='reminder'&&selected.payload?.reminderId){
+        const rem=g.list('reminders').find(x=>x.id===selected.payload.reminderId);
+        isUrgentJob=Boolean(rem?.urgent||['t_over','v_app','a_sig'].includes(String(rem?.eventKey||'')));
+       }
+       if(!isUrgentJob){
+        const date=from>to&&localTime>=from?plusDays(today(g.timezone),1):today(g.timezone);
+        g.update(selected,{payload:{...selected.payload,scheduledAt:zonedTime(date,to,g.timezone)}},false);return null;
+       }
       }
      }
      if(selected.payload?.scheduledAt&&selected.payload.scheduledAt>now)return null;
@@ -88,10 +96,13 @@ export class JobsService implements OnModuleInit,OnModuleDestroy{
        const config=g.setting('channel-credentials:'+channel);
        const delivery=previous||g.create('notification-deliveries',{code:key,channel,recipientId,status:'pending',ownerId:recipientId},root.id);
        if(channel==='App'){
-        const title=root.title||'Reminder';
-        g.create('notifications',{title,message:bodyMessage,recipientIds:[recipientId],entityId,entityType,ownerId:recipientId});
+        const title=root.title||(job.type==='reminder'?'Reminder':'Announcement');
+        const eventKey=root.eventKey||(job.type==='remind-unread'?'n_unread':job.type==='announcement'?'n_new':(entityType==='leads'?'l_fu':'t_remind'));
+        const notifType=job.type==='reminder'?'reminder':'announcement';
+        const urgent=Boolean(root.urgent||['t_over','v_app','a_sig'].includes(eventKey));
+        g.create('notifications',{title,message:bodyMessage,recipientIds:[recipientId],entityId,entityType,eventKey,type:notifType,notificationType:notifType,urgent,ownerId:recipientId});
         g.update(delivery,{status:'delivered'},false);
-        pushItems.push({title,body:String(bodyMessage).replace(/\*\*/g,'').trim(),recipientIds:[recipientId],data:{entityType,entityId}});
+        pushItems.push({title,body:String(bodyMessage).replace(/\*\*/g,'').trim(),recipientIds:[recipientId],channelId:pushChannelForEvent(eventKey,urgent),priority:'high',data:{entityType,entityId,eventKey,type:notifType,...(urgent?{urgent:true}:{})}});
        }
        else{
         let decrypted:any=null;

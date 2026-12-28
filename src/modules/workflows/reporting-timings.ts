@@ -54,7 +54,7 @@ export function changeReportingTimings(g:Graph,effectiveFrom:string,updates:Data
   const row=same?g.update(same,{...schedule,version:same.version}):g.create('reporting-timings',schedule);
   if(!same)row.version=Math.max(row.version,Number(source?.version||0)+1);
   g.event('timing-change',row,{employeeId:employee.id,employeeName:employee.fullName,effectiveFrom,oldValues:before,newValues:Object.fromEntries(fields.map(k=>[k,schedule[k]])),changedFields,actorName:g.actor.fullName});
-  g.create('notifications',{title:'Reporting schedule updated',message:`Your reporting schedule changes from ${effectiveFrom}: ${schedule.startTime}–${schedule.endTime}, ${schedule.graceMinutes} minute grace.`,recipientIds:[employee.id],employeeId:employee.id,effectiveFrom,entityId:row.id,entityType:'reporting-timings',ownerId:employee.id,dedupeKey:`timing:${employee.id}:${effectiveFrom}:${row.version}`});
+  g.create('notifications',{title:'Reporting schedule updated',message:`Your reporting schedule changes from ${effectiveFrom}: ${schedule.startTime}–${schedule.endTime}, ${schedule.graceMinutes} minute grace.`,recipientIds:[employee.id],employeeId:employee.id,effectiveFrom,entityId:row.id,entityType:'reporting-timings',type:'reporting-timings',notificationType:'reporting-timings',urgent:false,ownerId:employee.id,dedupeKey:`timing:${employee.id}:${effectiveFrom}:${row.version}`});
   changed.push(row);
  }
  return {effectiveFrom,updated:changed.length,schedules:changed};

@@ -93,7 +93,7 @@ export class AuthenticationAndCurrentUserController {
  }
  @Post("auth/app/exchange")
  @HttpCode(200)
- async exchangeAppTicket(@Body('ticket') ticket:string){return {data:await this.auth.exchangeAppTicket(ticket)};}
+ async exchangeAppTicket(@Body() body:any,@Req() req:any){return {data:await this.auth.exchangeAppTicket(body?.ticket,body,req.headers)};}
 }
 @Module({controllers:[AuthenticationAndCurrentUserController]})
 export class AuthenticationAndCurrentUserModule {}

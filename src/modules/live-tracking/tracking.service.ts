@@ -1,5 +1,6 @@
 import {BadRequestException,ConflictException,ForbiddenException,Inject,Injectable,Logger,OnModuleDestroy,OnModuleInit} from '@nestjs/common';
 import {PrismaService} from '../../database/prisma.service';
+import {extractDeviceMetadata,upsertDeviceRecord} from '../notifications/expo-push.service';
 
 export type TrackingActor={id:string;organizationId:string;employeeId?:string|null;roleCode:string};
 const numberIn=(value:any,min:number,max:number,name:string)=>{const n=Number(value);if(value===null||value===undefined||value===''||!Number.isFinite(n)||n<min||n>max)throw new BadRequestException(`Invalid ${name}`);return n;};
@@ -54,7 +55,24 @@ export class TrackingService implements OnModuleInit,OnModuleDestroy{
   if(email==='test@clearenergy.ai'||email==='testone@clearenergy.ai')return actor.id;
   throw new ForbiddenException('Employee account required');
  }
- async start(actor:TrackingActor,body:any){await this.assertFieldWrite(actor);const employeeId=this.own(actor);const active=await this.db.trackingSession.findFirst({where:{organizationId:actor.organizationId,employeeId,status:'active'}});if(active)return active;return this.db.trackingSession.create({data:{organizationId:actor.organizationId,employeeId,deviceId:String(body?.deviceId||'').slice(0,191)||null}});}
+ async start(actor:TrackingActor,body:any,headers?:Record<string,any>){
+  await this.assertFieldWrite(actor);
+  const employeeId=this.own(actor);
+  const meta=extractDeviceMetadata(body,headers);
+  const fallbackRaw=String(body?.deviceId||'').trim().slice(0,191)||null;
+  const resolvedDeviceId=meta.deviceId||fallbackRaw;
+  if(meta.deviceId){
+   await upsertDeviceRecord(this.db,{id:actor.id,organizationId:actor.organizationId,employeeId:actor.employeeId||null,roleCode:actor.roleCode,fullName:''},meta,{lastTrackingAt:new Date().toISOString()});
+  }
+  const active=await this.db.trackingSession.findFirst({where:{organizationId:actor.organizationId,employeeId,status:'active'}});
+  if(active){
+   if(meta.deviceId&&active.deviceId!==meta.deviceId&&this.db.trackingSession?.update){
+    return this.db.trackingSession.update({where:{id:active.id},data:{deviceId:meta.deviceId}});
+   }
+   return active;
+  }
+  return this.db.trackingSession.create({data:{organizationId:actor.organizationId,employeeId,deviceId:resolvedDeviceId}});
+ }
  async stop(actor:TrackingActor){await this.assertFieldWrite(actor);const employeeId=this.own(actor);const active=await this.db.trackingSession.findFirst({where:{organizationId:actor.organizationId,employeeId,status:'active'}});if(!active)throw new ConflictException('No active tracking session');return this.db.trackingSession.update({where:{id:active.id},data:{status:'stopped',endedAt:new Date()}});}
  async status(actor:TrackingActor){await this.assertFieldRead(actor);const employeeId=this.own(actor);return {session:await this.db.trackingSession.findFirst({where:{organizationId:actor.organizationId,employeeId,status:'active'}}),intervalSeconds:Math.max(5,Number(process.env.TRACKING_INTERVAL_SECONDS)||30)};}
  async submit(actor:TrackingActor,body:any){

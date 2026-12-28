@@ -4,6 +4,7 @@ import {promisify} from 'node:util';
 import {PrismaService} from '../../database/prisma.service';
 import {encrypt} from '../workflows/secrets';
 import {Actor} from '../../common/types';
+import {extractDeviceMetadata,upsertDeviceRecord} from '../notifications/expo-push.service';
 import {ZohoIdentity,ZohoOidcService,REQUIRED_EMAIL_DOMAIN,generatePkcePair,isCustomDirectoryOidc,isZohoConfigured,readZohoConfig} from './zoho-oidc.service';
 const scryptAsync=promisify(scrypt);
 export const hashToken=(s:string)=>createHash('sha256').update(s).digest('hex');
@@ -240,7 +241,7 @@ export class AuthService{
   await this.logAuthEvent(user.organizationId,user.id,'SIGN_IN',{provider:'zoho',platform:'WEB',email,ip:meta.ip});
   return {ok:true as const,user,token,csrfToken:csrf,ttlMs};
  }
- async exchangeAppTicket(ticket:string){
+ async exchangeAppTicket(ticket:string,body?:Record<string,any>,headers?:Record<string,any>){
   if(!ticket||typeof ticket!=='string')throw new BadRequestException('ticket is required');
   const ticketHash=hashToken(ticket);
   const rows=await this.db.resource.findMany({where:{kind:'app-tickets',deletedAt:null}});
@@ -259,6 +260,12 @@ export class AuthService{
   }
   const token=randomBytes(32).toString('hex'),csrf=randomBytes(32).toString('hex');
   await this.db.session.create({data:{userId:user.id,tokenHash:hashToken(token),csrfHash:hashToken(csrf),expiresAt:new Date(Date.now()+30*86400_000)}});
+  const meta=extractDeviceMetadata(body,headers);
+  const nowIso=new Date().toISOString();
+  if(meta.deviceId){
+   await upsertDeviceRecord(this.db,{id:user.id,organizationId:user.organizationId,employeeId:user.employeeId||null,roleCode:user.roleCode,fullName:user.fullName},meta,{lastSignInAt:nowIso});
+  }
+  await this.logAuthEvent(user.organizationId,user.id,'SIGN_IN',{provider:'zoho',platform:meta.platform!=='unknown'?meta.platform.toUpperCase():'APP',deviceId:meta.deviceId,model:meta.model,manufacturer:meta.manufacturer,osVersion:meta.osVersion,appVersion:meta.appVersion,email:user.email});
   return {token,csrfToken:csrf};
  }
  private permissionsFromRoles(roleRows:any[],roleCode:string){

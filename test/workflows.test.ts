@@ -1195,6 +1195,7 @@ test('Item review metadata: decorateOwnerNames fills requesterName/submittedByNa
 
     const { g } = fixture();
     g.create('roles', { code: 'Admin', name: 'Admin', permissions: [] });
+    g.create('roles', { code: 'Member', name: 'Member', permissions: [{ moduleCode: 'leave', actions: ['read', 'write'], scope: 'own' }] });
     const tax = g.create('master:tax-rates', { name: 'GST 18%', percent: 18, active: true });
     g.actor = { id: 'u-admin', organizationId: 'org', employeeId: null, roleCode: 'Admin', fullName: 'Grid Administrator' };
     const todayOp = { path: '/api/v1/today', method: 'GET', fields: '', response: '', access: '', module: 'Today' };
@@ -1224,4 +1225,141 @@ test('Overdue task reminder persists reminded state on GET /today and blocks dup
     assert.equal(taskRow.reminded, true);
     assert.equal(taskRow.reminder.id, created.id);
     assert.ok(todayRes.remindedTaskIdsToday.includes(task.id));
+});
+
+test('Push notification alignment: channelId, EXPO_ACCESS_TOKEN, DeviceNotRegistered cleanup, status endpoint, and eventKey catalog', async () => {
+    const { sendExpoPushMessages, getPushTokenStatus } = await import('../src/modules/notifications/expo-push.service');
+    const updatedTokens: any[] = [];
+    const fakeDb: any = {
+        resource: {
+            findMany: async () => [
+                { id: 'pt-1', ownerId: 'u-1', active: true, data: { token: 'ExponentPushToken[valid-token-12345678]', userId: 'u-1', employeeId: 'emp-1', platform: 'android', updatedAt: '2026-12-28T10:00:00Z' } },
+                { id: 'pt-2', ownerId: 'u-2', active: true, data: { token: 'ExponentPushToken[stale-token-98765432]', userId: 'u-2', employeeId: 'emp-2', platform: 'ios', updatedAt: '2026-12-28T09:00:00Z' } },
+            ],
+            update: async (args: any) => { updatedTokens.push(args); return args; },
+        },
+    };
+    const captured: any[] = [];
+    const prevToken = process.env.EXPO_ACCESS_TOKEN;
+    process.env.EXPO_ACCESS_TOKEN = 'test-expo-token';
+    try {
+        const res = await sendExpoPushMessages(
+            fakeDb,
+            'org',
+            [
+                { title: 'Urgent appeal', body: 'Check appeal', recipientIds: ['emp-1'], channelId: 'urgent', priority: 'high', data: { eventKey: 'v_app', urgent: true, entityType: 'leave-requests', entityId: 'lv-1' } },
+                { title: 'Task update', body: 'Assigned', recipientIds: ['emp-2'], data: { eventKey: 't_assign', entityType: 'tasks', entityId: 't-1' } },
+            ],
+            (async (_url: any, init: any) => {
+                captured.push({ headers: init.headers, body: JSON.parse(init.body) });
+                return { ok: true, json: async () => ({ data: [{ status: 'ok' }, { status: 'error', details: { error: 'DeviceNotRegistered' } }] }) };
+            }) as any,
+        );
+        assert.equal(res.sent, 1);
+        assert.equal(res.failed, 1);
+        assert.equal(captured[0].headers.Authorization, 'Bearer test-expo-token');
+        assert.equal(captured[0].body[0].channelId, 'urgent');
+        assert.equal(captured[0].body[0].priority, 'high');
+        assert.equal(captured[0].body[1].channelId, 'default');
+        assert.equal(updatedTokens.length, 1);
+        assert.equal(updatedTokens[0].where.id, 'pt-2');
+        assert.equal(updatedTokens[0].data.active, false);
+    } finally {
+        if (prevToken === undefined) delete process.env.EXPO_ACCESS_TOKEN;
+        else process.env.EXPO_ACCESS_TOKEN = prevToken;
+    }
+
+    const statusSelf = await getPushTokenStatus(fakeDb, { id: 'u-1', employeeId: 'emp-1', organizationId: 'org', roleCode: 'Member', fullName: 'Emp 1' });
+    assert.equal(statusSelf.connected, true);
+    assert.equal(statusSelf.activeCount, 1);
+    assert.equal(statusSelf.devices[0].tokenSuffix, '…2345678]');
+    const statusAdmin = await getPushTokenStatus(fakeDb, { id: 'u-admin', employeeId: null, organizationId: 'org', roleCode: 'Admin', fullName: 'Admin' }, { all: 'true' });
+    assert.equal(statusAdmin.activeCount, 2);
+
+    // Event keys emitted by task assign, lead assign/stage, and leave apply/appeal/decision
+    const { g } = fixture();
+    g.create('roles', { code: 'Admin', name: 'Admin', permissions: [] });
+    g.create('roles', { code: 'Member', name: 'Member', permissions: [{ moduleCode: 'leave', actions: ['read', 'write'], scope: 'own' }] });
+    const mgr = g.create('employees', { fullName: 'Mgr', roleCode: 'Manager', active: true });
+    const emp = g.create('employees', { fullName: 'Emp', roleCode: 'Member', reportingManagerId: mgr.id, active: true });
+    const pr = g.create('master:task-priorities', { name: 'High', code: 'High' });
+    const lt = g.create('master:lead-types', { name: 'Industrial', code: 'ind' });
+    const src = g.create('master:lead-sources', { name: 'Web', code: 'web' });
+    const st1 = g.create('master:lead-stages', { name: 'New', code: 'New', followUpDays: 2, closesLead: false });
+    const st2 = g.create('master:lead-stages', { name: 'Qualified', code: 'Qualified', followUpDays: 7, closesLead: false });
+    const lvt = g.create('master:leave-types', { name: 'Casual', code: 'CL', balanceTracked: false });
+    g.create('reporting-timings', { employeeId: emp.id, startTime: '09:30', endTime: '18:30', graceMinutes: 15, workingDays: [0, 1, 2, 3, 4, 5, 6], effectiveFrom: '2026-01-01' });
+
+    g.actor = { id: 'u-admin', organizationId: 'org', employeeId: null, roleCode: 'Admin', fullName: 'Admin' };
+    execute(g, { path: '/api/v1/tasks', method: 'POST', fields: '', response: '', access: '', module: 'Tasks' }, {}, { title: 'Inspect site', assigneeIds: [emp.id], priorityId: pr.id, dueDate: '2026-12-31' }, {});
+    const lead = execute(g, { path: '/api/v1/leads', method: 'POST', fields: '', response: '', access: '', module: 'Leads' }, {}, { companyName: 'Push Co', leadTypeId: lt.id, sourceId: src.id, ownerId: emp.id, phone: '9000000000' }, {});
+    execute(g, { path: '/api/v1/leads/{id}/stage', method: 'PATCH', fields: '', response: '', access: '', module: 'Leads' }, { id: lead.id }, { stageId: st2.id, version: lead.version }, {});
+
+    g.actor = { id: 'u-emp', organizationId: 'org', employeeId: emp.id, roleCode: 'Member', fullName: 'Emp' };
+    const lv = execute(g, { path: '/api/v1/leave/requests', method: 'POST', fields: '', response: '', access: '', module: 'Leave' }, {}, { leaveTypeId: lvt.id, fromDate: '2026-12-29', toDate: '2026-12-29', reason: 'Personal' }, {});
+    g.actor = { id: 'u-admin', organizationId: 'org', employeeId: null, roleCode: 'Admin', fullName: 'Admin' };
+    const rej = execute(g, { path: '/api/v1/leave/requests/{id}/reject', method: 'POST', fields: '', response: '', access: '', module: 'Leave' }, { id: lv.id }, { reason: 'Peak day', version: lv.version }, {});
+    g.actor = { id: 'u-emp', organizationId: 'org', employeeId: emp.id, roleCode: 'Member', fullName: 'Emp' };
+    execute(g, { path: '/api/v1/leave/requests/{id}/appeal', method: 'POST', fields: '', response: '', access: '', module: 'Leave' }, { id: lv.id }, { reason: 'Family emergency', version: rej.version }, {});
+
+    const keys = new Set(g.list('notifications').map((n: any) => n.eventKey));
+    for (const expected of ['t_assign', 'l_assign', 'l_stage', 'v_apply', 'v_dec', 'v_app']) {
+        assert.ok(keys.has(expected), `expected notification eventKey ${expected}`);
+    }
+    assert.equal(g.list('notifications').find((n: any) => n.eventKey === 'v_app')?.urgent, true);
+});
+
+test('Device metadata tracking: push-tokens and devices registry persist real deviceId, model, manufacturer, OS and app version', async () => {
+    const { extractDeviceMetadata, listRegisteredDevices, registerPushToken, getPushTokenStatus } = await import('../src/modules/notifications/expo-push.service');
+    const resources: any[] = [];
+    let seq = 1;
+    const fakeDb: any = {
+        resource: {
+            findFirst: async ({ where }: any) => resources.find((r) => r.organizationId === where.organizationId && r.kind === where.kind && r.code === where.code && !r.deletedAt) || null,
+            findMany: async ({ where }: any) => resources.filter((r) => r.organizationId === where.organizationId && r.kind === where.kind && !r.deletedAt),
+            create: async ({ data }: any) => {
+                const row = { id: `res-${seq++}`, version: 1, deletedAt: null, updatedAt: new Date().toISOString(), ...data };
+                resources.push(row);
+                return row;
+            },
+            update: async ({ where, data }: any) => {
+                const row = resources.find((r) => r.id === where.id);
+                if (row) Object.assign(row, { ...data, version: row.version + 1, updatedAt: new Date().toISOString() });
+                return row;
+            },
+        },
+    };
+    // Bare "android" / "ios" strings are ignored as unique deviceId
+    const bare = extractDeviceMetadata({ deviceId: 'android', platform: 'android' }, { 'x-device-id': 'android-uuid-1234', 'x-device-model': 'Pixel 8', 'x-app-version': '0.1.0' });
+    assert.equal(bare.deviceId, 'android-uuid-1234');
+    assert.equal(bare.model, 'Pixel 8');
+    assert.equal(bare.appVersion, '0.1.0');
+
+    const actor = { id: 'u-1', employeeId: 'emp-1', organizationId: 'org', roleCode: 'Member', fullName: 'Raj' };
+    const reg = await registerPushToken(fakeDb, actor, {
+        token: 'ExponentPushToken[device-meta-123456]',
+        platform: 'android',
+        deviceId: 'android-uuid-1234',
+        deviceName: 'Google Pixel 8',
+        model: 'Pixel 8',
+        manufacturer: 'Google',
+        osVersion: '34',
+        appVersion: '0.1.0',
+        appBuild: '12',
+    });
+    assert.equal(reg.registered, true);
+    assert.equal(reg.deviceId, 'android-uuid-1234');
+
+    const status = await getPushTokenStatus(fakeDb, actor);
+    assert.equal(status.devices[0].deviceId, 'android-uuid-1234');
+    assert.equal(status.devices[0].model, 'Pixel 8');
+    assert.equal(status.devices[0].manufacturer, 'Google');
+    assert.equal(status.devices[0].osVersion, '34');
+    assert.equal(status.devices[0].appVersion, '0.1.0');
+
+    const devs = await listRegisteredDevices(fakeDb, actor);
+    assert.equal(devs.count, 1);
+    assert.equal(devs.devices[0].deviceId, 'android-uuid-1234');
+    assert.equal(devs.devices[0].deviceName, 'Google Pixel 8');
+    assert.equal(devs.devices[0].pushTokenId, reg.id);
 });

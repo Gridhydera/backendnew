@@ -2,6 +2,7 @@ import {BadRequestException,ConflictException} from '@nestjs/common';
 import {Graph,required,today,plusDays} from '../../common/graph';
 import {Data,RecordRow} from '../../common/types';
 import {calculate} from './calculations';
+import {notifyEvent,resolveManagerRecipients} from '../workflows/notification-events';
 export function stageOf(g:Graph,id:string){return g.get('master:lead-stages',id);}
 export function cadence(g:Graph,stage:Data){return Number(g.list('follow-up-rules').find(x=>x.stageId===stage.id)?.intervalDays??stage.followUpDays??7);}
 export function syncFollowUp(g:Graph,l:RecordRow,stageChanged=false){
@@ -70,7 +71,18 @@ export function saveLead(g:Graph,b:Data,id?:string){
  }
  // Incomplete inputs can be saved; an explicit estimate request reports missing price/consumption.
  try{const calculation=calculate(g,l);g.update(l,{calculation,score:calculation.score,priorityBand:calculation.priorityBand,calculationStatus:'complete',calculationError:null},false);}catch(e:any){g.update(l,{calculation:null,score:null,priorityBand:null,calculationStatus:'incomplete',calculationError:e.message},false);}
- syncFollowUp(g,l);return l;
+ syncFollowUp(g,l);
+ if(l.ownerId&&(!prior||prior.ownerId!==l.ownerId)){
+  notifyEvent(g,{eventKey:'l_assign',title:`Lead assigned · ${l.companyName}`,message:`${g.actor.fullName} assigned you "${l.companyName}"${l.code?` (${l.code})`:''}.`,recipientIds:[l.ownerId],entityType:'leads',entityId:l.id,type:'lead-assigned',notificationType:'lead-assigned',dedupeKey:`l_assign:${l.id}:${l.ownerId}:${l.version||1}`});
+ }
+ if(prior&&b.stageId&&b.stageId!==prior.stageId){
+  const managers=resolveManagerRecipients(g,l.ownerId,false);
+  if(managers.length){
+   const nextStage=stageOf(g,l.stageId);
+   notifyEvent(g,{eventKey:'l_stage',title:`Lead stage changed · ${l.companyName}`,message:`${g.actor.fullName} moved "${l.companyName}" to ${nextStage?.name||nextStage?.code||'new stage'}.`,recipientIds:managers,entityType:'leads',entityId:l.id,type:'lead-stage',notificationType:'lead-stage',dedupeKey:`l_stage:${l.id}:${l.stageId}:${todayIso}`});
+  }
+ }
+ return l;
 }
 export function syncProposalWithLead(g:Graph,proposal:RecordRow,generatedFile?:{fileId:string;format:string;fileName:string}){
  const nowIso=new Date().toISOString();

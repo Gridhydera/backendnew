@@ -9,6 +9,7 @@ import {projectLeadCalculation,saveLead,syncFollowUp,syncProposalWithLead,stageO
 import {calculate,calculateProposal,effectivePrice,proposalSizing} from '../leads/calculations';
 import {stock,createMovement,inventoryAction} from '../inventory/inventory.service';
 import {createLeave,updateLeave,leaveAction,balance,monthlyLeaveReport,recordAttendance,markAttendanceAbsent,unmarkAttendanceAbsent,attendance,visitAction,queue,reminder,publish} from './workflow.service';
+import {notifyEvent,resolveManagerRecipients} from './notification-events';
 import {changeReportingTimings,resolveSchedule,timingResult,validTimingDate} from './reporting-timings';
 import {zonedTime} from '../../common/clock';
 import {dashboardData} from './dashboard';
@@ -32,7 +33,9 @@ export function taskCreate(g:Graph,b:Data){
  if(g.actor.roleCode==='Member'&&!b.assigneeIds.includes(g.actor.employeeId))throw new ForbiddenException('A Member must remain assigned to a task they create');
  for(const id of b.assigneeIds)g.get('employees',id);
  if(b.leadId)get(g,'leads',b.leadId);
- return g.create('tasks',{...b,ownerId:b.assigneeIds[0],createdByName:g.actor.fullName,status:'todo',code:'TSK-'+String(g.list('tasks',undefined,true).length+1).padStart(5,'0')});
+ const created=g.create('tasks',{...b,ownerId:b.assigneeIds[0],createdByName:g.actor.fullName,status:'todo',code:'TSK-'+String(g.list('tasks',undefined,true).length+1).padStart(5,'0')});
+ notifyEvent(g,{eventKey:'t_assign',title:`Task assigned · ${created.title}`,message:`${g.actor.fullName} assigned you "${created.title}"${created.dueDate?` (due ${created.dueDate})`:''}.`,recipientIds:b.assigneeIds,entityType:'tasks',entityId:created.id,type:'task-assigned',notificationType:'task-assigned',dedupeKey:`t_assign:${created.id}:create`});
+ return created;
 }
 const itemRequestCode=(g:Graph)=>{
  const next=g.list('item-requests',undefined,true).reduce((max,row)=>{
@@ -94,8 +97,32 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  if(path==='/leads/{id}'&&method==='PATCH'){get(g,'leads',p.id);return saveLead(g,b,p.id);}
  if(root==='leads'&&p.id){
   const l=get(g,'leads',p.id);
-  if(action==='stage'&&method==='PATCH'){changedVersion(l,b);g.get('master:lead-stages',b.stageId);const stageHistory={...(l.stageHistory||{}),[b.stageId]:today(g.timezone)};g.update(l,{stageId:b.stageId,stageHistory},false);syncFollowUp(g,l,true);const projected=projectLeadCalculation(g,l);g.update(l,{calculation:projected.calculation,score:projected.score,priorityBand:projected.priorityBand,calculationStatus:projected.calculationStatus,calculationError:projected.calculationError},false);return l;}
-  if(action==='owner'&&method==='PATCH'){changedVersion(l,b);if(b.ownerId)g.get('employees',b.ownerId);g.update(l,{ownerId:b.ownerId},false);syncFollowUp(g,l);return l;}
+  if(action==='stage'&&method==='PATCH'){
+   changedVersion(l,b);
+   const prevStageId=l.stageId;
+   const nextStage=g.get('master:lead-stages',b.stageId);
+   const stageHistory={...(l.stageHistory||{}),[b.stageId]:today(g.timezone)};
+   g.update(l,{stageId:b.stageId,stageHistory},false);
+   syncFollowUp(g,l,true);
+   const projected=projectLeadCalculation(g,l);
+   g.update(l,{calculation:projected.calculation,score:projected.score,priorityBand:projected.priorityBand,calculationStatus:projected.calculationStatus,calculationError:projected.calculationError},false);
+   if(b.stageId!==prevStageId){
+    const managers=resolveManagerRecipients(g,l.ownerId,false);
+    if(managers.length)notifyEvent(g,{eventKey:'l_stage',title:`Lead stage changed · ${l.companyName}`,message:`${g.actor.fullName} moved "${l.companyName}" to ${nextStage?.name||nextStage?.code||'new stage'}.`,recipientIds:managers,entityType:'leads',entityId:l.id,type:'lead-stage',notificationType:'lead-stage',dedupeKey:`l_stage:${l.id}:${l.stageId}:${today(g.timezone)}`});
+   }
+   return l;
+  }
+  if(action==='owner'&&method==='PATCH'){
+   changedVersion(l,b);
+   const prevOwnerId=l.ownerId;
+   if(b.ownerId)g.get('employees',b.ownerId);
+   g.update(l,{ownerId:b.ownerId},false);
+   syncFollowUp(g,l);
+   if(b.ownerId&&b.ownerId!==prevOwnerId){
+    notifyEvent(g,{eventKey:'l_assign',title:`Lead assigned · ${l.companyName}`,message:`${g.actor.fullName} assigned you "${l.companyName}"${l.code?` (${l.code})`:''}.`,recipientIds:[b.ownerId],entityType:'leads',entityId:l.id,type:'lead-assigned',notificationType:'lead-assigned',dedupeKey:`l_assign:${l.id}:${b.ownerId}:${l.version||1}`});
+   }
+   return l;
+  }
   if(action==='site-location'){
    const lat=finite(b.latitude,'latitude'),lon=finite(b.longitude,'longitude');
    if(lat<-90||lat>90)throw new BadRequestException('latitude must be between -90 and 90');
@@ -185,13 +212,25 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   }
   if(path==='/tasks/{id}'&&method==='PATCH'){
    if(b.title!=null&&b.title.trim().length<4)throw new BadRequestException('Title needs at least four characters');
+   const prevAssignees=new Set<string>(Array.isArray(t.assigneeIds)?t.assigneeIds:[]);
    if(b.assigneeIds){required(b,'assigneeIds');for(const id of b.assigneeIds)g.get('employees',id);b.ownerId=b.assigneeIds[0];}
    const updated=g.update(t,b);
+   if(b.assigneeIds){
+    const added=(b.assigneeIds as string[]).filter(id=>!prevAssignees.has(id));
+    if(added.length)notifyEvent(g,{eventKey:'t_assign',title:`Task assigned · ${updated.title}`,message:`${g.actor.fullName} assigned you "${updated.title}"${updated.dueDate?` (due ${updated.dueDate})`:''}.`,recipientIds:added,entityType:'tasks',entityId:updated.id,type:'task-assigned',notificationType:'task-assigned'});
+   }
    if(t.followUpOf&&b.dueDate)g.update(g.get('leads',t.followUpOf),{followUpDate:b.dueDate},false);
    return updated;
   }
   if(action==='complete')return completeTask(g,t,b);
-  if(action==='assignees'){required(b,'assigneeIds');for(const id of b.assigneeIds)g.get('employees',id);return g.update(t,{...b,ownerId:b.assigneeIds[0]});}
+  if(action==='assignees'){
+   required(b,'assigneeIds');for(const id of b.assigneeIds)g.get('employees',id);
+   const prevAssignees=new Set<string>(Array.isArray(t.assigneeIds)?t.assigneeIds:[]);
+   const updated=g.update(t,{...b,ownerId:b.assigneeIds[0]});
+   const added=(b.assigneeIds as string[]).filter(id=>!prevAssignees.has(id));
+   if(added.length)notifyEvent(g,{eventKey:'t_assign',title:`Task assigned · ${updated.title}`,message:`${g.actor.fullName} assigned you "${updated.title}"${updated.dueDate?` (due ${updated.dueDate})`:''}.`,recipientIds:added,entityType:'tasks',entityId:updated.id,type:'task-assigned',notificationType:'task-assigned'});
+   return updated;
+  }
   if(action==='due-date'){g.update(t,b);if(t.followUpOf){g.update(g.get('leads',t.followUpOf),{followUpDate:b.dueDate},false);}return t;}
   if(action==='status'){
    const status=g.get('master:task-statuses',b.statusId);if(status.completesTask)return completeTask(g,t,b);return g.update(t,{status:status.systemStateCode,version:b.version});
@@ -706,13 +745,13 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
     if(!emp||selfIds.has(emp.id)||(emp.userId&&selfIds.has(emp.userId)))continue;
     if(b.internal===true&&!isEmpManagerOrAdmin(emp))continue;
     notified.add(emp.id);
-    g.create('notifications',{title:`${g.actor.fullName} mentioned you`,message:`${parentLabel}: ${snippet}`,recipientIds:[emp.id],entityType:b.entityType,entityId:b.entityId,commentId:created.id,notificationType:'mention',ownerId:emp.id});
+    g.create('notifications',{title:`${g.actor.fullName} mentioned you`,message:`${parentLabel}: ${snippet}`,recipientIds:[emp.id],entityType:b.entityType,entityId:b.entityId,commentId:created.id,eventKey:'t_ment',type:'mention',notificationType:'mention',urgent:false,ownerId:emp.id});
    }
    if(parentComment){
     const replyEmp=activeEmps.find(e=>e.id===parentComment!.ownerId||e.userId===parentComment!.createdBy);
     if(replyEmp&&!selfIds.has(replyEmp.id)&&(!replyEmp.userId||!selfIds.has(replyEmp.userId))&&!notified.has(replyEmp.id)){
      if(!(b.internal===true&&!isEmpManagerOrAdmin(replyEmp))){
-      g.create('notifications',{title:`${g.actor.fullName} replied to your comment`,message:`${parentLabel}: ${snippet}`,recipientIds:[replyEmp.id],entityType:b.entityType,entityId:b.entityId,commentId:created.id,notificationType:'comment-reply',ownerId:replyEmp.id});
+      g.create('notifications',{title:`${g.actor.fullName} replied to your comment`,message:`${parentLabel}: ${snippet}`,recipientIds:[replyEmp.id],entityType:b.entityType,entityId:b.entityId,commentId:created.id,eventKey:'t_ment',type:'comment-reply',notificationType:'comment-reply',urgent:false,ownerId:replyEmp.id});
      }
     }
    }

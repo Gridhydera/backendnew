@@ -4,7 +4,7 @@ import {ApiTags,ApiOperation,ApiBody,ApiParam,ApiQuery,ApiResponse,ApiConsumes} 
 import {DispatcherService} from '../../common/dispatcher.service';
 import {AuthService} from '../auth/auth.service';
 import {PrismaService} from '../../database/prisma.service';
-import {registerPushToken,unregisterPushToken} from '../notifications/expo-push.service';
+import {getPushTokenStatus,listRegisteredDevices,registerPushToken,unregisterPushToken} from '../notifications/expo-push.service';
 @ApiTags("Comments, notes, files and reminders")
 @Controller('api/v1')
 export class CommentsNotesFilesAndRemindersController {
@@ -208,11 +208,21 @@ export class CommentsNotesFilesAndRemindersController {
  @ApiResponse({"status":200,"description":"Own reaction removed"})
  @Delete("comments/:id/reactions/:reactionCode")
  async operation25(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"Comments, notes, files and reminders","method":"DELETE","path":"/api/v1/comments/{id}/reactions/{reactionCode}","fields":"Path: id, reactionCode","response":"Own reaction removed","access":"Parent-record access; private notes limited; webhooks verify provider signature"},req,res);}
+ @Get("devices")
+ async listDevices(@Req() req:any){
+  await this.auth.authenticate(req,false);
+  return {data:await listRegisteredDevices(this.db,req.actor,req.query||{})};
+ }
+ @Get("notifications/push-token/status")
+ async pushTokenStatus(@Req() req:any){
+  await this.auth.authenticate(req,false);
+  return {data:await getPushTokenStatus(this.db,req.actor,req.query||{})};
+ }
  @Post("notifications/push-token")
  @HttpCode(200)
  async registerPush(@Req() req:any){
   await this.auth.authenticate(req,false);
-  return {data:await registerPushToken(this.db,req.actor,req.body||{})};
+  return {data:await registerPushToken(this.db,req.actor,req.body||{},req.headers)};
  }
  @Delete("notifications/push-token")
  async unregisterPush(@Req() req:any){

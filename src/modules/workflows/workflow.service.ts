@@ -5,6 +5,7 @@ import {resolveSchedule,timingResult} from './reporting-timings';
 import {Data,RecordRow} from '../../common/types';
 import {syncFollowUp,stageOf} from '../leads/leads.service';
 import {assertAccess,canSee} from './access';
+import {notifyEvent,resolveManagerRecipients} from './notification-events';
 function workingDays(g:Graph,employeeId:string,from:string,to:string,half=false){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(from)||!/^\d{4}-\d{2}-\d{2}$/.test(to)||!Number.isFinite(Date.parse(from))||!Number.isFinite(Date.parse(to)))throw new BadRequestException('Valid dates required');
  if(to<from)throw new BadRequestException('End date precedes start date');
@@ -71,7 +72,14 @@ export function createLeave(g:Graph,b:Data){
  if(g.list('leave-requests').some(l=>l.employeeId===employeeId&&!['Rejected','Cancelled'].includes(l.status)&&l.fromDate<=b.toDate&&l.toDate>=b.fromDate))throw new ConflictException('Leave overlaps an existing request');
  const days=workingDays(g,employeeId,b.fromDate,b.toDate,b.halfDay);
  if(!days)throw new BadRequestException('No working days selected');
- return g.create('leave-requests',{...b,employeeId,ownerId:employeeId,days,status:'Pending',journey:[]});
+ const created=g.create('leave-requests',{...b,employeeId,ownerId:employeeId,days,status:'Pending',journey:[]});
+ const approvers=resolveManagerRecipients(g,employeeId,false);
+ if(approvers.length){
+  const emp=g.list('employees').find(e=>e.id===employeeId);
+  const leaveType=g.list('master:leave-types').find(t=>t.id===b.leaveTypeId);
+  notifyEvent(g,{eventKey:'v_apply',title:`Leave applied · ${emp?.fullName||'Team member'}`,message:`${emp?.fullName||'Team member'} applied for ${days} day${days===1?'':'s'} of ${leaveType?.name||'leave'} (${b.fromDate}${b.toDate&&b.toDate!==b.fromDate?` to ${b.toDate}`:''}).`,recipientIds:approvers,entityType:'leave-requests',entityId:created.id,type:'leave-apply',notificationType:'leave-apply',dedupeKey:`v_apply:${created.id}`});
+ }
+ return created;
 }
 export function updateLeave(g:Graph,id:string,b:Data){
  const r=g.get('leave-requests',id);changedVersion(r,b);
@@ -103,7 +111,13 @@ export function leaveAction(g:Graph,id:string,action:string,b:Data){
   const policy=g.list('leave-policies').filter(p=>p.leaveTypeId===r.leaveTypeId&&p.effectiveFrom<=today(g.timezone)).sort((a,b)=>b.effectiveFrom.localeCompare(a.effectiveFrom))[0];
   if(policy?.appealEnabled===false||r.status!=='Rejected'||Number(r.appealCount||0)>=Number(policy?.maxAppeals??1)||today(g.timezone)>plusDays(r.rejectedDate,Number(policy?.appealDays??7)))throw new ConflictException('Appeal unavailable');
   const mergedAttachments=[...new Set([...(Array.isArray(r.attachmentIds)?r.attachmentIds:[]),...(Array.isArray(b.attachmentIds)?b.attachmentIds:[])])];
-  return g.update(r,{status:'Appealed',appealUsed:true,appealCount:Number(r.appealCount||0)+1,appealReason:b.reason,attachmentIds:mergedAttachments,journey:[...(r.journey||[]),{action:'appeal',by:g.actor.id,at:new Date().toISOString(),reason:b.reason,attachmentIds:Array.isArray(b.attachmentIds)?b.attachmentIds:[]}]},false);
+  const updated=g.update(r,{status:'Appealed',appealUsed:true,appealCount:Number(r.appealCount||0)+1,appealReason:b.reason,attachmentIds:mergedAttachments,journey:[...(r.journey||[]),{action:'appeal',by:g.actor.id,at:new Date().toISOString(),reason:b.reason,attachmentIds:Array.isArray(b.attachmentIds)?b.attachmentIds:[]}]},false);
+  const approvers=resolveManagerRecipients(g,r.employeeId,true);
+  if(approvers.length){
+   const emp=g.list('employees').find(e=>e.id===r.employeeId);
+   notifyEvent(g,{eventKey:'v_app',title:`Leave appeal · ${emp?.fullName||'Team member'}`,message:`${emp?.fullName||'Team member'} appealed a rejected leave (${r.fromDate}${r.toDate&&r.toDate!==r.fromDate?` to ${r.toDate}`:''}). Reason: ${b.reason}`,recipientIds:approvers,entityType:'leave-requests',entityId:r.id,type:'leave-appeal',notificationType:'leave-appeal',urgent:true,dedupeKey:`v_app:${r.id}:${updated.appealCount}`});
+  }
+  return updated;
  }
  g.approval('leave');
  const expected=['approve','reject'].includes(action)?'Pending':'Appealed';
@@ -119,7 +133,7 @@ export function leaveAction(g:Graph,id:string,action:string,b:Data){
  const updated=g.update(r,{status,approvedBy:g.actor.id,approvedName:g.actor.fullName,approvedAt:new Date().toISOString(),rejectedDate:status==='Rejected'?today(g.timezone):r.rejectedDate,journey:[...(r.journey||[]),{action,by:g.actor.id,at:new Date().toISOString(),reason:b.reason||b.note||''}]},false);
  if(r.employeeId&&r.employeeId!==g.actor.employeeId){
   const label=action==='reapprove'?'re-approved after appeal':action==='keep-rejection'?'kept rejected after appeal':status.toLowerCase();
-  g.create('notifications',{title:`Leave request ${label}`,message:`Your leave request (${r.fromDate}${r.toDate&&r.toDate!==r.fromDate?` to ${r.toDate}`:''}) was ${label} by ${g.actor.fullName}.${b.reason?` Note: ${b.reason}`:''}`,recipientIds:[r.employeeId],entityType:'leave-requests',entityId:r.id,notificationType:'leave-decision',ownerId:r.employeeId});
+  notifyEvent(g,{eventKey:'v_dec',title:`Leave request ${label}`,message:`Your leave request (${r.fromDate}${r.toDate&&r.toDate!==r.fromDate?` to ${r.toDate}`:''}) was ${label} by ${g.actor.fullName}.${b.reason?` Note: ${b.reason}`:''}`,recipientIds:[r.employeeId],entityType:'leave-requests',entityId:r.id,type:'leave-decision',notificationType:'leave-decision',dedupeKey:`v_dec:${r.id}:${action}:${updated.version||1}`,allowSelf:true});
  }
  return updated;
 }
@@ -206,7 +220,17 @@ export function recordAttendance(g:Graph,type:string,b:Data){
    insideRadius=metres<=Number(office.geofenceRadiusMetres||120);
    if(!insideRadius&&!office.allowOutsideCheckIn&&!b.outsideRadiusReason)throw new BadRequestException('Outside office radius. A reason is required.');
   }else if(!b.locationUnavailableReason)throw new BadRequestException('Provide location or locationUnavailableReason');
-  return g.create('attendance',{...b,insideRadius,type,date:attendanceDate,employeeId,ownerId:employeeId});
+  const created=g.create('attendance',{...b,insideRadius,type,date:attendanceDate,employeeId,ownerId:employeeId});
+  const schedule=resolveSchedule(g.list('reporting-timings'),employeeId,attendanceDate);
+  const check=timingResult(g,schedule,attendanceDate,created.createdAt,null);
+  if(check.late){
+   const managers=resolveManagerRecipients(g,employeeId,false);
+   const emp=g.list('employees').find(e=>e.id===employeeId);
+   if(managers.length){
+    notifyEvent(g,{eventKey:'a_late',title:`Late check-in · ${emp?.fullName||'Team member'}`,message:`${emp?.fullName||'Team member'} checked in ${check.lateMinutes||0} min late on ${attendanceDate}.`,recipientIds:managers,entityType:'employees',entityId:employeeId,type:'late-check-in',notificationType:'late-check-in',dedupeKey:`a_late:${employeeId}:${attendanceDate}`});
+   }
+  }
+  return created;
  }
  return g.create('attendance',{...b,type,date:attendanceDate,employeeId,ownerId:employeeId});
 }

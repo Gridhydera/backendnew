@@ -25,7 +25,7 @@ import { sendProvider } from '../modules/workflows/provider';
 import { runReport } from '../modules/workflows/reports';
 import { exportFormattedReport } from '../modules/workflows/report-export';
 import { JobsService } from '../modules/workflows/jobs.service';
-import { ExpoPushItem, sendExpoPushMessages } from '../modules/notifications/expo-push.service';
+import { ExpoPushItem, extractDeviceMetadata, pushChannelForEvent, sendExpoPushMessages, upsertDeviceRecord } from '../modules/notifications/expo-push.service';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import catalogue from '../../docs/Grid-Backend-API-Catalog.json';
@@ -360,9 +360,14 @@ export class DispatcherService {
         if (employeeId && g.transaction?.trackingSession && g.transaction?.trackingLocation) {
           const parsed = b.points.map((point: Data) => trackingPoint({ ...point, capturedAt: point.timestamp || point.capturedAt }));
           let session = await g.transaction.trackingSession.findFirst({ where: { organizationId: g.actor.organizationId, employeeId, status: 'active' } });
+          const devMeta = extractDeviceMetadata(b, req.headers);
+          const resolvedBatchDeviceId = devMeta.deviceId || String(b.deviceId || 'field-batch').slice(0, 191) || null;
           if (!session) {
             const now = new Date();
-            session = await g.transaction.trackingSession.create({ data: { organizationId: g.actor.organizationId, employeeId, deviceId: String(b.deviceId || 'field-batch').slice(0, 191) || null, startedAt: now, endedAt: now, status: 'stopped' } });
+            session = await g.transaction.trackingSession.create({ data: { organizationId: g.actor.organizationId, employeeId, deviceId: resolvedBatchDeviceId, startedAt: now, endedAt: now, status: 'stopped' } });
+          }
+          if (devMeta.deviceId) {
+            await upsertDeviceRecord(this.db, g.actor, devMeta, { lastTrackingAt: new Date().toISOString() });
           }
           const created = await g.transaction.trackingLocation.createMany({ data: parsed.map((pt: any) => ({ ...pt, organizationId: g.actor.organizationId, sessionId: session.id })), skipDuplicates: true });
           result = { accepted: created.count, duplicates: parsed.length - created.count };
@@ -920,13 +925,20 @@ export class DispatcherService {
           const pushItems: ExpoPushItem[] = [];
           for (const row of g.rows) {
             if (g.dirty.has(row.id) && row.kind === 'notifications' && !row.deletedAt && !beforeNotifIds.has(row.id) && Array.isArray(row.recipientIds) && row.recipientIds.length) {
+              const pushEntityType = row.entityType === 'reporting-timings' ? 'employees' : row.entityType;
               pushItems.push({
                 title: row.title || 'Grid notification',
                 body: String(row.message || '').replace(/\*\*/g, '').trim(),
                 recipientIds: row.recipientIds,
+                channelId: pushChannelForEvent(row.eventKey, Boolean(row.urgent)),
+                priority: 'high',
                 data: {
-                  entityType: row.entityType,
+                  entityType: pushEntityType,
                   entityId: row.entityId,
+                  ...(row.entityType === 'reporting-timings' ? { eventType: 'reporting-timings' } : {}),
+                  ...(row.eventKey ? { eventKey: row.eventKey } : {}),
+                  ...(row.urgent ? { urgent: true } : {}),
+                  ...(row.type ? { type: row.type } : {}),
                   ...(row.commentId ? { commentId: row.commentId } : {}),
                   ...(row.notificationType ? { notificationType: row.notificationType } : {}),
                 },
