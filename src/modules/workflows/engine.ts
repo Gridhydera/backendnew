@@ -8,7 +8,7 @@ import {masterRequest} from '../masters/masters.service';
 import {projectLeadCalculation,saveLead,syncFollowUp,syncProposalWithLead,stageOf,cadence,isValidGstin} from '../leads/leads.service';
 import {calculate,calculateProposal,effectivePrice,proposalSizing} from '../leads/calculations';
 import {stock,createMovement,inventoryAction} from '../inventory/inventory.service';
-import {createLeave,updateLeave,leaveAction,balance,monthlyLeaveReport,recordAttendance,markAttendanceAbsent,attendance,visitAction,queue,reminder,publish} from './workflow.service';
+import {createLeave,updateLeave,leaveAction,balance,monthlyLeaveReport,recordAttendance,markAttendanceAbsent,unmarkAttendanceAbsent,attendance,visitAction,queue,reminder,publish} from './workflow.service';
 import {changeReportingTimings,resolveSchedule,timingResult,validTimingDate} from './reporting-timings';
 import {zonedTime} from '../../common/clock';
 import {dashboardData} from './dashboard';
@@ -282,6 +282,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   return out;
  }
  if(path==='/attendance/mark-absent'&&method==='POST')return markAttendanceAbsent(g,b);
+ if(path==='/attendance/unmark-absent'&&method==='POST')return unmarkAttendanceAbsent(g,b);
  if(root==='attendance'&&['check-in','check-out'].includes(action))return recordAttendance(g,action,b);
  if(path==='/attendance'||path==='/attendance/summary'){
   const date=q.date||today(g.timezone);
@@ -888,7 +889,31 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   const appeals=leaveRows.filter(row=>row.status==='Appealed');
   const attendanceRows=employees.map(employee=>({employee,result:attendance(g,employee,date)}));
   const lateAttendance=attendanceRows.filter(row=>row.result.status==='late');
-  const absences=attendanceRows.filter(row=>row.result.status==='absent');
+  const localDateKey=(iso:any)=>{if(!iso)return '';try{return new Intl.DateTimeFormat('en-CA',{timeZone:g.timezone}).format(new Date(iso));}catch{return String(iso).slice(0,10);}};
+  const todayEmployeeReminders=new Map<string,Data>();
+  const todayTaskReminders=new Map<string,Data>();
+  for(const rem of g.list('reminders')){
+   if(rem.deletedAt||['cancelled','stopped','failed'].includes(String(rem.status||'')))continue;
+   if(localDateKey(rem.createdAt)!==date)continue;
+   if(rem.entityType==='employees'&&/check[\s-]*in/i.test(String(rem.message||''))){
+    const prev=todayEmployeeReminders.get(rem.entityId);
+    if(!prev||String(rem.createdAt||'')>=String(prev.createdAt||''))todayEmployeeReminders.set(rem.entityId,rem);
+   }else if(rem.entityType==='tasks'){
+    const prev=todayTaskReminders.get(rem.entityId);
+    if(!prev||String(rem.createdAt||'')>=String(prev.createdAt||''))todayTaskReminders.set(rem.entityId,rem);
+   }
+  }
+  const enrichTaskReminder=(task:Data):Data=>{
+   const match=todayTaskReminders.get(task.id);
+   return {...task,reminded:Boolean(match),remindedAt:match?.createdAt||null,reminder:match?{id:match.id,status:match.status,createdAt:match.createdAt}:null};
+  };
+  const enrichedDueTasks=dueTasks.map(enrichTaskReminder);
+  const remindedTaskIdsToday=[...todayTaskReminders.keys()];
+  const absences=attendanceRows.filter(row=>row.result.status==='absent').map(row=>{
+   const match=todayEmployeeReminders.get(row.employee?.id);
+   return {...row,reminded:Boolean(match),remindedAt:match?.createdAt||null,reminder:match?{id:match.id,status:match.status,createdAt:match.createdAt}:null};
+  });
+  const remindedEmployeeIdsToday=[...todayEmployeeReminders.keys()];
   const pendingItemRequests=permitted(g,'item-requests').filter(row=>row.status==='pending'&&(!officeId||empIds.has(row.requesterId||row.ownerId)));
   const inventoryApprovals=permitted(g,'inventory-movements').filter(row=>['pending','requested'].includes(row.status));
   const pendingRegularisations=permitted(g,'attendance-regularisations').filter(row=>row.status==='Pending'&&(!officeId||empIds.has(row.employeeId)));
@@ -900,18 +925,18 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   const activeVisits=permitted(g,'visits').filter(row=>!row.checkOutAt&&row.status==='active'&&(!officeId||empIds.has(row.employeeId)));
   const masterRows=(kind:string)=>g.list('master:'+kind).filter(row=>row.active!==false);
   const actorIds=new Set([g.actor.id,g.actor.employeeId].filter(Boolean));
-  const myTasks=dueTasks.filter(task=>(task.assigneeIds||[]).some((id:string)=>actorIds.has(id))||actorIds.has(task.ownerId));
+  const myTasks=enrichedDueTasks.filter(task=>(task.assigneeIds||[]).some((id:string)=>actorIds.has(id))||actorIds.has(task.ownerId));
   const myFollowups=dueFollowups.filter(lead=>actorIds.has(lead.ownerId));
   const dashboard=dashboardData(g,{range:'today',...(officeId?{officeId}:{})});
   return {
    ...dashboard,date,
    leads:{total:leads.length,open:openLeads.length},
-   tasks:{total:tasks.length,due:dueTasks.length,myDue:myTasks.length},
-   dueTasks,myTasks,dueFollowups,myFollowups,
-   announcements,pendingLeaves,appeals,lateAttendance,absences,
+   tasks:{total:tasks.length,due:enrichedDueTasks.length,myDue:myTasks.length},
+   dueTasks:enrichedDueTasks,myTasks,dueFollowups,myFollowups,remindedTaskIdsToday,
+   announcements,pendingLeaves,appeals,lateAttendance,absences,remindedEmployeeIdsToday,
    attendance:attendanceRows,
    upcomingAnnouncements,upcomingHolidays,activeVisits,
-   employees,offices:permitted(g,'offices'),leadRows:leads,items:permitted(g,'items'),categories:masterRows('item-categories'),subcategories:masterRows('item-subcategories'),units:masterRows('units'),leaveTypes:masterRows('leave-types'),priorities:masterRows('task-priorities'),
+   employees,offices:permitted(g,'offices'),leadRows:leads,items:permitted(g,'items'),categories:masterRows('item-categories'),subcategories:masterRows('item-subcategories'),units:masterRows('units'),taxRates:masterRows('tax-rates'),leaveTypes:masterRows('leave-types'),priorities:masterRows('task-priorities'),
    pendingItemRequests,inventoryApprovals,pendingRegularisations,pendingCompOff,
   };
  }

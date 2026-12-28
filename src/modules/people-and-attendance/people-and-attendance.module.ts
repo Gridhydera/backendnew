@@ -24,6 +24,12 @@ export class PeopleAndAttendanceController {
  @Post("attendance/mark-absent")
  @HttpCode(200)
  async operationMarkAbsent(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"People and attendance","method":"POST","path":"/api/v1/attendance/mark-absent","fields":"employeeId*, date, reason","response":"Marked absent record","access":"Manager/Admin attendance permission"},req,res);}
+ @ApiOperation({"summary":"/api/v1/attendance/unmark-absent","description":"employeeId*, date, reason | Manager/Admin attendance permission"})
+ @ApiResponse({"status":200,"description":"Undone marked absent record"})
+ @ApiBody({"schema":{"type":"object","description":"employeeId*, date, reason","properties":{"employeeId":{"type":"string"},"date":{"type":"string"},"reason":{"type":"string"}},"required":["employeeId"],"additionalProperties":false}})
+ @Post("attendance/unmark-absent")
+ @HttpCode(200)
+ async operationUnmarkAbsent(@Req() req:any,@Res({passthrough:true}) res:any){return this.dispatcher.handle({"module":"People and attendance","method":"POST","path":"/api/v1/attendance/unmark-absent","fields":"employeeId*, date, reason","response":"Undone marked absent record","access":"Manager/Admin attendance permission"},req,res);}
  @ApiOperation({"summary":"/api/v1/attendance/check-in","description":"officeId*, latitude, longitude, accuracyMetres, outsideRadiusReason, locationUnavailableReason | Own/team scope; regularisation decisions require approval permission"})
  @ApiResponse({"status":200,"description":"Server-timestamped check-in"})
  @ApiBody({"schema":{"type":"object","description":"officeId*, latitude, longitude, accuracyMetres, outsideRadiusReason, locationUnavailableReason","properties":{"officeId":{"type":"string"},"latitude":{"type":"string"},"longitude":{"type":"string"},"accuracyMetres":{"type":"string"},"outsideRadiusReason":{"type":"string"},"locationUnavailableReason":{"type":"string"}},"required":["officeId"],"additionalProperties":false}})

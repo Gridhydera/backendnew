@@ -30,7 +30,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import catalogue from '../../docs/Grid-Backend-API-Catalog.json';
 import definitions from '../../assets/report-definitions.json';
-const TODAY_KINDS = ['roles', 'employees', 'leads', 'tasks', 'leave-requests', 'reporting-timings', 'attendance', 'holidays', 'attendance-regularisations', 'item-requests', 'inventory-movements', 'announcements', 'visits', 'offices', 'items', 'proposals', 'comp-off-claims', 'price-bases', 'priority-rules', 'master:lead-types', 'master:lead-stages', 'master:item-categories', 'master:item-subcategories', 'master:units', 'master:leave-types', 'master:task-priorities', 'master:states', 'master:fuels', 'master:equipment-types', 'master:cylinder-types', 'master:biomass-types'];
+const TODAY_KINDS = ['roles', 'employees', 'leads', 'tasks', 'leave-requests', 'reporting-timings', 'attendance', 'holidays', 'attendance-regularisations', 'item-requests', 'inventory-movements', 'announcements', 'visits', 'offices', 'items', 'proposals', 'comp-off-claims', 'price-bases', 'priority-rules', 'reminders', 'master:lead-types', 'master:lead-stages', 'master:item-categories', 'master:item-subcategories', 'master:units', 'master:tax-rates', 'master:leave-types', 'master:task-priorities', 'master:states', 'master:fuels', 'master:equipment-types', 'master:cylinder-types', 'master:biomass-types'];
 const DASHBOARD_KINDS = ['roles', 'employees', 'offices', 'leads', 'tasks', 'proposals', 'visits', 'leave-requests', 'reporting-timings', 'attendance', 'holidays', 'attendance-regularisations', 'comp-off-claims', 'item-requests', 'inventory-movements', 'price-bases', 'priority-rules', 'master:lead-types', 'master:lead-stages', 'master:states', 'master:leave-types', 'master:fuels', 'master:units', 'master:equipment-types', 'master:cylinder-types', 'master:biomass-types'];
 const FORM_OPTION_KINDS = ['roles', 'follow-up-rules', 'master:lead-types', 'master:lead-sources', 'master:lead-stages', 'master:plant-types', 'master:equipment-types', 'master:plant-equipment-mappings', 'master:fuels', 'master:units', 'master:brands', 'master:cylinder-types', 'master:retail-business-types', 'master:biomass-types'];
 const FIELD_SUMMARY_KINDS = ['roles', 'settings', 'employees', 'offices', 'visits', 'locations', 'leads', 'tasks', 'follow-ups', 'proposals', 'master:visit-outcomes', 'reporting-timings', 'attendance', 'holidays', 'leave-requests', 'attendance-regularisations'];
@@ -215,6 +215,15 @@ export function decorateOwnerNames(result: any, route: string, employees: any[] 
     };
   };
   if (route === '/today' && result && typeof result === 'object') {
+    const decorateAttendanceRow = (row: Data) => {
+      if (!row?.result?.markedAbsent || row.result.markedAbsentByName || !row.result.markedAbsentBy) return row;
+      return { ...row, result: { ...row.result, markedAbsentByName: resolveName(row.result.markedAbsentBy) || null } };
+    };
+    const decorateItemRequest = (req: Data) => {
+      if (!req || typeof req !== 'object') return req;
+      const resolved = resolveName(req.ownerId || req.createdBy) || req.submittedByName || req.requesterName || null;
+      return { ...req, requesterName: resolved, submittedByName: req.submittedByName || resolved };
+    };
     return {
       ...result,
       dueFollowups: Array.isArray(result.dueFollowups) ? result.dueFollowups.map(decorateLead) : result.dueFollowups,
@@ -222,6 +231,9 @@ export function decorateOwnerNames(result: any, route: string, employees: any[] 
       leadRows: Array.isArray(result.leadRows) ? result.leadRows.map(decorateLead) : result.leadRows,
       dueTasks: Array.isArray(result.dueTasks) ? result.dueTasks.map(decorateTask) : result.dueTasks,
       myTasks: Array.isArray(result.myTasks) ? result.myTasks.map(decorateTask) : result.myTasks,
+      absences: Array.isArray(result.absences) ? result.absences.map(decorateAttendanceRow) : result.absences,
+      attendance: Array.isArray(result.attendance) ? result.attendance.map(decorateAttendanceRow) : result.attendance,
+      pendingItemRequests: Array.isArray(result.pendingItemRequests) ? result.pendingItemRequests.map(decorateItemRequest) : result.pendingItemRequests,
     };
   }
   if (route === '/leads' || route === '/leads/{id}') {

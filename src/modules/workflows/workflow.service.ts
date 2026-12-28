@@ -138,7 +138,7 @@ export function attendance(g:Graph,employee:RecordRow,date:string){
  const checkIn=regularised?.checkInAt?{createdAt:regularised.checkInAt}:rawCheckIn,checkOut=regularised?.checkOutAt?{createdAt:regularised.checkOutAt}:events.find(x=>x.type==='check-out');
  if(!checkIn){
   const markedAbsent=events.find(x=>x.type==='absent');
-  return {employeeId:employee.id,date,status:'absent',markedAbsent:!!markedAbsent,absentReason:markedAbsent?.reason||'',schedule};
+  return {employeeId:employee.id,date,status:'absent',markedAbsent:!!markedAbsent,absentRecordId:markedAbsent?.id||null,absentReason:markedAbsent?.reason||'',markedAbsentBy:markedAbsent?.markedBy||null,markedAbsentByName:markedAbsent?.markedByName||null,markedAbsentAt:markedAbsent?.markedAt||markedAbsent?.createdAt||null,schedule};
  }
  const calculated=timingResult(g,schedule,date,checkIn.createdAt,checkOut?.createdAt||null);
  const officeId=rawCheckIn?.officeId||employee.officeId||null;
@@ -166,7 +166,27 @@ export function markAttendanceAbsent(g:Graph,b:Data){
  if(['leave','holiday','off'].includes(current.status))throw new ConflictException(`Cannot mark absent on a ${current.status} day`);
  const existing=g.list('attendance').find(x=>x.employeeId===employee.id&&x.date===date&&x.type==='absent');
  if(existing)return existing;
- return g.create('attendance',{type:'absent',date,employeeId:employee.id,ownerId:employee.id,reason:String(b.reason||'Marked absent from Field Activity check-ins').trim(),markedBy:g.actor.id});
+ const markedAt=new Date().toISOString();
+ const created=g.create('attendance',{type:'absent',date,employeeId:employee.id,ownerId:employee.id,reason:String(b.reason||'Marked absent from Field Activity check-ins').trim(),markedBy:g.actor.id,markedByName:g.actor.fullName,markedAt});
+ g.event('mark-absent',created,{employeeId:employee.id,date,reason:created.reason,markedByName:g.actor.fullName,markedAt});
+ return created;
+}
+export function unmarkAttendanceAbsent(g:Graph,b:Data){
+ required(b,'employeeId');
+ const date=String(b.date||today(g.timezone));
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date>today(g.timezone))throw new BadRequestException('Use a valid date on or before today');
+ if(g.actor.roleCode!=='Admin'){
+  const role=g.list('roles').find(r=>r.code===g.actor.roleCode||r.name===g.actor.roleCode);
+  const perm=role?.permissions?.find((p:any)=>['attendance','field','employees'].includes(p.moduleCode)&&(p.actions?.includes('approve')||p.actions?.includes('write'))&&p.scope!=='own'&&p.scope!=='none');
+  if(!perm)throw new ForbiddenException('Manager or Admin permission required to undo marked absent');
+ }
+ const employee=g.get('employees',b.employeeId);
+ assertAccess(g,employee);
+ const existing=g.list('attendance').find(x=>x.employeeId===employee.id&&x.date===date&&x.type==='absent');
+ if(!existing)return {undone:false,employeeId:employee.id,date,recordId:null};
+ g.remove(existing);
+ g.event('unmark-absent',existing,{employeeId:employee.id,date,reason:String(b.reason||'Marked absent undone').trim(),undoneByName:g.actor.fullName});
+ return {undone:true,employeeId:employee.id,date,recordId:existing.id};
 }
 export function recordAttendance(g:Graph,type:string,b:Data){
  const employeeId=g.actor.employeeId;if(!employeeId)throw new BadRequestException('Account needs an employee profile');
@@ -245,6 +265,16 @@ export function reminder(g:Graph,b:Data){
  if(b.channels.some((c:string)=>!['App','Email','WhatsApp'].includes(c)))throw new BadRequestException('Unsupported channel');
  const recipients=[...new Set((Array.isArray(b.recipientIds)?b.recipientIds:[]).filter(Boolean).map(String))];
  if(!recipients.length)throw new BadRequestException('Select at least one recipient');
+ const localToday=today(g.timezone);
+ const isSameLocalDay=(iso:any)=>{if(!iso)return false;try{return new Intl.DateTimeFormat('en-CA',{timeZone:g.timezone}).format(new Date(iso))===localToday;}catch{return String(iso).slice(0,10)===localToday;}};
+ if(b.entityType==='employees'&&b.scheduleType==='now'&&/check[\s-]*in/i.test(String(b.message||''))){
+  const existingCheckIn=g.list('reminders').find(r=>r.entityType==='employees'&&r.entityId===b.entityId&&r.scheduleType==='now'&&!['cancelled','stopped','failed'].includes(String(r.status||''))&&/check[\s-]*in/i.test(String(r.message||''))&&isSameLocalDay(r.createdAt));
+  if(existingCheckIn)throw new ConflictException('Check-in reminder already queued for this employee today.');
+ }
+ if(b.entityType==='tasks'&&b.scheduleType==='now'){
+  const existingTaskRem=g.list('reminders').find(r=>r.entityType==='tasks'&&r.entityId===b.entityId&&r.scheduleType==='now'&&!['cancelled','stopped','failed'].includes(String(r.status||''))&&isSameLocalDay(r.createdAt));
+  if(existingTaskRem)throw new ConflictException('Reminder already sent for this task today.');
+ }
  const parent=g.rows.find(x=>x.id===b.entityId&&x.kind===b.entityType);
  const parentName=parent?.title||parent?.companyName||parent?.code||'';
  const title=String(b.title||'').trim()||(parentName?`Reminder · ${parentName}`:'Reminder');

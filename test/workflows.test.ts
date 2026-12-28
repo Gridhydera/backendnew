@@ -1110,3 +1110,118 @@ test('TD-09 decorateOwnerNames resolves user-only Admin and employee owners cons
     assert.equal(followUpsResult.data[0].ownerName, 'Grid Administrator');
     assert.equal(followUpsResult.data[0].lead.ownerName, null);
 });
+
+test('Attendance reminder persists reminded state on GET /today and blocks duplicate check-in reminders same day', async () => {
+    const { g } = fixture();
+    g.create('roles', {
+        code: 'Manager',
+        name: 'Manager',
+        permissions: [
+            { moduleCode: 'employees', actions: ['read'], scope: 'team' },
+            { moduleCode: 'attendance', actions: ['read', 'write'], scope: 'team' },
+            { moduleCode: 'reminders', actions: ['read', 'write'], scope: 'team' },
+            { moduleCode: 'today', actions: ['read'], scope: 'team' },
+        ],
+    });
+    const mgr = g.create('employees', { fullName: 'Manager', roleCode: 'Manager', active: true });
+    const emp = g.create('employees', { fullName: 'Raj', roleCode: 'Member', reportingManagerId: mgr.id, active: true });
+    g.create('reporting-timings', { employeeId: emp.id, startTime: '09:30', endTime: '18:30', graceMinutes: 15, workingDays: [1, 2, 3, 4, 5, 6, 0], effectiveFrom: '2026-01-01' });
+    g.actor = { id: 'u-mgr', organizationId: 'org', employeeId: mgr.id, roleCode: 'Manager', fullName: 'Manager' };
+    const postOp = { path: '/api/v1/reminders', method: 'POST', fields: '', response: '', access: '', module: 'Reminders' };
+    const created = execute(g, postOp, {}, { entityType: 'employees', entityId: emp.id, recipientIds: [emp.id], channels: ['App'], message: 'Please check in for today or contact your manager.', scheduleType: 'now' }, {});
+    assert.equal(created.status, 'queued');
+    assert.throws(() => execute(g, postOp, {}, { entityType: 'employees', entityId: emp.id, recipientIds: [emp.id], channels: ['App'], message: 'Please check in for today or contact your manager.', scheduleType: 'now' }, {}), /already queued/i);
+    const todayOp = { path: '/api/v1/today', method: 'GET', fields: '', response: '', access: '', module: 'Today' };
+    const todayRes = execute(g, todayOp, {}, {}, {});
+    const rajRow = todayRes.absences.find((row: any) => row.employee?.id === emp.id);
+    assert.ok(rajRow, 'expected Raj in absences');
+    assert.equal(rajRow.reminded, true);
+    assert.equal(rajRow.reminder.id, created.id);
+    assert.ok(todayRes.remindedEmployeeIdsToday.includes(emp.id));
+});
+
+test('Mark absent persists actor/timestamp on GET /today and unmark-absent restores attendance cleanly', async () => {
+    const { g } = fixture();
+    g.create('roles', {
+        code: 'Manager',
+        name: 'Manager',
+        permissions: [
+            { moduleCode: 'employees', actions: ['read'], scope: 'team' },
+            { moduleCode: 'attendance', actions: ['read', 'write'], scope: 'team' },
+            { moduleCode: 'today', actions: ['read'], scope: 'team' },
+        ],
+    });
+    const mgr = g.create('employees', { fullName: 'Rajender Reddy', roleCode: 'Manager', active: true });
+    const emp = g.create('employees', { fullName: 'Amit Patil', roleCode: 'Member', reportingManagerId: mgr.id, active: true });
+    g.create('reporting-timings', { employeeId: emp.id, startTime: '09:30', endTime: '18:30', graceMinutes: 15, workingDays: [1, 2, 3, 4, 5, 6, 0], effectiveFrom: '2026-01-01' });
+    g.actor = { id: 'u-mgr', organizationId: 'org', employeeId: mgr.id, roleCode: 'Manager', fullName: 'Rajender Reddy' };
+
+    const markOp = { path: '/api/v1/attendance/mark-absent', method: 'POST', fields: '', response: '', access: '', module: 'People and attendance' };
+    const unmarkOp = { path: '/api/v1/attendance/unmark-absent', method: 'POST', fields: '', response: '', access: '', module: 'People and attendance' };
+    const todayOp = { path: '/api/v1/today', method: 'GET', fields: '', response: '', access: '', module: 'Today' };
+
+    const marked = execute(g, markOp, {}, { employeeId: emp.id, reason: 'Marked absent from Today' }, {});
+    assert.equal(marked.markedByName, 'Rajender Reddy');
+    assert.ok(marked.markedAt);
+
+    const afterMark = execute(g, todayOp, {}, {}, {});
+    const rowAfterMark = afterMark.absences.find((row: any) => row.employee?.id === emp.id);
+    assert.equal(rowAfterMark.result.markedAbsent, true);
+    assert.equal(rowAfterMark.result.markedAbsentByName, 'Rajender Reddy');
+    assert.ok(rowAfterMark.result.markedAbsentAt);
+    assert.ok(rowAfterMark.result.absentRecordId);
+
+    const undone = execute(g, unmarkOp, {}, { employeeId: emp.id }, {});
+    assert.equal(undone.undone, true);
+
+    const afterUndo = execute(g, todayOp, {}, {}, {});
+    const rowAfterUndo = afterUndo.absences.find((row: any) => row.employee?.id === emp.id);
+    assert.equal(rowAfterUndo.result.markedAbsent, false);
+    assert.equal(rowAfterUndo.result.absentRecordId, null);
+});
+
+test('Item review metadata: decorateOwnerNames fills requesterName/submittedByName on pendingItemRequests and Today includes taxRates', async () => {
+    const { decorateOwnerNames } = await import('../src/common/dispatcher.service');
+    const employees = [{ id: 'emp-1', userId: 'u-1', fullName: 'Ravi Kumar' }];
+    const accounts = [{ id: 'u-1', employeeId: 'emp-1', fullName: 'Ravi Kumar' }];
+    const out = decorateOwnerNames(
+        { pendingItemRequests: [{ id: 'ir-1', ownerId: 'emp-1', name: 'Hose', purchaseCost: 410, sellingPrice: 520 }] },
+        '/today',
+        employees,
+        accounts,
+    );
+    assert.equal(out.pendingItemRequests[0].requesterName, 'Ravi Kumar');
+    assert.equal(out.pendingItemRequests[0].submittedByName, 'Ravi Kumar');
+
+    const { g } = fixture();
+    g.create('roles', { code: 'Admin', name: 'Admin', permissions: [] });
+    const tax = g.create('master:tax-rates', { name: 'GST 18%', percent: 18, active: true });
+    g.actor = { id: 'u-admin', organizationId: 'org', employeeId: null, roleCode: 'Admin', fullName: 'Grid Administrator' };
+    const todayOp = { path: '/api/v1/today', method: 'GET', fields: '', response: '', access: '', module: 'Today' };
+    const todayRes = execute(g, todayOp, {}, {}, {});
+    assert.ok(Array.isArray(todayRes.taxRates));
+    assert.equal(todayRes.taxRates[0].id, tax.id);
+});
+
+test('Overdue task reminder persists reminded state on GET /today and blocks duplicate immediate reminders same day', async () => {
+    const { g } = fixture();
+    g.create('roles', {
+        code: 'Admin',
+        name: 'Admin',
+        permissions: [],
+    });
+    const emp = g.create('employees', { fullName: 'Sneha', roleCode: 'Member', active: true });
+    const task = g.create('tasks', { title: 'Vizag Distilleries – Follow up', code: 'TSK-00005', ownerId: emp.id, assigneeIds: [emp.id], dueDate: '2026-12-20', status: 'todo' });
+    g.actor = { id: 'u-admin', organizationId: 'org', employeeId: null, roleCode: 'Admin', fullName: 'Grid Administrator' };
+    const postOp = { path: '/api/v1/reminders', method: 'POST', fields: '', response: '', access: '', module: 'Reminders' };
+    const created = execute(g, postOp, {}, { entityType: 'tasks', entityId: task.id, recipientIds: [emp.id], channels: ['App'], message: 'Reminder: Vizag Distilleries – Follow up', scheduleType: 'now' }, {});
+    assert.equal(created.status, 'queued');
+    assert.throws(() => execute(g, postOp, {}, { entityType: 'tasks', entityId: task.id, recipientIds: [emp.id], channels: ['App'], message: 'Reminder: Vizag Distilleries – Follow up', scheduleType: 'now' }, {}), /already sent/i);
+    const todayOp = { path: '/api/v1/today', method: 'GET', fields: '', response: '', access: '', module: 'Today' };
+    const todayRes = execute(g, todayOp, {}, {}, {});
+    const taskRow = todayRes.dueTasks.find((row: any) => row.id === task.id);
+    assert.ok(taskRow, 'expected overdue task in dueTasks');
+    assert.equal(taskRow.reminded, true);
+    assert.equal(taskRow.reminder.id, created.id);
+    assert.ok(todayRes.remindedTaskIdsToday.includes(task.id));
+});
