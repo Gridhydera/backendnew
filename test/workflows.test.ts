@@ -1024,3 +1024,89 @@ test('Bug report 28 Dec regressions: LDO/HSD sizing ignores missing fuelCode, Ma
     assert.equal(canSee(g, visitFile), true);
     assert.equal(canSee(g, logoFile), true);
 });
+
+test('TD-04 GET /api/v1/follow-ups honors tasks/leads permissions and explicit follow-ups deny', async () => {
+    const { checkOperation } = await import('../src/modules/workflows/access');
+    const op = { path: '/api/v1/follow-ups', method: 'GET', fields: '', response: '', access: '', module: 'Tasks and follow-ups' };
+    const { g } = fixture();
+    g.create('roles', {
+        code: 'Manager',
+        name: 'Manager',
+        permissions: [
+            { moduleCode: 'leads', actions: ['read', 'write'], scope: 'team' },
+            { moduleCode: 'tasks', actions: ['read', 'write'], scope: 'team' },
+        ],
+    });
+    g.actor = { id: 'u-mgr', organizationId: 'org', employeeId: 'mgr-1', roleCode: 'Manager', fullName: 'Manager' };
+    assert.doesNotThrow(() => checkOperation(g, op));
+
+    const { g: gDenied } = fixture();
+    gDenied.create('roles', {
+        code: 'Manager',
+        name: 'Manager',
+        permissions: [
+            { moduleCode: 'leads', actions: ['read'], scope: 'team' },
+            { moduleCode: 'tasks', actions: ['read'], scope: 'team' },
+            { moduleCode: 'follow-ups', actions: [], scope: 'none' },
+        ],
+    });
+    gDenied.actor = { id: 'u-mgr', organizationId: 'org', employeeId: 'mgr-1', roleCode: 'Manager', fullName: 'Manager' };
+    assert.throws(() => checkOperation(gDenied, op));
+});
+
+test('TD-08 POST /api/v1/leads/:id/follow-ups records actor, note, timestamp, next date, and audit event', async () => {
+    const { g } = fixture();
+    g.create('roles', { code: 'Manager', name: 'Manager', permissions: [{ moduleCode: 'leads', actions: ['read', 'write'], scope: 'team' }, { moduleCode: 'tasks', actions: ['read', 'write'], scope: 'team' }] });
+    const lt = g.create('master:lead-types', { code: 'ind', name: 'Industrial' });
+    const src = g.create('master:lead-sources', { code: 'web', name: 'Web' });
+    const st = g.create('master:lead-stages', { code: 'New', name: 'New', followUpDays: 2, closesLead: false });
+    const outcome = g.create('master:visit-outcomes', { code: 'pos', name: 'Positive' });
+    const lead = g.create('leads', { companyName: 'Test Plant', leadTypeId: lt.id, sourceId: src.id, stageId: st.id, ownerId: 'mgr-1', followUpDate: '2026-12-28' });
+    g.actor = { id: 'u-mgr', organizationId: 'org', employeeId: 'mgr-1', roleCode: 'Manager', fullName: 'QA Manager' };
+    const postOp = { path: '/api/v1/leads/{id}/follow-ups', method: 'POST', fields: '', response: '', access: '', module: 'Leads' };
+    const fu = execute(g, postOp, { id: lead.id }, { outcomeId: outcome.id, notes: 'Called plant head', followUpDate: '2026-12-30' }, {});
+    assert.equal(fu.createdByName, 'QA Manager');
+    assert.equal(fu.employeeName, 'QA Manager');
+    assert.equal(fu.notes, 'Called plant head');
+    assert.equal(fu.followUpDate, '2026-12-30');
+    assert.equal(g.get('leads', lead.id).followUpDate, '2026-12-30');
+    assert.ok(g.events.some((e: any) => e.actionCode === 'follow-up-logged' && e.entityId === lead.id && e.changes?.followUpDate === '2026-12-30' && e.changes?.notes === 'Called plant head'));
+});
+
+test('TD-09 decorateOwnerNames resolves user-only Admin and employee owners consistently while keeping unassigned leads null', async () => {
+    const { decorateOwnerNames } = await import('../src/common/dispatcher.service');
+    const employees = [{ id: 'emp-1', userId: 'u-1', fullName: 'Gaurav' }];
+    const accounts = [
+        { id: 'u-1', employeeId: 'emp-1', fullName: 'Gaurav' },
+        { id: 'u-admin', employeeId: null, fullName: 'Grid Administrator' },
+    ];
+    const leadUserOnly = { id: 'l-1', kind: 'leads', ownerId: 'u-admin', companyName: 'qwedqwe' };
+    const leadUnassigned = { id: 'l-2', kind: 'leads', ownerId: null, ownerName: 'Stale Name', companyName: 'Unassigned Co' };
+    const leadEmp = { id: 'l-3', kind: 'leads', ownerId: 'emp-1', companyName: 'Trst' };
+    const taskForUnassigned = { id: 't-1', kind: 'tasks', ownerId: 'u-admin', assigneeIds: ['u-admin'], lead: leadUnassigned };
+
+    const todayResult = decorateOwnerNames(
+        { dueFollowups: [leadUserOnly, leadUnassigned, leadEmp], myFollowups: [leadUserOnly], leadRows: [leadUserOnly, leadUnassigned, leadEmp], dueTasks: [taskForUnassigned], myTasks: [] },
+        '/today',
+        employees,
+        accounts,
+    );
+    assert.equal(todayResult.dueFollowups[0].ownerName, 'Grid Administrator');
+    assert.equal(todayResult.dueFollowups[1].ownerName, null);
+    assert.equal(todayResult.dueFollowups[2].ownerName, 'Gaurav');
+    assert.equal(todayResult.dueTasks[0].ownerName, 'Grid Administrator');
+    assert.deepEqual(todayResult.dueTasks[0].assigneeNames, ['Grid Administrator']);
+    assert.equal(todayResult.dueTasks[0].lead.ownerName, null);
+
+    const leadsResult = decorateOwnerNames({ data: [leadUserOnly, leadUnassigned, leadEmp], meta: { total: 3 } }, '/leads', employees, accounts);
+    assert.equal(leadsResult.data[0].ownerName, 'Grid Administrator');
+    assert.equal(leadsResult.data[1].ownerName, null);
+    assert.equal(leadsResult.data[2].ownerName, 'Gaurav');
+
+    const singleLead = decorateOwnerNames(leadUserOnly, '/leads/{id}', employees, accounts);
+    assert.equal(singleLead.ownerName, 'Grid Administrator');
+
+    const followUpsResult = decorateOwnerNames({ data: [taskForUnassigned], meta: { total: 1 } }, '/follow-ups', employees, accounts);
+    assert.equal(followUpsResult.data[0].ownerName, 'Grid Administrator');
+    assert.equal(followUpsResult.data[0].lead.ownerName, null);
+});

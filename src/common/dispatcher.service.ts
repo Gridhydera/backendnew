@@ -185,6 +185,57 @@ export function buildCombinedEmployeeRows(employees: any[], accounts: any[], rol
   return rows;
 }
 
+export function decorateOwnerNames(result: any, route: string, employees: any[] = [], accounts: any[] = []) {
+  const personById = new Map<string, string>();
+  for (const emp of employees) {
+    const name = String(emp.fullName || emp.name || '').trim();
+    if (!name) continue;
+    if (emp.id) personById.set(emp.id, name);
+    if (emp.userId) personById.set(emp.userId, name);
+  }
+  for (const account of accounts) {
+    const name = String(account.fullName || '').trim();
+    if (!name) continue;
+    if (account.id && !personById.has(account.id)) personById.set(account.id, name);
+    if (account.employeeId && !personById.has(account.employeeId)) personById.set(account.employeeId, name);
+  }
+  const resolveName = (id: any) => (id ? personById.get(String(id)) || null : null);
+  const decorateLead = (lead: Data) => {
+    if (!lead || typeof lead !== 'object') return lead;
+    return { ...lead, ownerName: lead.ownerId ? (resolveName(lead.ownerId) || lead.ownerName || null) : null };
+  };
+  const decorateTask = (task: Data) => {
+    if (!task || typeof task !== 'object') return task;
+    const assigneeIds = Array.isArray(task.assigneeIds) ? task.assigneeIds : [];
+    return {
+      ...task,
+      ownerName: task.ownerId ? (resolveName(task.ownerId) || task.ownerName || null) : null,
+      assigneeNames: assigneeIds.map((id: string) => resolveName(id)).filter(Boolean),
+      ...(task.lead && typeof task.lead === 'object' ? { lead: decorateLead(task.lead) } : {}),
+    };
+  };
+  if (route === '/today' && result && typeof result === 'object') {
+    return {
+      ...result,
+      dueFollowups: Array.isArray(result.dueFollowups) ? result.dueFollowups.map(decorateLead) : result.dueFollowups,
+      myFollowups: Array.isArray(result.myFollowups) ? result.myFollowups.map(decorateLead) : result.myFollowups,
+      leadRows: Array.isArray(result.leadRows) ? result.leadRows.map(decorateLead) : result.leadRows,
+      dueTasks: Array.isArray(result.dueTasks) ? result.dueTasks.map(decorateTask) : result.dueTasks,
+      myTasks: Array.isArray(result.myTasks) ? result.myTasks.map(decorateTask) : result.myTasks,
+    };
+  }
+  if (route === '/leads' || route === '/leads/{id}') {
+    if (Array.isArray(result)) return result.map(decorateLead);
+    if (Array.isArray(result?.data)) return { ...result, data: result.data.map(decorateLead) };
+    if (result?.kind === 'leads') return decorateLead(result);
+  }
+  if (route === '/follow-ups') {
+    if (Array.isArray(result)) return result.map(decorateTask);
+    if (Array.isArray(result?.data)) return { ...result, data: result.data.map(decorateTask) };
+  }
+  return result;
+}
+
 export function validateEmployeeHierarchy(g: Graph, employeeId: string | null, b: Data, existing?: Data) {
   if (b.reportingManagerId) {
     const manager = g.get('employees', b.reportingManagerId);
@@ -877,6 +928,12 @@ export class DispatcherService {
             setImmediate(() => { void this.jobs!.tick(); });
           }
         }
+      }
+      if (op.method === 'GET' && (route === '/today' || route === '/leads' || route === '/leads/{id}' || route === '/follow-ups')) {
+        const accounts = g.transaction?.user?.findMany
+          ? await g.transaction.user.findMany({ where: { organizationId: g.actor.organizationId }, select: { id: true, fullName: true, employeeId: true } })
+          : [];
+        result = decorateOwnerNames(result, route, g.list('employees'), accounts);
       }
       if (op.method === 'GET' && (route.startsWith('/tasks') || route === '/trash' && q.kind === 'tasks')) {
         const rows = Array.isArray(result) ? result : Array.isArray(result?.data) ? result.data : result?.kind === 'tasks' ? [result] : [];

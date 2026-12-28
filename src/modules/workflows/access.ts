@@ -21,7 +21,10 @@ export function checkOperation(g:Graph,op:Operation){
   if(!role?.permissions?.some((p:any)=>p.actions?.includes('read')&&p.scope!=='none'))throw new ForbiddenException('No module permission assigned');
   return;
  }
- const permission=role?.permissions?.find((p:any)=>p.moduleCode===root)||role?.permissions?.find((p:any)=>p.moduleCode===routeRoot)||(root==='field'?role?.permissions?.find((p:any)=>p.moduleCode==='visits'):undefined);
+ const permission=role?.permissions?.find((p:any)=>p.moduleCode===root)
+  ||role?.permissions?.find((p:any)=>p.moduleCode===routeRoot)
+  ||(root==='field'?role?.permissions?.find((p:any)=>p.moduleCode==='visits'):undefined)
+  ||(routeRoot==='follow-ups'?role?.permissions?.find((p:any)=>p.moduleCode==='tasks'||p.moduleCode==='leads'):undefined);
  if(!permission)throw new ForbiddenException('No module permission assigned');
  if(!permission.actions?.includes(action)||permission.scope==='none')throw new ForbiddenException();
 }
@@ -52,7 +55,10 @@ export function canSee(g:Graph,r:RecordRow,seen=new Set<string>()):boolean{
  if(g.actor.roleCode==='Admin')return true;
  const cache=getAccessCache(g);
  const mod=moduleForKind(r.kind);
- const permission=cache.permByModule.get(mod)||cache.permByModule.get(r.kind)||(mod==='field'?cache.permByModule.get('visits'):undefined);
+ const permission=cache.permByModule.get(mod)
+  ||cache.permByModule.get(r.kind)
+  ||(mod==='field'?cache.permByModule.get('visits'):undefined)
+  ||(mod==='follow-ups'?(cache.permByModule.get('tasks')||cache.permByModule.get('leads')):undefined);
  if(seen.has(r.id))return false;seen.add(r.id);
  if(r.kind==='files'){
   const parentId=r.leadId||r.entityId||r.parentId;

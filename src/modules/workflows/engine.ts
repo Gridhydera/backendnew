@@ -112,13 +112,15 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   if(action==='tasks')return listResult(permitted(g,'tasks').filter(x=>x.leadId===l.id),q);
   if(action==='follow-ups'){
    if(read)return list('follow-ups',q,l.id);
-   const f=g.create('follow-ups',{...b,leadId:l.id,ownerId:l.ownerId},l.id);
    const openTasks=g.list('tasks').filter(t=>t.followUpOf===l.id&&t.status!=='done'&&!t.deletedAt);
    const nowIso=new Date().toISOString();
    for(const t of openTasks)g.update(t,{status:'done',completedAt:nowIso,completedBy:g.actor.id},false);
    const stage=stageOf(g,l.stageId);
+   let nextFollowUpDate=b.followUpDate||null;
    if(b.followUpDate){g.update(l,{followUpDate:b.followUpDate},false);syncFollowUp(g,l);}
-   else if(!stage.closesLead){g.update(l,{followUpDate:plusDays(today(g.timezone),cadence(g,stage))},false);syncFollowUp(g,l);}
+   else if(!stage.closesLead){nextFollowUpDate=plusDays(today(g.timezone),cadence(g,stage));g.update(l,{followUpDate:nextFollowUpDate},false);syncFollowUp(g,l);}
+   const f=g.create('follow-ups',{...b,leadId:l.id,ownerId:l.ownerId,followUpDate:l.followUpDate||nextFollowUpDate,createdByName:g.actor.fullName||'',employeeName:g.actor.fullName||''},l.id);
+   g.event('follow-up-logged',l,{followUpId:f.id,notes:b.notes||'',outcomeId:b.outcomeId||null,nextStepTypeId:b.nextStepTypeId||null,followUpDate:l.followUpDate||null,actorName:g.actor.fullName||''});
    return f;
   }
   if(action==='contact-logs')return read?list('contact-logs',q,l.id):g.create('contact-logs',{...b,leadId:l.id,ownerId:l.ownerId},l.id);
