@@ -2,7 +2,8 @@ import {ForbiddenException} from '@nestjs/common';
 import {Graph} from '../../common/graph';
 import {RecordRow,Operation} from '../../common/types';
 const settingsRoots=['masters','roles','settings','price-bases','priority-rules','follow-up-rules','offices','warehouses','reporting-timings','holidays','notification-templates','document-templates'];
-export const isManagerOrAdmin=(roleCode?:string|null)=>['admin','manager'].includes(String(roleCode||'').toLowerCase());
+export const isAdminRole=(roleCode?:string|null)=>['admin','super admin','superadmin','super_admin'].includes(String(roleCode||'').trim().toLowerCase());
+export const isManagerOrAdmin=(roleCode?:string|null)=>isAdminRole(roleCode)||String(roleCode||'').trim().toLowerCase()==='manager';
 const moduleForKind=(kind:string)=>kind.startsWith('master:')?'masters':kind.startsWith('whatsapp-')?'whatsapp':['visits','locations'].includes(kind)?'field':kind==='leave-requests'?'leave':kind==='inventory-movements'?'inventory':kind==='comp-off-claims'?'comp-off':kind;
 export function checkOperation(g:Graph,op:Operation){
  const path=op.path.toLowerCase();
@@ -10,7 +11,7 @@ export function checkOperation(g:Graph,op:Operation){
  const root=routeRoot==='visits'?'field':routeRoot==='leave-requests'?'leave':routeRoot==='inventory-movements'?'inventory':routeRoot==='comp-off-claims'?'comp-off':routeRoot==='organisation'?'employees':routeRoot;
  const action=path.endsWith('/export')?'export':/\/(approve|reject|reapprove|keep-rejection)(\/|$)/.test(path)?'approve':path.endsWith('/purge')?'purge':path.endsWith('/restore')?'restore':op.method==='DELETE'?'delete':op.method==='GET'||op.method==='HEAD'||op.path==='/api/v1/tasks/{id}/read'||op.path==='/api/v1/announcements/{id}/read'||['/leads/estimate-preview','/proposals/calculation-preview','/proposals/sizing-preview'].includes(path.slice(7))?'read':'write';
  const write=action!=='read';
- if(g.actor.roleCode==='Admin')return;
+ if(isAdminRole(g.actor.roleCode))return;
  if(root==='whatsapp'&&(path.includes('/whatsapp/settings')||path.includes('/whatsapp/webhook-logs')))throw new ForbiddenException('Admin access required');
  if(root==='whatsapp'&&write&&path.includes('/whatsapp/automations')&&!isManagerOrAdmin(g.actor.roleCode))throw new ForbiddenException('Automation management requires Manager or Admin');
  if(root==='roles'||root==='permissions')throw new ForbiddenException('Admin access required');
@@ -27,7 +28,10 @@ export function checkOperation(g:Graph,op:Operation){
   ||role?.permissions?.find((p:any)=>p.moduleCode===routeRoot)
   ||(root==='field'?role?.permissions?.find((p:any)=>p.moduleCode==='visits'):undefined)
   ||(routeRoot==='follow-ups'?role?.permissions?.find((p:any)=>p.moduleCode==='tasks'||p.moduleCode==='leads'):undefined);
- if(!permission)throw new ForbiddenException('No module permission assigned');
+ if(!permission){
+  if(root==='whatsapp'&&isManagerOrAdmin(g.actor.roleCode))return;
+  throw new ForbiddenException('No module permission assigned');
+ }
  if(!permission.actions?.includes(action)||permission.scope==='none')throw new ForbiddenException();
 }
 type AccessCache={version:string;permsRef:any;role:RecordRow|undefined;permByModule:Map<string,any>;teamIds:Set<string>|null;officeId:string|undefined};

@@ -17,7 +17,7 @@ import {encrypt,decrypt} from './secrets';
 import {emitWhatsappBusinessEvent} from '../whatsapp/whatsapp-event-bus';
 import {sendProvider} from './provider';
 const unsupported=(message:string):never=>{throw new NotImplementedException({code:'NOT_IMPLEMENTED',message});};
-const publicKinds=['leads','tasks','vendors','items','employees','offices','warehouses','roles','announcements','comments','proposals','proposal-templates','document-templates','notification-templates','price-bases','priority-rules','follow-up-rules','holidays','notes','item-requests','purchase-orders','reporting-timings','comp-off-claims','visits','reminders','notifications','jobs','quotes','field','leave','attendance','inventory','comp-off','today','dashboard','reports','masters','trash','activity','settings','search','files'];
+const publicKinds=['leads','tasks','vendors','items','employees','offices','warehouses','roles','announcements','comments','proposals','proposal-templates','document-templates','notification-templates','price-bases','priority-rules','follow-up-rules','holidays','notes','item-requests','purchase-orders','reporting-timings','comp-off-claims','visits','reminders','notifications','jobs','quotes','whatsapp','field','leave','attendance','inventory','comp-off','today','dashboard','reports','masters','trash','activity','settings','search','files'];
 function get(g:Graph,kind:string,id:string,deleted=false){const r=g.get(kind,id,deleted);assertAccess(g,r);return r;}
 function permitted(g:Graph,kind:string,parent?:string){return g.list(kind,parent).filter(x=>canSee(g,x));}
 function completeTask(g:Graph,t:Data,b:Data){
