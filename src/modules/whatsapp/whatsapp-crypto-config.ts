@@ -29,6 +29,7 @@ export interface SanitizedWhatsappSettings {
   autoCreateContacts: boolean;
   autoLinkLeads: boolean;
   inboundDraftProposalEnabled: boolean;
+  showInSidebar: boolean;
   lastTemplateSyncAt: string | null;
   lastWebhookAt: string | null;
   lastConnectionTestAt: string | null;
@@ -381,6 +382,7 @@ export async function getSanitizedWhatsappSettings(
     autoCreateContacts: prefs.autoCreateContacts !== false,
     autoLinkLeads: prefs.autoLinkLeads !== false,
     inboundDraftProposalEnabled: prefs.inboundDraftProposalEnabled === true,
+    showInSidebar: prefs.showInSidebar !== false,
     lastTemplateSyncAt: prefs.lastTemplateSyncAt || null,
     lastWebhookAt: (lastWebhookRow?.data as any)?.receivedAt || lastWebhookRow?.createdAt?.toISOString() || null,
     lastConnectionTestAt: prefs.lastConnectionTestAt || null,

@@ -1126,7 +1126,14 @@ export class WhatsappService implements OnModuleInit {
     const total = items.length;
     const totalUnread = rows.reduce((sum: number, r: any) => sum + Number((r.data as any)?.unreadCount || 0), 0);
     const paged = items.slice((page - 1) * limit, page * limit);
-    return { items: paged, total, totalUnread, page, limit };
+    const settingsRow = this.db?.resource?.findFirst
+      ? await this.db.resource.findFirst({
+          where: { organizationId, kind: WHATSAPP_RESOURCE_KINDS.SETTINGS, code: 'default', deletedAt: null },
+          select: { data: true },
+        })
+      : null;
+    const showInSidebar = (settingsRow?.data as any)?.showInSidebar !== false;
+    return { items: paged, total, totalUnread, page, limit, showInSidebar };
   }
 
   async getConversationDetail(organizationId: string, conversationId: string, page = 1, limit = 50) {
