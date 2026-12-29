@@ -104,6 +104,21 @@ async function main(){
    for(const [key,code,name] of [
     ['vendor-types','OEM','OEM'],['vendor-categories','general','General'],['item-categories','equipment','Equipment'],
    ] as const)simple.push(toMaster(key,code,{name,active:true,sortOrder:0}));
+   for(const [sortOrder,[code,name]] of [
+    ['burner','Burner'],
+    ['vaporiser','Vaporiser'],
+    ['cylinder-manifold-lot','Cylinder manifold / LOT'],
+    ['gas-detection','Gas detection'],
+    ['fire-protection','Fire protection'],
+    ['pipeline-and-fittings','Pipeline & fittings'],
+    ['valves-and-instrumentation','Valves & instrumentation'],
+    ['civil-and-shed','Civil & shed'],
+    ['electrical-and-cabling','Electrical & cabling'],
+    ['installation-contractor','Installation contractor'],
+    ['scissor-lift-equipment','Scissor lift / equipment'],
+    ['transport','Transport'],
+    ['peso-consultant','PESO / consultant'],
+   ].entries())simple.push(toMaster('vendor-categories',code,{name,active:true,sortOrder:sortOrder+1}));
    const leaveDefaults:Record<string,{annualEntitlement:number;accrualMethod:string;balanceTracked:boolean}>={
     Casual:{annualEntitlement:6,accrualMethod:'yearly',balanceTracked:true},Sick:{annualEntitlement:6,accrualMethod:'yearly',balanceTracked:true},
     Earned:{annualEntitlement:12,accrualMethod:'monthly',balanceTracked:true},WFH:{annualEntitlement:1,accrualMethod:'yearly',balanceTracked:false},

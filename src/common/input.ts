@@ -31,7 +31,8 @@ export function bodyDefinition(op:Operation,masterType?:string){
  if(op.path==='/api/v1/reporting-timings/{employeeId}')text=groups.Timing.replace('employeeId*,','')+', version';
  if((op.path==='/api/v1/reports/{reportId}/run'||op.path==='/api/v1/reports/{reportId}/export')&&!/\bcriterion\b/.test(text))text+=', criterion';
  if((op.path==='/api/v1/vendors'||op.path==='/api/v1/vendors/{id}')&&['POST','PATCH'].includes(op.method)&&!/\bworksAddress\b/.test(text))text+=', cin, worksAddress, natureOfSupply, paymentTerms, priceValidity, freightTerms, rateContract, agreementNda, insuranceDetails, notes, status, reason, selectedItemIds[], selectedSubcategoryIds[]';
- if(op.path==='/api/v1/vendors/{id}/quotes'&&op.method==='POST'&&!/\bproductNote\b/.test(text))text+=', fileId, quotationFile, productNote, paymentTerms, gstPercent';
+ if(op.path==='/api/v1/vendors/{id}/quotes'&&op.method==='POST'&&!/\bproductNote\b/.test(text)){text=text.replace(/\bitemId\*/,'itemId');text+=', itemName, leadTime, leadTimeText, fileId, quotationFile, productNote, paymentTerms, gstPercent';}
+ if(op.path==='/api/v1/vendors/{id}/status'&&op.method==='PATCH'&&!/\bnote\b/.test(text))text+=', note';
  if(op.path==='/api/v1/purchase-orders/{id}/ratings'&&op.method==='POST'&&!/\bonTime\b/.test(text))text+=', onTime, qualityRejected, responseDays, dispute, notes';
  if(op.path==='/api/v1/items/{id}/merge'&&op.method==='POST')text='duplicateItemId*';
  if(op.path==='/api/v1/leave/requests/{id}'&&op.method==='PATCH')text+=', version*';

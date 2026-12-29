@@ -1363,3 +1363,53 @@ test('Device metadata tracking: push-tokens and devices registry persist real de
     assert.equal(devs.devices[0].deviceName, 'Google Pixel 8');
     assert.equal(devs.devices[0].pushTokenId, reg.id);
 });
+
+test('Vendors bug report 29 Dec regressions: readable code, descriptive leadTime & custom quote item, On Hold note + PO block, multi-line PO GST', () => {
+    const { g } = fixture();
+    const postVendor = { path: '/api/v1/vendors', method: 'POST', fields: '', response: '', module: 'Vendors', access: '' };
+    const v1 = execute(g, postVendor, {}, { name: 'Madas Mumbai', vendorTypeId: 'vt-1', categoryIds: ['vc-1'] }, {});
+    assert.match(String(v1.code || ''), /^V-\d{4}$/);
+
+    const postQuote = { path: '/api/v1/vendors/{id}/quotes', method: 'POST', fields: '', response: '', module: 'Vendors', access: '' };
+    const q1 = execute(g, postQuote, { id: v1.id }, { itemName: 'Custom Burner Nozzle', unitPrice: '1500', gstPercent: 18, leadTime: 'ex-stock', fileId: 'f-1', quotationFile: 'madas-quote.pdf' }, {});
+    assert.equal(q1.itemName, 'Custom Burner Nozzle');
+    assert.equal(q1.leadTime, 'ex-stock');
+    assert.equal(q1.fileId, 'f-1');
+
+    // Supersede custom item quote by normalized name
+    const q2 = execute(g, postQuote, { id: v1.id }, { itemName: 'custom burner nozzle', unitPrice: '1400', leadTime: '5 days' }, {});
+    assert.equal(g.get('quotes', q1.id).superseded, true);
+    assert.equal(q2.superseded, false);
+    assert.equal(q2.leadTime, '5 days');
+
+    // Multi-line PO computes per-line GST accurately
+    const poOp = { path: '/api/v1/purchase-orders', method: 'POST', fields: '', response: '', module: 'Vendors', access: '' };
+    const po = execute(g, poOp, {}, {
+        vendorId: v1.id,
+        lines: [
+            { itemName: 'Item A', quantity: 2, unitPrice: '100', gstPercent: 18 },
+            { itemName: 'Item B', quantity: 1, unitPrice: '200', gstPercent: 12 },
+        ],
+    }, {});
+    assert.equal(po.subTotal, 400);
+    assert.equal(po.gstAmount, 60);
+    assert.equal(po.grandTotal, 460);
+
+    // Put on hold persists reason + team note and blocks new POs until resumed
+    const statusOp = { path: '/api/v1/vendors/{id}/status', method: 'PATCH', fields: '', response: '', module: 'Vendors', access: '' };
+    const held = execute(g, statusOp, { id: v1.id }, { statusId: 'On Hold', reason: 'Pending document renewal', note: 'Await updated PESO cert', version: v1.version }, {});
+    assert.equal(held.status, 'On Hold');
+    assert.equal(held.holdReason, 'Pending document renewal');
+    assert.equal(held.holdNote, 'Await updated PESO cert');
+    assert.equal(held.statusHistory[held.statusHistory.length - 1].note, 'Await updated PESO cert');
+
+    assert.throws(() => {
+        execute(g, poOp, {}, { vendorId: v1.id, lines: [{ itemName: 'Item A', quantity: 1, unitPrice: '100' }] }, {});
+    }, /on hold/i);
+
+    // Resuming clears hold metadata and allows POs again
+    const resumed = execute(g, statusOp, { id: v1.id }, { statusId: 'Active', note: 'Cert received', version: held.version }, {});
+    assert.equal(resumed.status, 'Active');
+    assert.equal(resumed.holdReason, null);
+    assert.equal(resumed.holdNote, null);
+});

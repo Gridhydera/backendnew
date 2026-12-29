@@ -953,6 +953,25 @@ export class DispatcherService {
           }
         }
       }
+      if (op.method === 'GET' && (route === '/vendors' || route === '/vendors/{id}')) {
+        const allVendors = [...g.list('vendors', undefined, true)].sort((a: Data, b: Data) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+        const codeById = new Map<string, string>();
+        let seq = 1;
+        for (const row of allVendors) {
+          const existingCode = String(row.code || '').trim();
+          if (existingCode && !/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(existingCode)) {
+            codeById.set(row.id, existingCode);
+            const m = existingCode.match(/^V-(\d+)$/i);
+            if (m) seq = Math.max(seq, Number(m[1]) + 1);
+          } else {
+            codeById.set(row.id, `V-${String(seq++).padStart(4, '0')}`);
+          }
+        }
+        const attachCode = (row: Data) => (row && row.id ? { ...row, code: codeById.get(row.id) || row.code || null } : row);
+        if (Array.isArray(result)) result = result.map(attachCode);
+        else if (Array.isArray(result?.data)) result = { ...result, data: result.data.map(attachCode) };
+        else if (result?.kind === 'vendors' || result?.id) result = attachCode(result);
+      }
       if (op.method === 'GET' && (route === '/today' || route === '/leads' || route === '/leads/{id}' || route === '/follow-ups')) {
         const accounts = g.transaction?.user?.findMany
           ? await g.transaction.user.findMany({ where: { organizationId: g.actor.organizationId }, select: { id: true, fullName: true, employeeId: true } })

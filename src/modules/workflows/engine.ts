@@ -555,9 +555,15 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   }
   if(g.list('vendors').some(v=>String(v.name||'').trim().toLowerCase()===b.name.toLowerCase()))throw new ConflictException('A vendor with this name already exists');
   if(String(b.status||'').toLowerCase()==='blacklisted'){g.admin();required(b,'reason');}
+  const nextVendorCode=(existing:Data[])=>{
+   let max=0;
+   for(const v of existing){const m=String(v.code||'').match(/^V-(\d+)$/i);if(m)max=Math.max(max,Number(m[1]));}
+   return `V-${String(Math.max(max,existing.length)+1).padStart(4,'0')}`;
+  };
   const initialStatus=b.status||'Active';
   const statusHistory=[{status:initialStatus,reason:b.reason||'Created',at:new Date().toISOString(),by:g.actor.fullName||g.actor.id}];
-  return g.create('vendors',{...b,status:initialStatus,active:initialStatus.toLowerCase()!=='blacklisted',statusHistory,ownerId:b.ownerId||g.actor.employeeId||g.actor.id});
+  const vendorCode=b.code||nextVendorCode(g.list('vendors',undefined,true));
+  return g.create('vendors',{...b,code:vendorCode,status:initialStatus,active:initialStatus.toLowerCase()!=='blacklisted',statusHistory,ownerId:b.ownerId||g.actor.employeeId||g.actor.id});
  }
  if(root==='vendors'&&p.id){
   const vendor=get(g,'vendors',p.id);
@@ -588,20 +594,39 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
      g.create('tasks',{title:`Renew vendor document · ${vendor.name}`,dueDate:remindOn,vendorId:vendor.id,documentTypeId:b.documentTypeId,automatic:true,status:'todo',ownerId:g.actor.employeeId||g.actor.id});
     }
    }
-   if(childKind==='quotes'&&b.itemId){
+   if(childKind==='quotes'){
+    const normItemName=String(b.itemName||'').trim();
+    if(!b.itemId&&!normItemName)throw new BadRequestException('Select an item from the master or enter an item name');
+    const resolvedItem=b.itemId?g.list('items').find(i=>i.id===b.itemId):null;
+    const itemName=normItemName||resolvedItem?.name||'';
+    const leadTimeText=String(b.leadTime??b.leadTimeText??'').trim();
+    const leadTimeDaysRaw=b.leadTimeDays??(leadTimeText.match(/\d+/)?.[0]??undefined);
     const nowIso=new Date().toISOString();
-    for(const old of g.list('quotes',vendor.id).filter(x=>x.itemId===b.itemId&&!x.superseded)){
+    for(const old of g.list('quotes',vendor.id).filter(x=>!x.superseded&&((b.itemId&&x.itemId===b.itemId)||(!b.itemId&&String(x.itemName||'').trim().toLowerCase()===itemName.toLowerCase())))){
      g.update(old,{superseded:true,supersededAt:nowIso},false);
     }
+    const extra={
+     itemName,
+     productNote:b.productNote??b.notes??'',
+     superseded:false,
+     ...(leadTimeText?{leadTime:leadTimeText}:(b.leadTimeDays!=null?{leadTime:`${b.leadTimeDays} days`}:{})),
+     ...(leadTimeDaysRaw!=null?{leadTimeDays:String(leadTimeDaysRaw)}:{}),
+    };
+    return g.create(childKind,{...b,...extra,vendorId:vendor.id,ownerId:vendor.ownerId},vendor.id);
    }
-   const extra=childKind==='quotes'?{productNote:b.productNote??b.notes??'',superseded:false}:{};
-   return g.create(childKind,{...b,...extra,vendorId:vendor.id,ownerId:vendor.ownerId},vendor.id);
+   return g.create(childKind,{...b,vendorId:vendor.id,ownerId:vendor.ownerId},vendor.id);
   }
   if(action==='bank-details'){g.admin();if(read)return vendor.bankDetails?{...vendor.bankDetails,accountNumber:'****'+vendor.bankDetails.accountNumber?.slice(-4)}:null;return g.update(vendor,{bankDetails:b,version:b.version});}
   if(action==='status'){
-   if(String(b.statusId||'').toLowerCase()==='blacklisted'){g.admin();required(b,'reason');}
-   const statusHistory=[...(vendor.statusHistory||[]),{status:b.statusId,reason:b.reason||'',at:new Date().toISOString(),by:g.actor.fullName||g.actor.id}];
-   return g.update(vendor,{...b,status:b.statusId,active:String(b.statusId||'').toLowerCase()!=='blacklisted',statusHistory});
+   const nextStatus=String(b.statusId||'').trim();
+   if(nextStatus.toLowerCase()==='blacklisted'){g.admin();required(b,'reason');}
+   const note=String(b.note||'').trim();
+   const reason=String(b.reason||'').trim();
+   const statusHistory=[...(vendor.statusHistory||[]),{status:nextStatus,reason,...(note?{note}:{}),at:new Date().toISOString(),by:g.actor.fullName||g.actor.id}];
+   const holdFields=nextStatus.toLowerCase()==='on hold'
+    ? {holdReason:reason||null,holdNote:note||null,heldAt:new Date().toISOString(),heldBy:g.actor.fullName||g.actor.id}
+    : {holdReason:null,holdNote:null,heldAt:null,heldBy:null};
+   return g.update(vendor,{...b,status:nextStatus,active:nextStatus.toLowerCase()!=='blacklisted',statusHistory,...holdFields});
   }
   if(action==='performance'){
    const pos=g.list('purchase-orders').filter(x=>x.vendorId===vendor.id);
@@ -629,7 +654,9 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
  if(root==='purchase-orders'&&p.id&&action==='ratings'){get(g,'purchase-orders',p.id);const rating=Number(b.rating);if(!(Number.isFinite(rating)&&rating>=1&&rating<=5))throw new BadRequestException('Rating must be 1–5');return g.create('po-ratings',b,p.id);}
  if(root==='purchase-orders'&&method==='POST'&&!p.id){
   const vendor=get(g,'vendors',b.vendorId);
-  if(String(vendor.status||'Active').toLowerCase()==='blacklisted')throw new BadRequestException('Cannot raise a Purchase Order for a blacklisted vendor');
+  const vendorStatus=String(vendor.status||'Active').toLowerCase();
+  if(vendorStatus==='blacklisted')throw new BadRequestException('Cannot raise a Purchase Order for a blacklisted vendor');
+  if(vendorStatus==='on hold')throw new BadRequestException('Cannot raise a Purchase Order for a vendor on hold until resumed');
   const todayStr=today(g.timezone);
   const mandatoryTypes=new Set(g.list('master:document-types').filter(dt=>dt.mandatory).map(dt=>dt.id));
   const expiredMandatory=g.list('vendor-documents',vendor.id).find(doc=>mandatoryTypes.has(doc.documentTypeId)&&doc.expiresOn&&String(doc.expiresOn).slice(0,10)<todayStr);
@@ -639,7 +666,7 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   const year=todayStr.slice(0,4);
   const poCode=`PO-${year}-${String(existingPos.length+1).padStart(4,'0')}`;
   const subTotal=(b.lines||[]).reduce((sum:number,l:Data)=>sum+(Number(l.quantity)||0)*(Number(l.unitPrice)||0),0);
-  const gstAmount=Math.round(subTotal*18)/100;
+  const gstAmount=Math.round((b.lines||[]).reduce((sum:number,l:Data)=>sum+(Number(l.quantity)||0)*(Number(l.unitPrice)||0)*((Number(l.gstPercent ?? 18)||0)/100),0)*100)/100;
   const grandTotal=Number((subTotal+gstAmount).toFixed(2));
   const firstItemId=b.lines?.[0]?.itemId;
   const matchingQuote=firstItemId?g.list('quotes',vendor.id).find(qt=>!qt.superseded&&qt.itemId===firstItemId):null;
