@@ -90,7 +90,7 @@ export function redact(g:Graph,value:any):any {
  for(const [key,val] of Object.entries(value)){
   if(['password','passwordHash','token','tokenHash','csrfHash','secret','apiKey','credentialValues','encryptedCredentials','ciphertext','storageName'].includes(key)||/password|tokenHash|csrfHash|credential|ciphertext|secret/i.test(key))continue;
   if(g.actor.roleCode!=='Admin'&&['bankDetails','internalNetOffPerKg','marginPerCylinder','monthlyMargin','annualMargin','lpgNet','privateSettings'].includes(key))continue;
-  if(!isManagerOrAdmin(g.actor.roleCode)&&key==='discount')continue;
+  if(!isManagerOrAdmin(g.actor.roleCode)&&['discount','averageCost','unitCost'].includes(key))continue;
   result[key]=redact(g,val);
  }
  return result;

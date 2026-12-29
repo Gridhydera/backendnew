@@ -953,6 +953,30 @@ export class DispatcherService {
           }
         }
       }
+      if (op.method === 'GET' && (route === '/inventory/ledger' || route === '/inventory/movements/{id}')) {
+        const prefixMap: Record<string, string> = { open: 'OPN', grn: 'GRN', issue: 'ISS', xfer: 'XFR', adj: 'ADJ', ret: 'RET' };
+        const allMoves = [...g.list('inventory-movements', undefined, true)].sort((a: Data, b: Data) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+        const seqByType = new Map<string, number>();
+        const docById = new Map<string, string>();
+        for (const mv of allMoves) {
+          const t = String(mv.type || 'mov');
+          const prefix = prefixMap[t] || t.toUpperCase().slice(0, 3);
+          const existingDoc = String(mv.documentNumber || '').trim();
+          if (existingDoc) {
+            docById.set(mv.id, existingDoc);
+            const m = existingDoc.match(new RegExp(`^${prefix}-(\\d+)$`, 'i'));
+            if (m) seqByType.set(t, Math.max(seqByType.get(t) || 0, Number(m[1])));
+          } else {
+            const next = (seqByType.get(t) || 0) + 1;
+            seqByType.set(t, next);
+            docById.set(mv.id, `${prefix}-${String(next).padStart(4, '0')}`);
+          }
+        }
+        const attachDoc = (row: Data) => (row && row.id ? { ...row, documentNumber: row.documentNumber || docById.get(row.id) || null } : row);
+        if (Array.isArray(result)) result = result.map(attachDoc);
+        else if (Array.isArray(result?.data)) result = { ...result, data: result.data.map(attachDoc) };
+        else if (result?.id) result = attachDoc(result);
+      }
       if (op.method === 'GET' && (route === '/vendors' || route === '/vendors/{id}')) {
         const allVendors = [...g.list('vendors', undefined, true)].sort((a: Data, b: Data) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
         const codeById = new Map<string, string>();

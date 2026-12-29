@@ -53,6 +53,17 @@ function checkLines(g:Graph,m:Data,forDispatch=false){
   }
  }
 }
+const DOC_PREFIX:Record<string,string>={open:'OPN',grn:'GRN',issue:'ISS',xfer:'XFR',adj:'ADJ',ret:'RET'};
+function nextDocNumber(g:Graph,type:string){
+ const prefix=DOC_PREFIX[type]||String(type||'MOV').toUpperCase().slice(0,3);
+ const existing=g.list('inventory-movements',undefined,true).filter(x=>x.type===type);
+ let max=0;
+ for(const x of existing){
+  const m=String(x.documentNumber||'').match(new RegExp(`^${prefix}-(\\d+)$`,'i'));
+  if(m)max=Math.max(max,Number(m[1]));
+ }
+ return `${prefix}-${String(Math.max(max,existing.length)+1).padStart(4,'0')}`;
+}
 export function createMovement(g:Graph,type:string,b:Data){
  required(b,'lines');if(!Array.isArray(b.lines)||!b.lines.length)throw new BadRequestException('At least one line required');
  if(type==='xfer'){required(b,'sourceWarehouseId','destinationWarehouseId');if(b.sourceWarehouseId===b.destinationWarehouseId)throw new BadRequestException('Warehouses must differ');g.get('warehouses',b.sourceWarehouseId);g.get('warehouses',b.destinationWarehouseId);}
@@ -67,7 +78,7 @@ export function createMovement(g:Graph,type:string,b:Data){
   b.leadId=issue.leadId;
  }
  const manager=['Admin','Manager'].includes(g.actor.roleCode);
- const m={...b,type,status:type==='issue'?(manager?'approved':'requested'):(manager?'posted':'pending'),ownerId:g.actor.employeeId||g.actor.id,effectiveAt:new Date().toISOString()};
+ const m={...b,type,documentNumber:b.documentNumber||nextDocNumber(g,type),status:type==='issue'?(manager?'approved':'requested'):(manager?'posted':'pending'),ownerId:g.actor.employeeId||g.actor.id,effectiveAt:new Date().toISOString()};
  if(manager||type==='grn')checkLines(g,m);
  return g.create('inventory-movements',m);
 }

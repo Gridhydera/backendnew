@@ -1413,3 +1413,79 @@ test('Vendors bug report 29 Dec regressions: readable code, descriptive leadTime
     assert.equal(resumed.holdReason, null);
     assert.equal(resumed.holdNote, null);
 });
+
+test('Inventory bug report 29 Dec acceptance checks: GRN 30@1275, reserve 4, dispatch/deliver, transfer, signed adj, doc numbers, cost redaction', () => {
+    const { g } = fixture();
+    const wh1 = g.create('warehouses', { name: 'LB Nagar warehouse', code: 'LBN', active: true });
+    const wh2 = g.create('warehouses', { name: 'Dulapally warehouse', code: 'DLP', active: true });
+    const item = g.create('items', { name: 'Ball valve 3/4"', sku: 'BV-075', active: true });
+    const vendor = g.list('vendors')[0] || g.create('vendors', { name: 'Valve Corp' });
+    const lead = g.create('leads', { companyName: 'K2 Infragen Ltd', ownerId: g.actor.employeeId || g.actor.id });
+
+    // 1. Receive 30 units at ₹1,275 -> value ₹38,250, GRN-0001
+    const grn = execute(g, { path: '/api/v1/inventory/receipts', method: 'POST', fields: '', response: '', module: 'Inventory', access: '' }, {}, {
+        warehouseId: wh1.id, vendorId: vendor.id, supplierReference: 'INV-881', receivedDate: '2026-12-29',
+        lines: [{ itemId: item.id, quantity: 30, unitCost: 1275 }],
+    }, {});
+    assert.equal(grn.status, 'posted');
+    assert.match(String(grn.documentNumber || ''), /^GRN-\d{4}$/);
+    const afterGrn = stock(g, item.id, wh1.id);
+    assert.equal(afterGrn.onHand, '30');
+    assert.equal(afterGrn.averageCost, '1275.00');
+    assert.equal(Number(afterGrn.onHand) * Number(afterGrn.averageCost), 38250);
+
+    // 2. Request & auto-approve 4 units as Manager -> on hand 30, reserved 4, available 26
+    const issue = execute(g, { path: '/api/v1/inventory/material-requests', method: 'POST', fields: '', response: '', module: 'Inventory', access: '' }, {}, {
+        warehouseId: wh1.id, leadId: lead.id, purpose: 'Supply against order',
+        lines: [{ itemId: item.id, quantity: 4 }],
+    }, {});
+    assert.equal(issue.status, 'approved');
+    assert.match(String(issue.documentNumber || ''), /^ISS-\d{4}$/);
+    const afterReserve = stock(g, item.id, wh1.id);
+    assert.equal(afterReserve.onHand, '30');
+    assert.equal(afterReserve.reserved, '4');
+    assert.equal(afterReserve.available, '26');
+
+    // 3. Dispatch 4 units -> on hand 26, in transit 4
+    const dispatched = execute(g, { path: '/api/v1/inventory/movements/{id}/dispatch', method: 'POST', fields: '', response: '', module: 'Inventory', access: '' }, { id: issue.id }, {
+        version: issue.version, vehicleNumber: 'TS09AB1234', driverName: 'Ramesh',
+    }, {});
+    assert.equal(dispatched.status, 'dispatched');
+    const afterDispatch = stock(g, item.id, wh1.id);
+    assert.equal(afterDispatch.onHand, '26');
+    assert.equal(afterDispatch.inTransit, '4');
+
+    // 4. Deliver 4 units with POD -> on hand 26, in transit 0
+    const delivered = execute(g, { path: '/api/v1/inventory/movements/{id}/deliver', method: 'POST', fields: '', response: '', module: 'Inventory', access: '' }, { id: issue.id }, {
+        version: dispatched.version, receiverName: 'Site Supervisor', photoFileId: 'pod-file-1',
+    }, {});
+    assert.equal(delivered.status, 'delivered');
+    assert.equal(stock(g, item.id, wh1.id).inTransit, '0');
+
+    // 5. Same-warehouse transfer rejected; valid transfer A -> B moves stock
+    assert.throws(() => {
+        execute(g, { path: '/api/v1/inventory/transfers', method: 'POST', fields: '', response: '', module: 'Inventory', access: '' }, {}, {
+            sourceWarehouseId: wh1.id, destinationWarehouseId: wh1.id, lines: [{ itemId: item.id, quantity: 5 }],
+        }, {});
+    }, /differ/i);
+    const xfer = execute(g, { path: '/api/v1/inventory/transfers', method: 'POST', fields: '', response: '', module: 'Inventory', access: '' }, {}, {
+        sourceWarehouseId: wh1.id, destinationWarehouseId: wh2.id, lines: [{ itemId: item.id, quantity: 5 }],
+    }, {});
+    assert.match(String(xfer.documentNumber || ''), /^XFR-\d{4}$/);
+    assert.equal(stock(g, item.id, wh1.id).onHand, '21');
+    assert.equal(stock(g, item.id, wh2.id).onHand, '5');
+
+    // 6. Signed adjustment -2 with reason -> A has 19
+    const adj = execute(g, { path: '/api/v1/inventory/adjustments', method: 'POST', fields: '', response: '', module: 'Inventory', access: '' }, {}, {
+        warehouseId: wh1.id, reason: 'Physical count difference', lines: [{ itemId: item.id, quantity: -2 }],
+    }, {});
+    assert.match(String(adj.documentNumber || ''), /^ADJ-\d{4}$/);
+    assert.equal(stock(g, item.id, wh1.id).onHand, '19');
+
+    // 7. Cost fields redacted for Member role
+    const memberG = Object.assign(Object.create(g), { actor: { ...g.actor, roleCode: 'Member' } });
+    const redactedStock = redact(memberG, afterGrn);
+    assert.equal('averageCost' in redactedStock, false);
+    const redactedGrn = redact(memberG, grn);
+    assert.equal('unitCost' in redactedGrn.lines[0], false);
+});
