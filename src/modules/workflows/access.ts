@@ -3,7 +3,7 @@ import {Graph} from '../../common/graph';
 import {RecordRow,Operation} from '../../common/types';
 const settingsRoots=['masters','roles','settings','price-bases','priority-rules','follow-up-rules','offices','warehouses','reporting-timings','holidays','notification-templates','document-templates'];
 export const isManagerOrAdmin=(roleCode?:string|null)=>['admin','manager'].includes(String(roleCode||'').toLowerCase());
-const moduleForKind=(kind:string)=>kind.startsWith('master:')?'masters':['visits','locations'].includes(kind)?'field':kind==='leave-requests'?'leave':kind==='inventory-movements'?'inventory':kind==='comp-off-claims'?'comp-off':kind;
+const moduleForKind=(kind:string)=>kind.startsWith('master:')?'masters':kind.startsWith('whatsapp-')?'whatsapp':['visits','locations'].includes(kind)?'field':kind==='leave-requests'?'leave':kind==='inventory-movements'?'inventory':kind==='comp-off-claims'?'comp-off':kind;
 export function checkOperation(g:Graph,op:Operation){
  const path=op.path.toLowerCase();
  const routeRoot=op.path.split('/')[3];
@@ -11,6 +11,8 @@ export function checkOperation(g:Graph,op:Operation){
  const action=path.endsWith('/export')?'export':/\/(approve|reject|reapprove|keep-rejection)(\/|$)/.test(path)?'approve':path.endsWith('/purge')?'purge':path.endsWith('/restore')?'restore':op.method==='DELETE'?'delete':op.method==='GET'||op.method==='HEAD'||op.path==='/api/v1/tasks/{id}/read'||op.path==='/api/v1/announcements/{id}/read'||['/leads/estimate-preview','/proposals/calculation-preview','/proposals/sizing-preview'].includes(path.slice(7))?'read':'write';
  const write=action!=='read';
  if(g.actor.roleCode==='Admin')return;
+ if(root==='whatsapp'&&(path.includes('/whatsapp/settings')||path.includes('/whatsapp/webhook-logs')))throw new ForbiddenException('Admin access required');
+ if(root==='whatsapp'&&write&&path.includes('/whatsapp/automations')&&!isManagerOrAdmin(g.actor.roleCode))throw new ForbiddenException('Automation management requires Manager or Admin');
  if(root==='roles'||root==='permissions')throw new ForbiddenException('Admin access required');
  if(write&&settingsRoots.includes(root))throw new ForbiddenException('Configuration write requires Admin');
  if(root==='employees'&&write&&g.actor.roleCode==='Member')throw new ForbiddenException('People writes require Manager or Admin');

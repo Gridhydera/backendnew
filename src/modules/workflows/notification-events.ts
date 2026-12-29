@@ -1,5 +1,6 @@
 import { Graph } from '../../common/graph';
 import { Data } from '../../common/types';
+import { emitWhatsappBusinessEvent } from '../whatsapp/whatsapp-event-bus';
 
 export type NotificationEventKey =
   | 't_assign'
@@ -110,5 +111,17 @@ export function notifyEvent(g: Graph, opts: NotifyEventOptions): Data[] {
       }),
     );
   }
+  const firstRecipientId = uniqueRecipients[0];
+  const firstEmp = firstRecipientId ? emps.find((e) => e.id === firstRecipientId || e.userId === firstRecipientId) : null;
+  emitWhatsappBusinessEvent(g.actor.organizationId, opts.eventKey, {
+    entityId: String(opts.entityId || opts.dedupeKey || `${opts.eventKey}:${Date.now()}`),
+    entityType: opts.entityType,
+    recipientPhone: firstEmp?.phone || null,
+    variables: {
+      title: opts.title,
+      message: opts.message,
+      employee_name: firstEmp?.fullName || '',
+    },
+  });
   return created;
 }

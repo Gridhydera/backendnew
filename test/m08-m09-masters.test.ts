@@ -13,7 +13,7 @@ import priorityBasis from '../prisma/demo-priority-price-basis.json';
 import {seedPriorityPriceBasis} from '../prisma/seed-demo-rdf-price';
 const {JSDOM}=require('jsdom') as {JSDOM:new(html:string)=>any};
 
-const root=resolve(__dirname,'../..');
+const root=existsSync(resolve(__dirname,'../../newfe'))?resolve(__dirname,'../..'):resolve(__dirname,'../../..');
 const admin={id:'admin',organizationId:'org',employeeId:null,roleCode:'Admin',fullName:'Admin'};
 function graph(){return new Graph([],admin);}
 function request(g:Graph,method:string,masterType:string,body:Record<string,unknown>,id?:string){

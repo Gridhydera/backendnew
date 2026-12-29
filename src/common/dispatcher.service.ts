@@ -23,6 +23,7 @@ import { storedFile, uploadDirectory, exportFile, importPreview, importCommit } 
 import { exportProposalDocument } from '../modules/proposals/proposal-export';
 import { encrypt, decrypt } from '../modules/workflows/secrets';
 import { sendProvider } from '../modules/workflows/provider';
+import { emitWhatsappBusinessEvent } from '../modules/whatsapp/whatsapp-event-bus';
 import { runReport } from '../modules/workflows/reports';
 import { exportFormattedReport } from '../modules/workflows/report-export';
 import { JobsService } from '../modules/workflows/jobs.service';
@@ -974,6 +975,16 @@ export class DispatcherService {
         const r = g.get(kind, p.id); assertAccess(g, r);
         if (kind === 'proposals') {
           result = await exportProposalDocument(g, r, b.format || 'pdf');
+          emitWhatsappBusinessEvent(g.actor.organizationId, 'proposal.document_generated', {
+            entityId: r.id,
+            entityType: 'proposals',
+            variables: {
+              company_name: r.companyName || '',
+              client_name: r.attention || r.companyName || '',
+              proposal_number: r.code || r.id,
+              proposal_title: r.title || r.companyName || 'LPG Proposal',
+            },
+          });
         } else if (kind === 'purchase-orders' && (b.format || 'pdf') === 'pdf') {
           result = await exportPurchaseOrderPdf(g, r);
         } else {

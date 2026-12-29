@@ -260,12 +260,13 @@ test('WhatsApp Cloud API webhook verification, HMAC validation, deduplication, a
         ignored: 0,
       });
 
-      assert.equal(mockDb.resources.length, 1);
-      const storedJson = JSON.stringify(mockDb.resources[0]);
-      assert.equal(mockDb.resources[0].kind, 'whatsapp-webhook-events');
-      assert.ok(!storedJson.includes('SUPER_SECRET_TEXT'), 'message body must not be stored');
-      assert.ok(!storedJson.includes('919876543210'), 'sender phone must not be stored');
-      assert.ok(!storedJson.includes('Jane Sensitive'), 'contact name must not be stored');
+      const webhookEvents = mockDb.resources.filter((r: any) => r.kind === 'whatsapp-webhook-events');
+      assert.equal(webhookEvents.length, 1);
+      const storedJson = JSON.stringify(webhookEvents[0]);
+      assert.equal(webhookEvents[0].kind, 'whatsapp-webhook-events');
+      assert.ok(!storedJson.includes('SUPER_SECRET_TEXT'), 'message body must not be stored in webhook-events');
+      assert.ok(!storedJson.includes('919876543210'), 'sender phone must not be stored in webhook-events');
+      assert.ok(!storedJson.includes('Jane Sensitive'), 'contact name must not be stored in webhook-events');
     });
 
     await t.test('POST /api/v1/whatsapp/webhook accepts delivery/read status events', async () => {

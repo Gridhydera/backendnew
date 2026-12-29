@@ -14,6 +14,7 @@ import {changeReportingTimings,resolveSchedule,timingResult,validTimingDate} fro
 import {zonedTime} from '../../common/clock';
 import {dashboardData} from './dashboard';
 import {encrypt,decrypt} from './secrets';
+import {emitWhatsappBusinessEvent} from '../whatsapp/whatsapp-event-bus';
 import {sendProvider} from './provider';
 const unsupported=(message:string):never=>{throw new NotImplementedException({code:'NOT_IMPLEMENTED',message});};
 const publicKinds=['leads','tasks','vendors','items','employees','offices','warehouses','roles','announcements','comments','proposals','proposal-templates','document-templates','notification-templates','price-bases','priority-rules','follow-up-rules','holidays','notes','item-requests','purchase-orders','reporting-timings','comp-off-claims','visits','reminders','notifications','jobs','quotes','field','leave','attendance','inventory','comp-off','today','dashboard','reports','masters','trash','activity','settings','search','files'];
@@ -921,7 +922,9 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
   const lead=get(g,'leads',p.leadId);g.get('proposal-templates',b.templateId);
   const allowed=['companyName','address','plantTypeId','equipment','fuelId','dailyConsumption','monthlyConsumption','operatingHoursPerDay','workingDaysPerMonth','customerFuelPrice','tenureYears'];
   const data=Object.fromEntries(allowed.filter(key=>lead[key]!=null).map(key=>[key,lead[key]]));
-  return g.create('proposals',{...data,attention:lead.contactName,templateId:b.templateId,leadId:lead.id,status:'draft',code:null,ownerId:lead.ownerId});
+  const createdProposal=g.create('proposals',{...data,attention:lead.contactName,templateId:b.templateId,leadId:lead.id,status:'draft',code:null,ownerId:lead.ownerId});
+  emitWhatsappBusinessEvent(g.actor.organizationId,'proposal.created',{entityId:createdProposal.id,entityType:'proposals',recipientPhone:lead.phone||null,variables:{client_name:lead.contactName||lead.companyName||'',company_name:lead.companyName||'',proposal_number:createdProposal.code||createdProposal.id,proposal_title:createdProposal.title||lead.companyName||'Proposal'}});
+  return createdProposal;
  }
  if(root==='proposals'&&p.id){
   const proposal=get(g,'proposals',p.id);
@@ -1048,14 +1051,23 @@ export function execute(g:Graph,op:Operation,p:Data,b:Data,q:Data):any {
    if(method==='PATCH'){
     if(root==='notes'&&b.internal===true&&!isManagerOrAdmin(g.actor.roleCode))throw new ForbiddenException('Only managers and admins can mark internal notes');
     const updated=g.update(r,b);
-    if(root==='proposals')syncProposalWithLead(g,updated);
+    if(root==='proposals'){
+     syncProposalWithLead(g,updated);
+     emitWhatsappBusinessEvent(g.actor.organizationId,'proposal.updated',{entityId:updated.id,entityType:'proposals',variables:{company_name:updated.companyName||'',client_name:updated.attention||updated.companyName||'',proposal_number:updated.code||updated.id}});
+     if(b.status&&['sent','approved','rejected','expired'].includes(String(b.status).toLowerCase())){
+      emitWhatsappBusinessEvent(g.actor.organizationId,`proposal.${String(b.status).toLowerCase()}`,{entityId:updated.id,entityType:'proposals',variables:{company_name:updated.companyName||'',client_name:updated.attention||updated.companyName||'',proposal_number:updated.code||updated.id}});
+     }
+    }
     return updated;
    }
   }
   if(read)return list(root);
   if(method==='POST'){
    const created=g.create(root,{...b,ownerId:b.ownerId||g.actor.employeeId||g.actor.id,...(root==='announcements'?{status:'draft'}:{})});
-   if(root==='proposals')syncProposalWithLead(g,created);
+   if(root==='proposals'){
+    syncProposalWithLead(g,created);
+    emitWhatsappBusinessEvent(g.actor.organizationId,'proposal.created',{entityId:created.id,entityType:'proposals',variables:{company_name:created.companyName||'',client_name:created.attention||created.companyName||'',proposal_number:created.code||created.id}});
+   }
    return created;
   }
  }

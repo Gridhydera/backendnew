@@ -10,9 +10,10 @@ import {publish} from './workflow.service';
 import {stageOf} from '../leads/leads.service';
 import {ExpoPushItem,pushChannelForEvent,sendExpoPushMessages} from '../notifications/expo-push.service';
 import {formatWhatsappLog,sanitizeErrorMessage,whatsappLogger} from '../whatsapp/whatsapp-logger';
+import {emitWhatsappBusinessEvent,executeWhatsappAutomationJob} from '../whatsapp/whatsapp-event-bus';
 @Injectable()
 export class JobsService implements OnModuleInit,OnModuleDestroy{
- private timer?:NodeJS.Timeout;private busy=false;
+ private timer?:NodeJS.Timeout;private busy=false;private lastProposalCheckAt=0;
  constructor(@Inject(PrismaService) private db:PrismaService,@Inject(StoreService) private store:StoreService){}
  onModuleInit(){if(process.env.RUN_WORKER!=='false'){this.timer=setInterval(()=>void this.tick(),10000);this.timer.unref();}}
  onModuleDestroy(){if(this.timer)clearInterval(this.timer);}
@@ -27,6 +28,20 @@ export class JobsService implements OnModuleInit,OnModuleDestroy{
       const j=row.data||{};
       return (j.status==='queued'&&(!j.payload?.scheduledAt||j.payload.scheduledAt<=nowIso))||(j.status==='running'&&j.leaseUntil<nowIso);
      });
+     if(Date.now()-this.lastProposalCheckAt>15*60*1000){
+      this.lastProposalCheckAt=Date.now();
+      const todayKey=nowIso.slice(0,10);
+      const proposals=await this.db.resource.findMany({where:{organizationId:org.id,kind:'proposals',deletedAt:null},select:{id:true,data:true}});
+      for(const p of proposals){
+       const d=(p.data||{}) as any;
+       if(d.validUntil&&String(d.validUntil).slice(0,10)<todayKey&&d.status!=='expired'&&d.status!=='approved'){
+        emitWhatsappBusinessEvent(org.id,'proposal.expired',{entityId:`${p.id}:${todayKey}`,entityType:'proposals',variables:{company_name:d.companyName||'',client_name:d.attention||d.companyName||'',proposal_number:d.code||p.id,expiry_date:String(d.validUntil).slice(0,10)}});
+       }
+       if(d.followUpDate&&String(d.followUpDate).slice(0,10)<=todayKey&&!['approved','rejected','expired'].includes(String(d.status||''))){
+        emitWhatsappBusinessEvent(org.id,'proposal.follow_up_due',{entityId:`${p.id}:${todayKey}`,entityType:'proposals',variables:{company_name:d.companyName||'',client_name:d.attention||d.companyName||'',proposal_number:d.code||p.id}});
+       }
+      }
+     }
      if(!hasRunnable)continue;
     }
     const actor:Actor={id:'system',organizationId:org.id,employeeId:null,roleCode:'Admin',fullName:'System'};
@@ -59,7 +74,8 @@ export class JobsService implements OnModuleInit,OnModuleDestroy{
     try{
      if(job.type==='channel-test'){
       const config=await this.store.run(actor,false,g=>{const c=g.setting('channel-credentials:'+job.payload.channel);return c.encryptedCredentials?decrypt(c.encryptedCredentials):null;});
-      const providerMessageId=await sendProvider(job.payload.channel,job.payload.recipient,'Grid channel test',job.payload.message||'Grid delivery test',config);
+      const enrichedConfig=job.payload.channel==='WhatsApp'?{...(config||{}),organizationId:actor.organizationId,sourceModule:'settings_test',relatedEntityId:job.id}:config;
+      const providerMessageId=await sendProvider(job.payload.channel,job.payload.recipient,'Grid channel test',job.payload.message||'Grid delivery test',enrichedConfig);
       await this.store.run(actor,true,g=>g.update(g.get('jobs',job.id),{status:'completed',providerMessageId,completedAt:new Date().toISOString()},false));continue;
      }
      if(job.type==='account-email'){
@@ -70,6 +86,10 @@ export class JobsService implements OnModuleInit,OnModuleDestroy{
      }
      if(job.type==='scheduled-announcement'){
       await this.store.run(actor,true,g=>{const a=g.get('announcements',job.payload.announcementId);if(a.status==='scheduled')publish(g,a.id,{version:a.version});g.update(g.get('jobs',job.id),{status:'completed'},false);});continue;
+     }
+     if(job.type==='whatsapp-automation'){
+      await executeWhatsappAutomationJob(actor.organizationId,job.payload||{});
+      await this.store.run(actor,true,g=>g.update(g.get('jobs',job.id),{status:'completed',completedAt:new Date().toISOString()},false));continue;
      }
      if(!['reminder','announcement','remind-unread'].includes(job.type))throw new Error('Job handler not configured: '+job.type);
      const pushItems:ExpoPushItem[]=[];
@@ -121,7 +141,8 @@ export class JobsService implements OnModuleInit,OnModuleDestroy{
      if(pushItems.length){void sendExpoPushMessages(this.db,org.id,pushItems);}
      for(const delivery of deliveries){
       try{
-       const providerId=await sendProvider(delivery.channel,delivery.recipient,delivery.title,delivery.message,delivery.config);
+       const enrichedConfig=delivery.channel==='WhatsApp'?{...(delivery.config||{}),organizationId:actor.organizationId,sourceModule:'notifications',relatedEntityId:delivery.notificationId||delivery.id,eventKey:delivery.eventKey||null}:delivery.config;
+       const providerId=await sendProvider(delivery.channel,delivery.recipient,delivery.title,delivery.message,enrichedConfig);
        await this.store.run(actor,true,g=>g.update(g.get('notification-deliveries',delivery.id),{status:'accepted',providerMessageId:providerId},false));
        if(delivery.channel==='WhatsApp'){
         whatsappLogger.log(formatWhatsappLog('db.delivery.saved',{deliveryId:delivery.id,providerMessageId:providerId||null,status:'accepted'}));

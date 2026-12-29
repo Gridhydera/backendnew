@@ -1,7 +1,10 @@
 import nodemailer from 'nodemailer';
 import {formatWhatsappLog,maskPhoneLast4,sanitizeErrorMessage,whatsappLogger} from '../whatsapp/whatsapp-logger';
+type WhatsappDispatchHandler=(params:{recipient:string;title:string;message:string;config:any})=>Promise<string>;
+let whatsappDispatchHandler:WhatsappDispatchHandler|null=null;
+export function registerWhatsappDispatchHandler(handler:WhatsappDispatchHandler|null){whatsappDispatchHandler=handler;}
 export async function sendProvider(channel:string,recipient:string,title:string,message:string,config:any){
- if(!config)throw new Error('CHANNEL_NOT_CONFIGURED: '+channel);
+ if(!config&&channel!=='WhatsApp')throw new Error('CHANNEL_NOT_CONFIGURED: '+channel);
  if(!recipient)throw new Error('Recipient contact is missing');
  if(channel==='Email'){
   const transport=nodemailer.createTransport({host:config.host,port:Number(config.port||587),secure:!!config.secure,auth:config.user?{user:config.user,pass:config.password}:undefined,connectionTimeout:10000,socketTimeout:10000});
@@ -10,6 +13,10 @@ export async function sendProvider(channel:string,recipient:string,title:string,
   return result.messageId;
  }
  if(channel!=='WhatsApp')throw new Error('Unknown delivery channel');
+ if(whatsappDispatchHandler&&(config?.organizationId||config?.useCentralizedService)){
+  return whatsappDispatchHandler({recipient,title,message,config});
+ }
+ if(!config)throw new Error('CHANNEL_NOT_CONFIGURED: '+channel);
  const c=config;
  if(!c.apiVersion||!c.phoneNumberId||!c.token||!c.templateName){
   whatsappLogger.warn(formatWhatsappLog('message.outgoing.config_missing',{hasApiVersion:Boolean(c.apiVersion),hasPhoneNumberId:Boolean(c.phoneNumberId),hasToken:Boolean(c.token),hasTemplateName:Boolean(c.templateName)}));
