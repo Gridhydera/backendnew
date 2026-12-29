@@ -9,6 +9,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/database/prisma.service';
 import { WhatsappService } from '../src/modules/whatsapp/whatsapp.service';
+import { sendProvider } from '../src/modules/workflows/provider';
 
 const VERIFY_TOKEN = 'test-verify-token-xyz-123';
 const APP_SECRET = 'test-app-secret-abc-987';
@@ -149,14 +150,18 @@ test('WhatsApp Cloud API webhook verification, HMAC validation, deduplication, a
   process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = VERIFY_TOKEN;
   process.env.WHATSAPP_APP_SECRET = APP_SECRET;
 
-  const capturedLogs: string[] = [];
+  const capturedLogs: Array<{ level: string; context: string; message: string }> = [];
   const origLog = Logger.prototype.log;
   const origWarn = Logger.prototype.warn;
+  const origError = Logger.prototype.error;
   Logger.prototype.log = function (message: any) {
-    capturedLogs.push(String(message));
+    capturedLogs.push({ level: 'log', context: String((this as any).context || ''), message: String(message) });
   };
   Logger.prototype.warn = function (message: any) {
-    capturedLogs.push(String(message));
+    capturedLogs.push({ level: 'warn', context: String((this as any).context || ''), message: String(message) });
+  };
+  Logger.prototype.error = function (message: any) {
+    capturedLogs.push({ level: 'error', context: String((this as any).context || ''), message: String(message) });
   };
 
   const mockDb = createFakePrisma();
@@ -268,6 +273,7 @@ test('WhatsApp Cloud API webhook verification, HMAC validation, deduplication, a
         { id: 'wamid.STATUS_001', status: 'sent', timestamp: '1700000010' },
         { id: 'wamid.STATUS_001', status: 'delivered', timestamp: '1700000020' },
         { id: 'wamid.STATUS_001', status: 'read', timestamp: '1700000030' },
+        { id: 'wamid.STATUS_001', status: 'failed', timestamp: '1700000040' },
       ]);
       const rawBody = JSON.stringify(payload);
 
@@ -280,8 +286,8 @@ test('WhatsApp Cloud API webhook verification, HMAC validation, deduplication, a
 
       assert.deepEqual(res.body, {
         acknowledged: true,
-        received: 3,
-        processed: 3,
+        received: 4,
+        processed: 4,
         duplicates: 0,
         ignored: 0,
       });
@@ -438,8 +444,59 @@ test('WhatsApp Cloud API webhook verification, HMAC validation, deduplication, a
       await request(app.getHttpServer()).get('/api/v1/leads').expect(401);
     });
 
+    await t.test('DB storage errors and outgoing WhatsApp send/error are logged with [WhatsApp] context without leaking secrets', async () => {
+      const failingDb = createFakePrisma();
+      failingDb.resource.create = async () => {
+        throw new Error('DB_WRITE_FAILED');
+      };
+      const failingService = new WhatsappService(failingDb);
+      await assert.rejects(
+        () => failingService.handleWebhookEvent(sampleIncomingMessagePayload('wamid.DB_FAIL_001')),
+        /DB_WRITE_FAILED/,
+      );
+
+      const fakeToken = 'EAAG_SUPER_SECRET_ACCESS_TOKEN_999';
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = (async () => new Response(JSON.stringify({ messages: [{ id: 'wamid.OUT_001' }] }), { status: 200 })) as any;
+      try {
+        const outId = await sendProvider('WhatsApp', '+91 91234 56789', 'Test', 'SECRET_OUTGOING_BODY', {
+          apiVersion: 'v21.0',
+          phoneNumberId: '987654321012345',
+          token: fakeToken,
+          templateName: 'grid_alert',
+          language: 'en',
+        });
+        assert.equal(outId, 'wamid.OUT_001');
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+
+      const waLogs = capturedLogs.filter((l) => l.context === 'WhatsApp');
+      const allWaText = waLogs.map((l) => l.message).join('\n');
+      assert.ok(allWaText.includes('"event":"webhook.verify.success"'), 'missing verify success log');
+      assert.ok(allWaText.includes('"event":"webhook.verify.failed"'), 'missing verify failed log');
+      assert.ok(allWaText.includes('"event":"webhook.post.received"'), 'missing post received log');
+      assert.ok(allWaText.includes('"event":"webhook.signature.success"'), 'missing signature success log');
+      assert.ok(allWaText.includes('"event":"webhook.signature.failed"'), 'missing signature failed log');
+      assert.ok(allWaText.includes('"event":"message.incoming"'), 'missing incoming message log');
+      assert.ok(allWaText.includes('"event":"message.status"') && allWaText.includes('"status":"sent"'), 'missing sent status log');
+      assert.ok(allWaText.includes('"status":"delivered"'), 'missing delivered status log');
+      assert.ok(allWaText.includes('"status":"read"'), 'missing read status log');
+      assert.ok(allWaText.includes('"status":"failed"'), 'missing failed status log');
+      assert.ok(allWaText.includes('"event":"db.store.success"'), 'missing db store success log');
+      assert.ok(allWaText.includes('"event":"db.store.failed"'), 'missing db store failed log');
+      assert.ok(allWaText.includes('"event":"webhook.event.ignored"'), 'missing ignored event log');
+      assert.ok(allWaText.includes('"event":"message.outgoing.request"'), 'missing outgoing request log');
+      assert.ok(allWaText.includes('"event":"message.outgoing.response"'), 'missing outgoing response log');
+      assert.ok(!allWaText.includes(fakeToken), 'access token leaked in logs');
+      assert.ok(!allWaText.includes('SECRET_OUTGOING_BODY'), 'outgoing message body leaked in logs');
+      assert.ok(!allWaText.includes('9123456789'), 'full outgoing phone leaked in logs');
+      assert.ok(!allWaText.includes('91234 56789'), 'full outgoing phone leaked in logs');
+      assert.ok(allWaText.includes('****6789'), 'masked recipientLast4 should appear');
+    });
+
     await t.test('logs never contain secrets, verify tokens, message text, or phone numbers', () => {
-      const allLogs = capturedLogs.join('\n');
+      const allLogs = capturedLogs.map((l) => l.message).join('\n');
       assert.ok(!allLogs.includes(VERIFY_TOKEN), 'verify token leaked in logs');
       assert.ok(!allLogs.includes(APP_SECRET), 'app secret leaked in logs');
       assert.ok(!allLogs.includes('SUPER_SECRET_TEXT'), 'message body leaked in logs');
@@ -449,6 +506,7 @@ test('WhatsApp Cloud API webhook verification, HMAC validation, deduplication, a
   } finally {
     Logger.prototype.log = origLog;
     Logger.prototype.warn = origWarn;
+    Logger.prototype.error = origError;
     await app.close();
 
     if (previousEnv.RUN_WORKER === undefined) delete process.env.RUN_WORKER;

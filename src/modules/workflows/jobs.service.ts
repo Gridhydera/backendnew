@@ -9,6 +9,7 @@ import {today,plusDays} from '../../common/graph';
 import {publish} from './workflow.service';
 import {stageOf} from '../leads/leads.service';
 import {ExpoPushItem,pushChannelForEvent,sendExpoPushMessages} from '../notifications/expo-push.service';
+import {formatWhatsappLog,sanitizeErrorMessage,whatsappLogger} from '../whatsapp/whatsapp-logger';
 @Injectable()
 export class JobsService implements OnModuleInit,OnModuleDestroy{
  private timer?:NodeJS.Timeout;private busy=false;
@@ -122,8 +123,21 @@ export class JobsService implements OnModuleInit,OnModuleDestroy{
       try{
        const providerId=await sendProvider(delivery.channel,delivery.recipient,delivery.title,delivery.message,delivery.config);
        await this.store.run(actor,true,g=>g.update(g.get('notification-deliveries',delivery.id),{status:'accepted',providerMessageId:providerId},false));
+       if(delivery.channel==='WhatsApp'){
+        whatsappLogger.log(formatWhatsappLog('db.delivery.saved',{deliveryId:delivery.id,providerMessageId:providerId||null,status:'accepted'}));
+       }
       }catch(channelErr:any){
-       await this.store.run(actor,true,g=>g.update(g.get('notification-deliveries',delivery.id),{status:'failed',error:String(channelErr?.message||channelErr).slice(0,200)},false));
+       const safeErr=sanitizeErrorMessage(channelErr);
+       try{
+        await this.store.run(actor,true,g=>g.update(g.get('notification-deliveries',delivery.id),{status:'failed',error:String(channelErr?.message||channelErr).slice(0,200)},false));
+        if(delivery.channel==='WhatsApp'){
+         whatsappLogger.warn(formatWhatsappLog('db.delivery.saved',{deliveryId:delivery.id,status:'failed',error:safeErr}));
+        }
+       }catch(dbErr:any){
+        if(delivery.channel==='WhatsApp'){
+         whatsappLogger.error(formatWhatsappLog('db.delivery.failed',{deliveryId:delivery.id,error:sanitizeErrorMessage(dbErr)}));
+        }
+       }
       }
      }
      await this.store.run(actor,true,g=>{

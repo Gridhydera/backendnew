@@ -5,6 +5,7 @@ import { hashToken, passwordHash, isAllowedEmailDomain } from '../modules/auth/a
 import { REQUIRED_EMAIL_DOMAIN } from '../modules/auth/zoho-oidc.service';
 import { randomBytes } from 'node:crypto';
 import { verifyWebhook } from '../modules/workflows/provider-webhooks';
+import { formatWhatsappLog, sanitizeErrorMessage, whatsappLogger } from '../modules/whatsapp/whatsapp-logger';
 import { AuthService } from '../modules/auth/auth.service';
 import { Operation, Data } from './types';
 import { validateBody, listResult } from './input';
@@ -284,20 +285,112 @@ export class DispatcherService {
     if (route === '/health/live') return { status: 'ok' };
     if (route === '/health/ready') { try { await this.db.$queryRaw`SELECT 1`; return { status: 'ready' }; } catch { throw new ServiceUnavailableException('Database unavailable'); } }
     if (route.startsWith('/webhooks/')) {
-      const channel = route.split('/')[2]; verifyWebhook(channel, req);
-      const events = channel === 'whatsapp' ? (req.body.entry || []).flatMap((e: any) => (e.changes || []).flatMap((c: any) => c.value?.statuses || [])) : [req.body];
+      const channel = route.split('/')[2];
+      const isWa = channel === 'whatsapp';
+      if (isWa) {
+        whatsappLogger.log(formatWhatsappLog('webhook.post.received', {
+          endpoint: '/api/v1/webhooks/whatsapp',
+          requestId: req?.requestId || null,
+          contentLength: Buffer.isBuffer(req?.rawBody) ? req.rawBody.length : null,
+          hasSignatureHeader: typeof req?.headers?.['x-hub-signature-256'] === 'string',
+        }));
+      }
+      verifyWebhook(channel, req);
+      const events = isWa ? (req.body.entry || []).flatMap((e: any) => (e.changes || []).flatMap((c: any) => c.value?.statuses || [])) : [req.body];
       let updated = 0;
-      for (const event of events) {
-        const messageId = event.id || event.messageId;
-        if (!messageId) continue;
-        const records = await this.db.resource.findMany({ where: { kind: 'notification-deliveries' } });
-        for (const record of records) {
-          const data = record.data as Data;
-          if (data.providerMessageId !== messageId) continue;
+      let ignored = 0;
+      if (isWa && events.length === 0) {
+        whatsappLogger.log(formatWhatsappLog('webhook.event.ignored', {
+          endpoint: '/api/v1/webhooks/whatsapp',
+          requestId: req?.requestId || null,
+          reason: 'no_status_events',
+        }));
+      }
+      try {
+        for (const event of events) {
+          const messageId = event.id || event.messageId;
+          if (!messageId) {
+            ignored++;
+            if (isWa) {
+              whatsappLogger.log(formatWhatsappLog('webhook.event.ignored', {
+                endpoint: '/api/v1/webhooks/whatsapp',
+                requestId: req?.requestId || null,
+                reason: 'missing_message_id',
+              }));
+            }
+            continue;
+          }
           const status = event.status;
-          if (!['sent', 'delivered', 'read', 'failed', 'bounced'].includes(status)) continue;
-          await this.db.resource.update({ where: { id: record.id }, data: { data: { ...data, status, providerUpdatedAt: new Date().toISOString() }, version: { increment: 1 } } }); updated++;
+          if (isWa) {
+            const level = status === 'failed' ? 'warn' : 'log';
+            whatsappLogger[level](formatWhatsappLog('message.status', {
+              endpoint: '/api/v1/webhooks/whatsapp',
+              requestId: req?.requestId || null,
+              providerMessageId: String(messageId),
+              status: typeof status === 'string' ? status : 'unknown',
+              hasErrors: Array.isArray(event.errors) && event.errors.length > 0,
+            }));
+          }
+          const records = await this.db.resource.findMany({ where: { kind: 'notification-deliveries' } });
+          let matched = 0;
+          for (const record of records) {
+            const data = record.data as Data;
+            if (data.providerMessageId !== messageId) continue;
+            if (!['sent', 'delivered', 'read', 'failed', 'bounced'].includes(status)) {
+              ignored++;
+              if (isWa) {
+                whatsappLogger.log(formatWhatsappLog('webhook.event.ignored', {
+                  endpoint: '/api/v1/webhooks/whatsapp',
+                  requestId: req?.requestId || null,
+                  providerMessageId: String(messageId),
+                  reason: 'unsupported_status',
+                  status: typeof status === 'string' ? status : null,
+                }));
+              }
+              continue;
+            }
+            await this.db.resource.update({ where: { id: record.id }, data: { data: { ...data, status, providerUpdatedAt: new Date().toISOString() }, version: { increment: 1 } } });
+            updated++;
+            matched++;
+            if (isWa) {
+              whatsappLogger.log(formatWhatsappLog('db.delivery_status.updated', {
+                endpoint: '/api/v1/webhooks/whatsapp',
+                requestId: req?.requestId || null,
+                deliveryId: record.id,
+                providerMessageId: String(messageId),
+                status,
+              }));
+            }
+          }
+          if (isWa && matched === 0 && ['sent', 'delivered', 'read', 'failed', 'bounced'].includes(status)) {
+            ignored++;
+            whatsappLogger.log(formatWhatsappLog('webhook.event.ignored', {
+              endpoint: '/api/v1/webhooks/whatsapp',
+              requestId: req?.requestId || null,
+              providerMessageId: String(messageId),
+              reason: 'no_matching_delivery',
+              status,
+            }));
+          }
         }
+      } catch (error) {
+        if (isWa) {
+          whatsappLogger.error(formatWhatsappLog('db.delivery_status.failed', {
+            endpoint: '/api/v1/webhooks/whatsapp',
+            requestId: req?.requestId || null,
+            error: sanitizeErrorMessage(error),
+          }));
+        }
+        throw error;
+      }
+      if (isWa) {
+        whatsappLogger.log(formatWhatsappLog('webhook.batch.processed', {
+          endpoint: '/api/v1/webhooks/whatsapp',
+          requestId: req?.requestId || null,
+          received: events.length,
+          updated,
+          ignored,
+        }));
       }
       return { acknowledged: true, updated };
     }

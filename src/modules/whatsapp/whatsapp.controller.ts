@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Inject, Post, Query, Req, Res } from '
 import { ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { WhatsappService, WhatsappWebhookResult, WhatsappWebhookVerifyQuery } from './whatsapp.service';
+import { formatWhatsappLog, sanitizeErrorMessage, whatsappLogger } from './whatsapp-logger';
 
 @ApiTags('WhatsApp')
 @Controller('api/v1/whatsapp')
@@ -36,10 +37,28 @@ export class WhatsappController {
   @Post('webhook')
   @HttpCode(200)
   async receiveWebhook(
-    @Req() req: Request & { rawBody?: Buffer },
+    @Req() req: Request & { rawBody?: Buffer; requestId?: string },
     @Body() body: unknown,
   ): Promise<WhatsappWebhookResult> {
-    this.whatsapp.verifySignature(req.headers['x-hub-signature-256'], req.rawBody);
-    return this.whatsapp.handleWebhookEvent(body);
+    const meta = {
+      endpoint: '/api/v1/whatsapp/webhook',
+      requestId: req.requestId || null,
+      contentLength: Buffer.isBuffer(req.rawBody) ? req.rawBody.length : null,
+      hasSignatureHeader: typeof req.headers['x-hub-signature-256'] === 'string',
+    };
+    whatsappLogger.log(formatWhatsappLog('webhook.post.received', meta));
+    this.whatsapp.verifySignature(req.headers['x-hub-signature-256'], req.rawBody, req.requestId);
+    try {
+      return await this.whatsapp.handleWebhookEvent(body, req.requestId);
+    } catch (error) {
+      whatsappLogger.error(
+        formatWhatsappLog('webhook.post.error', {
+          endpoint: '/api/v1/whatsapp/webhook',
+          requestId: req.requestId || null,
+          error: sanitizeErrorMessage(error),
+        }),
+      );
+      throw error;
+    }
   }
 }

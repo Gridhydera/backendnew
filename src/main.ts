@@ -34,7 +34,7 @@ export async function bootstrap(){
   if(!diag.configured)console.warn('[startup] Zoho OAuth is not fully configured:',JSON.stringify({mode:diag.mode,missing:diag.missing,invalid:diag.invalid}));
  }
  catch(error:any){ throw new Error(error?.message||'Authentication configuration is invalid'); }
- const app=await NestFactory.create(AppModule,{logger:['error','warn'],rawBody:true});
+ const app=await NestFactory.create(AppModule,{logger:['log','error','warn'],rawBody:true});
  app.use('/api/v1',preventPublicApiCaching);
  app.use('/api/v1',compressJsonResponses);
  app.use(cookieParser());app.use(helmet({crossOriginResourcePolicy:{policy:'cross-origin'}}));app.useGlobalFilters(new Errors());

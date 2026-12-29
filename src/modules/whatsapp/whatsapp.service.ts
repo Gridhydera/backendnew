@@ -8,6 +8,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
+import { formatWhatsappLog, sanitizeErrorMessage } from './whatsapp-logger';
 
 export interface WhatsappWebhookVerifyQuery {
   'hub.mode'?: unknown;
@@ -74,7 +75,7 @@ function isUniqueConstraintError(error: unknown): boolean {
 
 @Injectable()
 export class WhatsappService {
-  private readonly logger = new Logger('WhatsappWebhook');
+  private readonly logger = new Logger('WhatsApp');
   private readonly seenEvents = new Set<string>();
 
   constructor(@Inject(PrismaService) private readonly db: PrismaService) {}
@@ -88,33 +89,65 @@ export class WhatsappService {
     const expectedToken = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN?.trim() || '';
 
     if (!expectedToken) {
-      this.logger.warn('Webhook verification rejected: WHATSAPP_WEBHOOK_VERIFY_TOKEN is not configured.');
+      this.logger.warn(formatWhatsappLog('webhook.verify.failed', { reason: 'verify_token_not_configured', mode: mode || null }));
       throw new ForbiddenException('Webhook verification failed');
     }
 
     if (mode !== 'subscribe' || !verifyToken || !challenge || !safeEqualStrings(verifyToken, expectedToken)) {
-      this.logger.warn('Webhook verification rejected: invalid mode, token, or challenge.');
+      this.logger.warn(
+        formatWhatsappLog('webhook.verify.failed', {
+          reason: mode !== 'subscribe' ? 'invalid_mode' : !verifyToken ? 'missing_token' : !challenge ? 'missing_challenge' : 'token_mismatch',
+          mode: mode || null,
+          hasChallenge: Boolean(challenge),
+        }),
+      );
       throw new ForbiddenException('Webhook verification failed');
     }
+
+    this.logger.log(
+      formatWhatsappLog('webhook.verify.success', {
+        endpoint: '/api/v1/whatsapp/webhook',
+        mode,
+        challengeLength: challenge.length,
+      }),
+    );
 
     return challenge;
   }
 
-  verifySignature(signatureHeader: unknown, rawBody: unknown): void {
+  verifySignature(signatureHeader: unknown, rawBody: unknown, requestId?: string): void {
     const appSecret = process.env.WHATSAPP_APP_SECRET?.trim() || '';
     if (!appSecret) {
-      this.logger.warn('Webhook signature check rejected: WHATSAPP_APP_SECRET is not configured.');
+      this.logger.warn(
+        formatWhatsappLog('webhook.signature.failed', {
+          endpoint: '/api/v1/whatsapp/webhook',
+          requestId: requestId || null,
+          reason: 'app_secret_not_configured',
+        }),
+      );
       throw new ServiceUnavailableException('WhatsApp webhook secret is not configured');
     }
 
     if (typeof signatureHeader !== 'string') {
-      this.logger.warn('Webhook signature check rejected: missing X-Hub-Signature-256 header.');
+      this.logger.warn(
+        formatWhatsappLog('webhook.signature.failed', {
+          endpoint: '/api/v1/whatsapp/webhook',
+          requestId: requestId || null,
+          reason: 'missing_header',
+        }),
+      );
       throw new UnauthorizedException('Invalid webhook signature');
     }
 
     const match = SIGNATURE_PATTERN.exec(signatureHeader.trim());
     if (!match) {
-      this.logger.warn('Webhook signature check rejected: malformed X-Hub-Signature-256 header.');
+      this.logger.warn(
+        formatWhatsappLog('webhook.signature.failed', {
+          endpoint: '/api/v1/whatsapp/webhook',
+          requestId: requestId || null,
+          reason: 'malformed_header',
+        }),
+      );
       throw new UnauthorizedException('Invalid webhook signature');
     }
 
@@ -125,40 +158,131 @@ export class WhatsappService {
         : null;
 
     if (!bodyBuffer) {
-      this.logger.warn('Webhook signature check rejected: raw request body is unavailable.');
+      this.logger.warn(
+        formatWhatsappLog('webhook.signature.failed', {
+          endpoint: '/api/v1/whatsapp/webhook',
+          requestId: requestId || null,
+          reason: 'raw_body_unavailable',
+        }),
+      );
       throw new UnauthorizedException('Raw request body required');
     }
 
     const expected = createHmac('sha256', appSecret).update(bodyBuffer).digest();
     const provided = Buffer.from(match[1], 'hex');
     if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
-      this.logger.warn('Webhook signature check rejected: signature mismatch.');
+      this.logger.warn(
+        formatWhatsappLog('webhook.signature.failed', {
+          endpoint: '/api/v1/whatsapp/webhook',
+          requestId: requestId || null,
+          reason: 'signature_mismatch',
+          bodyBytes: bodyBuffer.length,
+        }),
+      );
       throw new UnauthorizedException('Invalid webhook signature');
     }
+
+    this.logger.log(
+      formatWhatsappLog('webhook.signature.success', {
+        endpoint: '/api/v1/whatsapp/webhook',
+        requestId: requestId || null,
+        bodyBytes: bodyBuffer.length,
+      }),
+    );
   }
 
-  async handleWebhookEvent(payload: unknown): Promise<WhatsappWebhookResult> {
+  async handleWebhookEvent(payload: unknown, requestId?: string): Promise<WhatsappWebhookResult> {
     if (!payload || typeof payload !== 'object') {
+      this.logger.log(
+        formatWhatsappLog('webhook.event.ignored', {
+          endpoint: '/api/v1/whatsapp/webhook',
+          requestId: requestId || null,
+          reason: 'invalid_payload',
+        }),
+      );
       return { acknowledged: true, received: 0, processed: 0, duplicates: 0, ignored: 1 };
     }
 
     const body = payload as { object?: unknown; entry?: unknown };
     if (body.object !== 'whatsapp_business_account' || !Array.isArray(body.entry)) {
+      this.logger.log(
+        formatWhatsappLog('webhook.event.ignored', {
+          endpoint: '/api/v1/whatsapp/webhook',
+          requestId: requestId || null,
+          reason: 'unsupported_object',
+          object: typeof body.object === 'string' ? body.object : null,
+        }),
+      );
       return { acknowledged: true, received: 0, processed: 0, duplicates: 0, ignored: 1 };
     }
 
     const receivedAt = new Date().toISOString();
-    const events = this.extractEvents(body.entry, receivedAt);
+    const { events, ignoredFields } = this.extractEventsWithStats(body.entry, receivedAt);
+    if (ignoredFields > 0) {
+      this.logger.log(
+        formatWhatsappLog('webhook.event.ignored', {
+          endpoint: '/api/v1/whatsapp/webhook',
+          requestId: requestId || null,
+          reason: 'unsupported_change_fields',
+          ignoredCount: ignoredFields,
+        }),
+      );
+    }
     if (events.length === 0) {
+      this.logger.log(
+        formatWhatsappLog('webhook.event.ignored', {
+          endpoint: '/api/v1/whatsapp/webhook',
+          requestId: requestId || null,
+          reason: 'no_supported_events',
+          entryCount: body.entry.length,
+        }),
+      );
       return { acknowledged: true, received: 0, processed: 0, duplicates: 0, ignored: 1 };
     }
 
     let processed = 0;
     let duplicates = 0;
-    const organizationId = await this.resolveOrganizationId();
+    let organizationId: string | null = null;
+    try {
+      organizationId = await this.resolveOrganizationId();
+    } catch (error) {
+      this.logger.error(
+        formatWhatsappLog('db.org_lookup.failed', {
+          requestId: requestId || null,
+          error: sanitizeErrorMessage(error),
+        }),
+      );
+      throw error;
+    }
 
     for (const event of events) {
-      const stored = await this.recordEventOnce(event, organizationId);
+      if (event.eventType === 'message') {
+        this.logger.log(
+          formatWhatsappLog('message.incoming', {
+            requestId: requestId || null,
+            entryId: event.entryId,
+            phoneNumberId: event.phoneNumberId,
+            providerMessageId: event.providerMessageId,
+            messageType: event.messageType ?? 'unknown',
+            eventTimestamp: event.eventTimestamp,
+          }),
+        );
+      } else {
+        const statusLevel = event.status === 'failed' ? 'warn' : 'log';
+        this.logger[statusLevel](
+          formatWhatsappLog('message.status', {
+            requestId: requestId || null,
+            entryId: event.entryId,
+            phoneNumberId: event.phoneNumberId,
+            providerMessageId: event.providerMessageId,
+            status: event.status ?? 'unknown',
+            hasErrors: Boolean(event.hasErrors),
+            eventTimestamp: event.eventTimestamp,
+          }),
+        );
+      }
+
+      const stored = await this.recordEventOnce(event, organizationId, requestId);
       if (stored) {
         processed += 1;
       } else {
@@ -167,7 +291,14 @@ export class WhatsappService {
     }
 
     this.logger.log(
-      `Processed WhatsApp webhook batch: received=${events.length} processed=${processed} duplicates=${duplicates}`,
+      formatWhatsappLog('webhook.batch.processed', {
+        endpoint: '/api/v1/whatsapp/webhook',
+        requestId: requestId || null,
+        received: events.length,
+        processed,
+        duplicates,
+        ignored: ignoredFields,
+      }),
     );
 
     return {
@@ -179,20 +310,36 @@ export class WhatsappService {
     };
   }
 
-  private extractEvents(entries: unknown[], receivedAt: string): NormalizedWhatsappEvent[] {
+  private extractEventsWithStats(entries: unknown[], receivedAt: string): { events: NormalizedWhatsappEvent[]; ignoredFields: number } {
     const events: NormalizedWhatsappEvent[] = [];
+    let ignoredFields = 0;
 
     for (const rawEntry of entries) {
-      if (!rawEntry || typeof rawEntry !== 'object') continue;
+      if (!rawEntry || typeof rawEntry !== 'object') {
+        ignoredFields += 1;
+        continue;
+      }
       const entry = rawEntry as { id?: unknown; changes?: unknown };
       const entryId = typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim() : null;
-      if (!Array.isArray(entry.changes)) continue;
+      if (!Array.isArray(entry.changes)) {
+        ignoredFields += 1;
+        continue;
+      }
 
       for (const rawChange of entry.changes) {
-        if (!rawChange || typeof rawChange !== 'object') continue;
+        if (!rawChange || typeof rawChange !== 'object') {
+          ignoredFields += 1;
+          continue;
+        }
         const change = rawChange as { field?: unknown; value?: unknown };
-        if (change.field && change.field !== 'messages') continue;
-        if (!change.value || typeof change.value !== 'object') continue;
+        if (change.field && change.field !== 'messages') {
+          ignoredFields += 1;
+          continue;
+        }
+        if (!change.value || typeof change.value !== 'object') {
+          ignoredFields += 1;
+          continue;
+        }
 
         const value = change.value as {
           metadata?: { phone_number_id?: unknown };
@@ -268,7 +415,7 @@ export class WhatsappService {
       }
     }
 
-    return events;
+    return { events, ignoredFields };
   }
 
   private async resolveOrganizationId(): Promise<string | null> {
@@ -285,8 +432,18 @@ export class WhatsappService {
     this.seenEvents.add(eventHash);
   }
 
-  private async recordEventOnce(event: NormalizedWhatsappEvent, organizationId: string | null): Promise<boolean> {
+  private async recordEventOnce(event: NormalizedWhatsappEvent, organizationId: string | null, requestId?: string): Promise<boolean> {
     if (this.seenEvents.has(event.eventHash)) {
+      this.logger.log(
+        formatWhatsappLog('webhook.event.duplicate', {
+          requestId: requestId || null,
+          source: 'memory_cache',
+          eventType: event.eventType,
+          eventHash: event.eventHash,
+          providerMessageId: event.providerMessageId,
+          status: event.status ?? null,
+        }),
+      );
       return false;
     }
 
@@ -316,6 +473,16 @@ export class WhatsappService {
 
       if (existing) {
         this.rememberEvent(event.eventHash);
+        this.logger.log(
+          formatWhatsappLog('webhook.event.duplicate', {
+            requestId: requestId || null,
+            source: 'database',
+            eventType: event.eventType,
+            eventHash: event.eventHash,
+            providerMessageId: event.providerMessageId,
+            status: event.status ?? null,
+          }),
+        );
         return false;
       }
 
@@ -330,13 +497,53 @@ export class WhatsappService {
             data: safeMetadata,
           },
         });
+        this.logger.log(
+          formatWhatsappLog('db.store.success', {
+            requestId: requestId || null,
+            kind: EVENT_RESOURCE_KIND,
+            eventType: event.eventType,
+            eventHash: event.eventHash,
+            providerMessageId: event.providerMessageId,
+            status: event.status ?? null,
+          }),
+        );
       } catch (error) {
         if (isUniqueConstraintError(error)) {
           this.rememberEvent(event.eventHash);
+          this.logger.log(
+            formatWhatsappLog('webhook.event.duplicate', {
+              requestId: requestId || null,
+              source: 'database_unique_constraint',
+              eventType: event.eventType,
+              eventHash: event.eventHash,
+              providerMessageId: event.providerMessageId,
+              status: event.status ?? null,
+            }),
+          );
           return false;
         }
+        this.logger.error(
+          formatWhatsappLog('db.store.failed', {
+            requestId: requestId || null,
+            kind: EVENT_RESOURCE_KIND,
+            eventType: event.eventType,
+            eventHash: event.eventHash,
+            providerMessageId: event.providerMessageId,
+            error: sanitizeErrorMessage(error),
+          }),
+        );
         throw error;
       }
+    } else {
+      this.logger.warn(
+        formatWhatsappLog('db.store.skipped', {
+          requestId: requestId || null,
+          reason: organizationId ? 'resource_repo_unavailable' : 'organization_not_found',
+          eventType: event.eventType,
+          eventHash: event.eventHash,
+          providerMessageId: event.providerMessageId,
+        }),
+      );
     }
 
     this.rememberEvent(event.eventHash);
