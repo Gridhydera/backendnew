@@ -142,7 +142,9 @@ export function attendance(g:Graph,employee:RecordRow,date:string){
  const events=g.list('attendance').filter(x=>x.employeeId===employee.id&&x.date===date);
  const leave=g.list('leave-requests').find(x=>x.employeeId===employee.id&&['Approved','Re-approved'].includes(x.status)&&x.fromDate<=date&&x.toDate>=date);
  const holiday=g.list('holidays').find(h=>h.date===date&&(!h.officeIds?.length||h.officeIds.includes(employee.officeId)));
- if(leave)return {employeeId:employee.id,date,status:'leave',leaveId:leave.id,schedule};
+ const rawCheckInForLeave=events.find(x=>x.type==='check-in');
+ const rawCheckOutForLeave=events.find(x=>x.type==='check-out');
+ if(leave)return {employeeId:employee.id,date,status:'leave',leaveId:leave.id,checkInAt:rawCheckInForLeave?.createdAt||null,checkOutAt:rawCheckOutForLeave?.createdAt||null,schedule};
  if(holiday)return {employeeId:employee.id,date,status:'holiday',holidayId:holiday.id,schedule};
  const weekday=new Date(date+'T12:00:00Z').getUTCDay();
  if(!schedule.workingDays.includes(weekday))return {employeeId:employee.id,date,status:'off',schedule};
